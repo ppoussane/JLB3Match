@@ -11,6 +11,16 @@ The stack is TypeScript everywhere: [Phaser 4](https://phaser.io) for the games,
 | `server` | The game server: accounts for every game, Matchday's content, verified scores and season tables, Road Atlas's cloud saves and leaderboards, the admin API (Express + MySQL) |
 | `admin` | The admin panel at `/admin/`: levels, seasons, teams, players, stadiums, users (React) |
 
+## Repositories
+
+This repository is [JLB3Match](https://github.com/ppoussane/JLB3Match): Matchday, the server, the admin panel and the deploy scripts. Road Atlas has its own, [Atlas](https://github.com/ppoussane/Atlas), included here at `games/race` as a git submodule. Clone both at once:
+
+```bash
+git clone --recurse-submodules git@github.com:ppoussane/JLB3Match.git
+```
+
+A change to Road Atlas is committed and pushed inside `games/race` (to Atlas) first, then here, where `git add games/race` records which Atlas version this repository uses. `git pull --recurse-submodules` brings both up to date.
+
 ## Running it
 
 ```bash
@@ -29,7 +39,7 @@ npm run dev:server   # the server on :3000; the games' dev servers pass /api to 
 npm run dev:admin    # the admin panel on http://localhost:5181/admin/
 ```
 
-No MySQL on this computer? `npm run dev:memory` runs the same server with accounts and Road Atlas data kept in memory (gone when it stops; Matchday's levels and the admin panel need MySQL).
+No MySQL on this computer? `npm run dev:memory` runs the same server with accounts, Road Atlas data and admin sign-in kept in memory (gone when it stops; Matchday's levels and the admin panel's pages need MySQL).
 
 Or the production build, all on one port (Matchday at `/`, Road Atlas at `/race/`, admin at `/admin/`, API at `/api`):
 
@@ -105,6 +115,6 @@ In the game's dev server, `window.__game` exposes the running level for testing 
 ## Not built yet
 
 - Coins and boosters live on the device, so the server accepts boosters in a run's history as they are. They move to the server with the shop. The same goes for Road Atlas: the server cleans up a saved game (only real cars, levels and upgrades, numbers in range) but takes its coins as they are.
-- Road Atlas: continuing a run later from where it was left, installing it as an app (like Matchday), and the admin panel's car and level editors.
+- Road Atlas: continuing a run later from where it was left, and the admin panel's car and level editors.
 - Real art and audio. The players and clubs are fictional, because real ones need licences.
 - App packaging with Capacitor

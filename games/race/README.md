@@ -1,13 +1,25 @@
 # Road Atlas (working title)
 
-A 2D physics driving game in the hill-climb genre, part of the Games platform (see the [main README](../../README.md)):
-the games server hosts it at `/race/`, next to Matchday at `/`, and both share player accounts. So far: six levels
-in six themes, four cars with upgrades, an automatic gearbox with a retro dashboard, start lights, coins, fuel,
-repair toolboxes, crash damage, stunt bonuses, accounts with cloud saves, and leaderboards.
+A 2D physics driving game in the hill-climb genre, part of the Games platform in
+[JLB3Match](https://github.com/ppoussane/JLB3Match): its server hosts Road Atlas at `/race/`, next to Matchday at `/`,
+and both share player accounts. So far: six levels in six themes, four cars with upgrades, an automatic gearbox with a
+retro dashboard, start lights, coins, fuel, repair toolboxes, crash damage, stunt bonuses, accounts with cloud saves,
+and leaderboards. It installs on phones as an app.
+
+## The repository
+
+This repository is [Atlas](https://github.com/ppoussane/Atlas). JLB3Match includes it at `games/race` as a git submodule
+and builds it with the server, so work on it from there:
+
+```bash
+git clone --recurse-submodules git@github.com:ppoussane/JLB3Match.git
+```
+
+Commit and push a change here (inside `games/race`), then commit `games/race` in JLB3Match so it uses the new version.
 
 ## Run it
 
-From the repository root:
+From the root of JLB3Match:
 
 ```bash
 npm install
@@ -15,9 +27,9 @@ npm run dev:race
 ```
 
 Open http://localhost:5199. It plays as a guest without a server. For accounts and leaderboards, also start the
-games server: `npm run dev:server` (needs MySQL, see [DEPLOY.md](../../DEPLOY.md)) or `npm run dev:memory` (no
-database; everything is gone when it stops). The dev server passes `/api` on to it (port 3000; set `API_PROXY`
-for another address).
+games server: `npm run dev:server` (needs MySQL, see JLB3Match's `DEPLOY.md`) or `npm run dev:memory` (no database;
+everything is gone when it stops). The dev server passes `/api` on to it (port 3000; set `API_PROXY` for another
+address).
 
 To try it on a phone on the same Wi-Fi, run `npm run dev:race -- --host` and open the "Network" address it prints.
 

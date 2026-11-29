@@ -24,7 +24,7 @@ You need a Linux server with 2 GB of RAM (1 GB works if you add swap) and ports 
    mkdir -p ~/matchday && tar xzf ~/matchday.tgz -C ~/matchday && cd ~/matchday
    ```
 
-   (With a git repository, `git clone` it on the server instead.)
+   (Or clone it on the server with `git clone --recurse-submodules`: Road Atlas is a separate repository inside it, see the README.)
 
 3. Create the settings file and set real passwords:
 
@@ -123,7 +123,7 @@ Copy backups off the server too.
 
 ## Updating
 
-Copy the new files over (step 2 above, or `git pull`), then:
+Copy the new files over (step 2 above, or `git pull --recurse-submodules`), then:
 
 ```bash
 docker compose --profile https up -d --build   # without HTTPS: docker compose up -d --build
