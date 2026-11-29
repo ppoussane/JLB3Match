@@ -34,9 +34,21 @@ export function readCookie(header: string | undefined, name: string): string | n
   return null;
 }
 
+/**
+ * What a phone needs to install a game: its manifest, icons and service worker (names and pictures, not the
+ * game). Chrome fetches the manifest and icons without cookies, so they can't wait for the admin's.
+ */
+const INSTALL_FILES = /^\/(race\/)?(manifest\.webmanifest|sw\.js|icons\/[\w.-]+\.png)$/;
+
 /** Paths anyone may use while the games are admin-only. */
 const isOpen = (p: string): boolean =>
-  p === '/admin' || p.startsWith('/admin/') || p === '/api/admin' || p.startsWith('/api/admin/') || p === '/api/health' || p.startsWith('/.well-known/');
+  p === '/admin' ||
+  p.startsWith('/admin/') ||
+  p === '/api/admin' ||
+  p.startsWith('/api/admin/') ||
+  p === '/api/health' ||
+  p.startsWith('/.well-known/') ||
+  INSTALL_FILES.test(p);
 
 /** A browser asking for a page (not a script, image or API call). */
 const wantsPage = (req: Request): boolean =>

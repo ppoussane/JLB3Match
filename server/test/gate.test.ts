@@ -18,8 +18,12 @@ const root = mkdtempSync(path.join(os.tmpdir(), 'games-gate-'));
 const dirs = { GAME_DIR: path.join(root, 'game'), RACE_DIR: path.join(root, 'race'), ADMIN_DIR: path.join(root, 'admin') };
 for (const [name, dir] of Object.entries(dirs)) {
   mkdirSync(path.join(dir, 'assets'), { recursive: true });
+  mkdirSync(path.join(dir, 'icons'), { recursive: true });
   writeFileSync(path.join(dir, 'index.html'), `<!doctype html><title>${name}</title>`);
   writeFileSync(path.join(dir, 'assets', 'app-abc123.js'), 'console.log(1)');
+  writeFileSync(path.join(dir, 'manifest.webmanifest'), `{"name":"${name}"}`);
+  writeFileSync(path.join(dir, 'sw.js'), '// worker');
+  writeFileSync(path.join(dir, 'icons', 'icon-192.png'), 'png');
 }
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -77,6 +81,15 @@ describe('admin-only mode', () => {
     expect((await s.get('/admin/', page)).status).toBe(200);
     expect((await s.get('/api/health')).status).toBe(200);
     expect((await s.get('/api/admin/me')).status).toBe(401); // the panel's own sign-in
+  });
+
+  it("lets phones fetch what installing a game needs (Chrome sends no cookies for it), and nothing else", async () => {
+    for (const p of ['/manifest.webmanifest', '/sw.js', '/icons/icon-192.png', '/race/manifest.webmanifest', '/race/sw.js', '/race/icons/icon-192.png']) {
+      expect((await s.get(p)).status, p).toBe(200);
+    }
+    for (const p of ['/race/index.html', '/icons/../index.html', '/race/icons/sub/x.png', '/race/assets/app-abc123.js']) {
+      expect((await s.get(p)).status, p).toBe(401);
+    }
   });
 
   it('ignores a cookie that is not a session', async () => {
