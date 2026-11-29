@@ -1,0 +1,3 @@
+[submodule "games/race"]
+	path = games/race
+	url = ../Atlas.git
