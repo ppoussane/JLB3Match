@@ -35,7 +35,7 @@ Both take a backup first, keep the server's settings and uploaded files, and run
 | Games | `/srv/games/.env` | `systemctl restart games` |
 | Chareharch | `/var/www/chareharch/.env` | `cd /var/www/chareharch && sudo -u www-data php artisan optimize` |
 
-The first admin passwords were generated on the server: `grep ADMIN_PASSWORD /srv/games/.env` and `grep ADMIN_PASSWORD /var/www/chareharch/.env`. Change them after signing in (games: Admins page; Chareharch: Settings). They are only read when the admin account is first created.
+Both admin accounts (ppoussane@gmail.com) were given a temporary password on 2026-11-29 (told in chat, never written in this repository). Change it at the first sign-in: games on the Admins page, Chareharch under Settings → Security. `ADMIN_PASSWORD` in the `.env` files is only read when an admin account is first created, so it is not the password anymore.
 
 **Private for now (since 2026-11-29):** both sites open for the admin only.
 - Games: `ADMIN_ONLY=1`. Everyone else gets the admin panel's sign-in, and the games' files and API answer 401. Signing in there opens the games in that browser (or installed app) for 12 hours. To open them to everyone: `ADMIN_ONLY=0`, then restart the games.
