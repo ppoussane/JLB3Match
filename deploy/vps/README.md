@@ -1,6 +1,6 @@
 # The live server: chareharch.ir
 
-One Ubuntu 26.04 VPS (IranServer, in Iran) runs everything directly, without Docker, behind nginx. The domain's DNS is at ArvanCloud, and its CDN sits in front of all three names.
+One Ubuntu 26.04 VPS (IranServer, in Iran) runs everything directly, without Docker, behind nginx. The domain's DNS is at ArvanCloud, with its CDN off, so visitors reach this server directly over HTTPS.
 
 | Site | Address | On the server |
 |---|---|---|
@@ -45,11 +45,12 @@ Chareharch's email goes to its log (`MAIL_MAILER=log`) until an SMTP account is 
 
 ## Domain, CDN and HTTPS
 
-- **DNS:** at ArvanCloud (name servers `i.ns.arvancdn.ir` and `n.ns.arvancdn.ir`). Three A records, `@`, `www` and `games`, point at 62.3.42.238. `@` and `www` have the CDN (cloud) on: visitors connect to ArvanCloud, and ArvanCloud connects to this server. `games` is DNS only (cloud off) since ArvanCloud's HTTPS couldn't be turned on, so it reaches this server directly, with its own certificate.
-- **What visitors see:** ArvanCloud's certificate. In the ArvanCloud panel, three settings should be on: HTTPS with its free certificate, redirect HTTP to HTTPS, and HTTPS as each record's protocol for reaching this server.
+- **DNS:** at ArvanCloud (name servers `i.ns.arvancdn.ir` and `n.ns.arvancdn.ir`). Three A records, `@`, `www` and `games`, point at 62.3.42.238 with the CDN (cloud) off, so visitors connect straight to this server. ArvanCloud's HTTPS couldn't be turned on, and without it the CDN only offered plain HTTP.
+- **What visitors see:** this server's certificates (below). To put the CDN in front again, first turn on HTTPS in the ArvanCloud panel (its free certificate, redirect HTTP to HTTPS, and HTTPS as each record's protocol for reaching this server), then turn the cloud on. Nothing has to change here.
 - **This server's certificates:** from Let's Encrypt (certbot, webroot `/var/www/letsencrypt`, an account without an email address), one for `chareharch.ir` with `www` and one for `games.chareharch.ir`. `certbot.timer` renews them, and nginx reloads afterwards (`/etc/letsencrypt/renewal-hooks/deploy/reload-nginx`). To test renewal: `certbot renew --dry-run --no-random-sleep-on-renew`.
 - **Visitor addresses:** nginx takes the visitor's address (`X-Real-IP`) and protocol (`X-Forwarded-Proto`) from the CDN's headers, and only on requests from ArvanCloud's addresses. Those are listed in `/etc/nginx/conf.d/cdn.conf`, which `/usr/local/sbin/update-cdn-ips` (from `update-cdn-ips.sh`) rewrites every Monday. This way the logs and the games' rate limits see real visitors, not ArvanCloud.
-- **Requests straight to the server** (not through the CDN) are redirected from HTTP to HTTPS. Through the CDN, port 80 serves whatever the CDN asks for, so ArvanCloud decides about HTTPS. If the CDN is ever turned off for these records, nothing has to change here: the server's own certificates take over.
+- **Plain HTTP** is redirected to HTTPS, and `www` to `chareharch.ir`. If the CDN is turned on again, port 80 serves whatever it asks for, so ArvanCloud decides about HTTPS.
+- **Cookies:** on HTTPS pages Chareharch's cookies are HTTPS-only by themselves, so `SESSION_SECURE_COOKIE` stays unset. (Set to true, it would also break sign-in over plain HTTP through a CDN without HTTPS.)
 
 ## Everyday commands (on the server)
 
@@ -86,6 +87,4 @@ Restore a database: `gunzip -c games-2026-11-29.sql.gz | mysql games` (or `chare
 
 ## Still to do
 
-- HTTPS for chareharch.ir: either turn on HTTPS in the ArvanCloud panel (the three settings above), or turn the CDN off for `@` and `www` like `games`. Until then it works over plain HTTP only, including the admin's sign-in.
-- After that, send Chareharch's cookies over HTTPS only: `SESSION_SECURE_COOKIE=true` in its `.env`, then `optimize`. Not before, because browsers drop such cookies over plain HTTP and every form would fail.
 - Email for Chareharch (see Settings and passwords).
