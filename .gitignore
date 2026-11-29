@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.vite/
+*.log
+.DS_Store
+.claude/settings.local.json
+
+# Server and admin panel
+.env
+uploads/
+server/uploads/
+server/dist/
+admin/dist/

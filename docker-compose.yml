@@ -1,0 +1,86 @@
+# The games on one server: MySQL 8.4 + the app (Matchday at /, Road Atlas at /race/, admin panel, API).
+#   cp .env.example .env   # then set the passwords
+#   docker compose up -d --build
+# HTTPS with Caddy (set DOMAIN in .env first):
+#   docker compose --profile https up -d --build
+name: matchday
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-matchday}
+      MYSQL_USER: ${MYSQL_USER:-matchday}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      # On a server with 1 GB of RAM, these keep MySQL small:
+      # - --performance-schema=OFF
+      # - --innodb-buffer-pool-size=128M
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      # 127.0.0.1 (TCP), so it only passes once the real server is up, not the setup one.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  app:
+    build: .
+    image: matchday-app
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      # The database settings come from the MYSQL_* values above.
+      DATABASE_URL: ""
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_NAME: ${MYSQL_DATABASE:-matchday}
+      DB_USER: ${MYSQL_USER:-matchday}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      PORT: "3000"
+      UPLOAD_DIR: /app/uploads
+      GAME_DIR: ""
+      RACE_DIR: ""
+      ADMIN_DIR: ""
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      # APP_PORT=127.0.0.1:3000 keeps it private when Caddy serves HTTPS in front.
+      - "${APP_PORT:-3000}:3000"
+
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    # Other websites on this server (outside Docker) are reachable from the Caddyfile as host.docker.internal.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  db-data:
+  uploads:
+  caddy-data:
+  caddy-config:

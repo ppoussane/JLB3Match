@@ -1,0 +1,154 @@
+/**
+ * Admin API (prefix /api/admin), shared with the admin panel. Types only.
+ *
+ * POST   /login {username, password}          -> AdminLoginResponse
+ * GET    /me                                  -> { admin }
+ * POST   /logout                              -> { ok }
+ * PUT    /password {currentPassword, newPassword} -> { ok }
+ * GET    /admins                              -> { admins }
+ * POST   /admins {username, password}         -> { admin }
+ * DELETE /admins/:id                          -> { ok }        (not yourself)
+ * GET    /dashboard                           -> DashboardResponse
+ * GET    /stadiums                            -> { stadiums: AdminStadium[] }
+ * POST   /stadiums  StadiumInput              -> { stadium }
+ * PUT    /stadiums/:id StadiumInput           -> { stadium }
+ * DELETE /stadiums/:id                        -> { ok }        (409 stadium_in_use)
+ * GET    /teams                               -> { teams: AdminTeam[] }
+ * GET    /teams/:id                           -> { team }
+ * POST   /teams  TeamInput                    -> { team }
+ * PUT    /teams/:id TeamInput                 -> { team }
+ * DELETE /teams/:id                           -> { ok }        (409 team_has_fans)
+ * PUT    /teams/order {ids}                   -> { ok }
+ * POST   /teams/:id/players PlayerInput       -> { player }
+ * PUT    /teams/:id/players/order {ids}       -> { ok }
+ * PUT    /players/:id PlayerInput             -> { player }
+ * DELETE /players/:id                         -> { ok }
+ * GET    /seasons                             -> { seasons: AdminSeason[] }
+ * GET    /seasons/:id                         -> { season }
+ * POST   /seasons SeasonInput                 -> { season }
+ * PUT    /seasons/:id SeasonInput             -> { season }
+ * POST   /seasons/:id/publish | /unpublish    -> { season }
+ * PUT    /seasons/order {ids}                 -> { ok }
+ * DELETE /seasons/:id[?force=1]               -> { ok }        (409 season_has_runs without force)
+ * POST   /seasons/:id/levels {definition}     -> { level }
+ * PUT    /seasons/:id/levels/order {ids}      -> { ok }
+ * GET    /seasons/:id/leaderboard?kind&limit  -> LeaderboardResponse
+ * GET    /levels/:id                          -> { level }
+ * PUT    /levels/:id {definition}             -> { level }     (422 level_invalid when published)
+ * POST   /levels/:id/publish | /unpublish     -> { level }     (422 level_invalid)
+ * POST   /levels/:id/duplicate                -> { level }
+ * DELETE /levels/:id[?force=1]                -> { ok }        (409 level_has_runs without force)
+ * GET    /users?search=&offset=&limit=        -> UsersResponse
+ * POST   /users/:id/ban | /unban              -> { user }
+ * DELETE /users/:id                           -> { ok }
+ * POST   /uploads (raw image body)            -> { url }
+ */
+import type { LeaderboardResponse, PlayerDef, SeasonDef, StadiumDef, Status, TeamDef } from '@game/content/types';
+import type { LevelDef, SpeedTimes } from '@game/core/types';
+
+export type { LeaderboardResponse };
+
+export interface AdminInfo {
+  id: number;
+  username: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface AdminLoginResponse {
+  token: string;
+  admin: AdminInfo;
+}
+
+export interface LevelStats {
+  levelId: number;
+  seasonId: number;
+  name: string;
+  status: Status;
+  /** Runs started (rejected ones excluded). */
+  plays: number;
+  wins: number;
+  /** wins / plays, or null with no plays. */
+  winRate: number | null;
+}
+
+export interface DashboardResponse {
+  users: number;
+  newUsers7d: number;
+  /** Since midnight UTC. */
+  runsToday: number;
+  winsToday: number;
+  levels: LevelStats[];
+}
+
+export interface AdminStadium extends StadiumDef {
+  /** Teams whose home it is, and seasons that list it. */
+  teams: number[];
+  seasons: number[];
+}
+
+export interface AdminTeam extends TeamDef {
+  sortOrder: number;
+  /** Players whose current club it is. */
+  fans: number;
+}
+
+export interface LevelCheck {
+  errors: string[];
+  warnings: string[];
+}
+
+export interface AdminLevel {
+  id: number;
+  seasonId: number;
+  status: Status;
+  sortOrder: number;
+  version: number;
+  /** The stored definition, with `id` set to the level id. */
+  definition: LevelDef;
+  check: LevelCheck;
+  plays: number;
+  wins: number;
+  /** Real players' times on the current version (used by the game once wins >= minWins). */
+  live: { wins: number; minWins: number; times: SpeedTimes } | null;
+  updatedAt: string;
+}
+
+export interface AdminSeason extends Omit<SeasonDef, 'levels'> {
+  status: Status;
+  sortOrder: number;
+  levels: AdminLevel[];
+}
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  /** null: no club yet (an account made in Road Atlas). */
+  teamId: number | null;
+  banned: boolean;
+  createdAt: string;
+  lastSeenAt: string | null;
+  runs: number;
+  wins: number;
+}
+
+export interface UsersResponse {
+  users: AdminUser[];
+  total: number;
+}
+
+export type StadiumInput = Omit<StadiumDef, 'id'>;
+export type TeamInput = Omit<TeamDef, 'id' | 'players'>;
+export type PlayerInput = Omit<PlayerDef, 'id'>;
+export type SeasonInput = Omit<SeasonDef, 'id' | 'levels'>;
+
+export interface UploadResponse {
+  url: string;
+}
+
+/** Error body; level_invalid adds the checkLevel errors. */
+export interface AdminApiError {
+  error: string;
+  message: string;
+  errors?: string[];
+}

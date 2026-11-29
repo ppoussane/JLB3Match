@@ -1,0 +1,81 @@
+import type {
+  ApiError,
+  AuthResponse,
+  Content,
+  LeaderboardKind,
+  LeaderboardResponse,
+  MeResponse,
+  RunFinishResponse,
+  RunStartResponse,
+  UserInfo,
+} from '../content/types';
+import type { HistoryEntry } from '../core/types';
+
+/**
+ * The game server's public API (see content/types.ts). The game is normally served by the same server,
+ * so requests go to the same address; a build for an app store sets VITE_API_URL to the server instead.
+ */
+const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+
+export class ApiFailure extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+let token: string | null = null;
+
+async function call<T>(method: string, path: string, body?: unknown, timeoutMs = 8000): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${BASE}/api${path}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      throw new ApiFailure(res.status, 'bad_response', 'The server sent something unexpected.');
+    }
+    if (!res.ok) {
+      const err = (data ?? {}) as Partial<ApiError>;
+      throw new ApiFailure(res.status, err.error ?? 'error', err.message ?? `Request failed (${res.status}).`);
+    }
+    return data as T;
+  } catch (e) {
+    if (e instanceof ApiFailure) throw e;
+    throw new ApiFailure(0, 'offline', "Can't reach the server. Check your connection.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const api = {
+  setToken(t: string | null): void {
+    token = t;
+  },
+  content: (): Promise<Content> => call<Content>('GET', '/content', undefined, 4000),
+  register: (username: string, password: string, teamId: number): Promise<AuthResponse> =>
+    call<AuthResponse>('POST', '/auth/register', { username, password, teamId }),
+  login: (username: string, password: string): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/login', { username, password }),
+  logout: (): Promise<unknown> => call('POST', '/auth/logout'),
+  me: (): Promise<MeResponse> => call<MeResponse>('GET', '/me'),
+  setTeam: (teamId: number): Promise<{ user: UserInfo }> => call<{ user: UserInfo }>('PUT', '/me', { teamId }),
+  startRun: (levelId: number): Promise<RunStartResponse> => call<RunStartResponse>('POST', '/runs', { levelId }, 5000),
+  finishRun: (runId: number, history: HistoryEntry[], seconds: number): Promise<RunFinishResponse> =>
+    call<RunFinishResponse>('POST', `/runs/${runId}/finish`, { history, seconds }, 15000),
+  leaderboard: (seasonId: number, kind: LeaderboardKind): Promise<LeaderboardResponse> =>
+    call<LeaderboardResponse>('GET', `/seasons/${seasonId}/leaderboard?kind=${kind}&limit=50`),
+};

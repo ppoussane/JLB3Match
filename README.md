@@ -1,0 +1,110 @@
+# Games
+
+A series of casual games on one platform: one account for every game, saved progress, and leaderboards. So far **Matchday** (a football match-3) and **Road Atlas** (a hill-climb style racer), served together by one server.
+
+The stack is TypeScript everywhere: [Phaser 4](https://phaser.io) for the games, a Node.js game server on MySQL 8.4 with an admin panel in React, and Capacitor later to ship Android/iOS apps.
+
+| Folder | What it is |
+|---|---|
+| `games/match3` | **Matchday**, the football match-3 (Phaser), at `/` |
+| `games/race` | **Road Atlas**, the hill-climb racer (Phaser and React), at `/race/`. Details in [games/race/README.md](games/race/README.md) |
+| `server` | The game server: accounts for every game, Matchday's content, verified scores and season tables, Road Atlas's cloud saves and leaderboards, the admin API (Express + MySQL) |
+| `admin` | The admin panel at `/admin/`: levels, seasons, teams, players, stadiums, users (React) |
+
+## Running it
+
+```bash
+npm install
+npm run dev
+```
+
+Matchday opens at http://localhost:5180. Without a server it plays offline with the built-in seasons and saves progress on the device. Vite also prints a Network URL you can open on your phone.
+
+Road Atlas: `npm run dev:race`, then open http://localhost:5199. Without a server it plays as a guest and saves on the device.
+
+With the server (needs MySQL 8.4 and a `.env`: copy `.env.example`, see [DEPLOY.md](DEPLOY.md)):
+
+```bash
+npm run dev:server   # the server on :3000; the games' dev servers pass /api to it
+npm run dev:admin    # the admin panel on http://localhost:5181/admin/
+```
+
+No MySQL on this computer? `npm run dev:memory` runs the same server with accounts and Road Atlas data kept in memory (gone when it stops; Matchday's levels and the admin panel need MySQL).
+
+Or the production build, all on one port (Matchday at `/`, Road Atlas at `/race/`, admin at `/admin/`, API at `/api`):
+
+```bash
+npm run build
+npm start
+```
+
+Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's save rules), and `npm run typecheck` checks every workspace. To put it on a host and install it on Android phones, follow [DEPLOY.md](DEPLOY.md): Docker Compose runs the app and MySQL with one command, with HTTPS through Caddy, and Chrome on Android then installs the game as an app.
+
+## One account for every game
+
+- **Sign up in either game.** Matchday asks for a club at sign-up. Road Atlas doesn't: its accounts pick a club the first time they play Matchday.
+- **Signed in once, signed in everywhere.** Both games are on the same site, so they share the sign-in: signing in or out in one does the same in the other (the key `games.session` in the browser's storage). A player who signed in to Matchday before this existed is signed in to Road Atlas automatically.
+- **Road Atlas progress follows the account.** Coins, cars, upgrades and unlocked levels are saved on the device and sent to the server a moment later (or when the connection is back). If two devices both changed something, both are kept: every car, level and upgrade bought on either, and each device's coins earned minus spent. A guest's progress joins the account on signing in, and the device then starts a new guest game when signing out.
+- **Road Atlas leaderboards** count runs driven while signed in. The server times each run from its start lights, and refuses a distance the car couldn't have driven in that time.
+
+## Matchday: what's in it
+
+- **Clubs and squads.** Pick one of the clubs; the tiles are cartoon players in its kit (or their photos, once uploaded). Each tile type has its own colour and frame shape. Before every level you pick which squad players are on the pitch.
+- **Seasons.** Levels come in seasons, each with its own competition: every win adds your best total on that level to your season points, with a table of players and a table of clubs (all their fans' points added up). A season can have start and end dates; only runs inside them count.
+- **Stadiums.** The first season is played at your club's home ground. Later seasons go round stadiums the admin picks, in the order they set. Stadiums are drawn in their own colours, sky and size, or use an uploaded photo.
+- **9 x 9 boards in any shape**: plus, multiply sign, diamond, heart, cup, shirt, goalmouth and more. Pieces fall straight through gaps in the shape and slide diagonally around obstacles.
+- **Obstacles:**
+  - Ice under a piece (1 or 2 layers): clear the piece on top to crack it.
+  - Frozen players (1 or 2 layers): they can't move, and matching or blasting them cracks the ice.
+  - Stones (1 or 2 hits): match next to them or blast them.
+  - The team bus: for the team that only defends. It is parked across 3 cells, and every match next to it or blast knocks a defender off. When the last one is gone, it drives away.
+- **Goals:** collect players, reach a score, bring footballs down to the goal line, clear ice, free frozen players, break stones, drive off buses.
+- **Special pieces:** 4 in a line makes a striker that points the way you swiped (up or down for a column striker, sideways for a row one; four lined up by falling pieces point along their line). An L or T shape makes a bomb, and 5 in a line makes a golden ball. Swapping two specials together fires a combo.
+- **Scoring:** match points, 1,000 points for each of the level's own moves you don't use, then speed rewards. A clock counts up while it's your turn (animations don't count):
+  - Beating the level's average time adds 10% to those points.
+  - Beating the top 10% time adds another 15%.
+  - Beating the record adds another 25%.
+
+  A slower win loses nothing, and the game doesn't mention it. While you play, the clock's colour shows the best reward still within reach. Stars are based on the total. The times start as estimates from simulated players; once a level has 20 verified wins, the server uses real players' times.
+- **Fair scores.** When you're signed in, the server picks the board (the seed) and replays your moves when you finish, so the score in the tables is the one it counted itself.
+- **Accounts.** Sign up with a username and password to compete. Guests can play everything offline.
+- **Boosters:** Red Card (remove a piece, or hit a stone or the bus), Substitution (swap any two neighbours), Extra Moves (+5 moves). Using a booster doesn't cost a move. Every win earns coins, and a first win also gives a booster.
+- **Fits the phone's shape:** the game is always 1080 units wide and grows taller to match the screen, from 9:16 up to about 9:21. The top bar and booster buttons stay clear of the camera notch and home indicator.
+
+## The admin panel
+
+Sign in at `/admin/` with the first admin from `.env` (add more admins and change passwords there).
+
+- **Seasons and levels:** create, order and publish seasons, set where each is played (home stadium or a list of stadiums in order) and its competition dates. Add, duplicate, order and publish levels. Only published levels in published seasons reach the game.
+- **Level editor:** paint the 9 x 9 board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
+- **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded photos, previewed as the game draws them.
+- **Stadiums:** name, city, capacity, colours, sky and an optional photo, with a live preview.
+- **Users and tables:** find players, ban or unban them, and see each season's tables. The dashboard shows plays and win rates per level.
+
+## Code map
+
+`games/match3/src`:
+
+| Folder | What it holds |
+|---|---|
+| `core/` | Rules engine with no graphics: board shapes, matches, specials, obstacles, gravity, cascades, seeded random numbers, move history, and `replay.ts`, which the server uses to check scores. Has tests. |
+| `content/` | Shared with the server and admin panel: content and API types (`types.ts`), board presets and level checks (`board.ts`), the built-in teams, stadiums and seasons (`defaults.ts`, `default-levels.ts`), and simulated players (`simulate.ts`) |
+| `art/` | All placeholder art, drawn in code: tiles and portraits, obstacles, the board, stadiums and crests (the last four have no Phaser code, so the admin panel uses them too) |
+| `game/` | `BoardView` (animates each engine step), `Hud`, `Effects` (particles, beams, banners) |
+| `scenes/` | Boot, Title, Team, Account, Map (seasons), Squad, Game, Pause, Leaderboard |
+| `state/` | Content from the server (or the built-in copy offline), the API client, and saved progress |
+| `ui/` | Buttons, panels, the sign-in form, and `layout.ts`, which sizes the game to the screen's shape |
+| `audio/` | Placeholder sound effects synthesised with Web Audio |
+
+`games/race/src`: see [games/race/README.md](games/race/README.md). Its `net/` folder holds the account code: `types.ts` (the API contract, shared with the server), `progress.ts` (cleaning and merging saves, shared with the server, with tests), `session.ts` (the shared sign-in), `sync.ts` (cloud saves), `runs.ts` (leaderboard runs) and `api.ts`.
+
+`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts`, and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
+
+In the game's dev server, `window.__game` exposes the running level for testing in the browser console.
+
+## Not built yet
+
+- Coins and boosters live on the device, so the server accepts boosters in a run's history as they are. They move to the server with the shop. The same goes for Road Atlas: the server cleans up a saved game (only real cars, levels and upgrades, numbers in range) but takes its coins as they are.
+- Road Atlas: continuing a run later from where it was left, installing it as an app (like Matchday), and the admin panel's car and level editors.
+- Real art and audio. The players and clubs are fictional, because real ones need licences.
+- App packaging with Capacitor

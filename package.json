@@ -1,0 +1,22 @@
+{
+  "name": "games",
+  "private": true,
+  "description": "A series of casual games that will share accounts, rewards and leaderboards.",
+  "workspaces": [
+    "games/*",
+    "packages/*",
+    "server",
+    "admin"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w games/match3",
+    "dev:race": "npm run dev -w games/race",
+    "dev:server": "npm run dev -w server",
+    "dev:memory": "node server/test/memory-server.mjs",
+    "dev:admin": "npm run dev -w admin",
+    "build": "npm run build -w games/match3 && npm run build -w games/race && npm run build -w admin && npm run build -w server",
+    "start": "npm start -w server",
+    "test": "npm run test --workspaces --if-present -- --maxWorkers=2",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

@@ -1,0 +1,87 @@
+/**
+ * The games server: waits for MySQL, migrates, seeds an empty database with Matchday's built-in content,
+ * creates the first admin, then serves the API, Matchday (/), Road Atlas (/race/) and the admin panel (/admin/).
+ */
+import { mkdir } from 'node:fs/promises';
+import { createApp } from './app';
+import { ConfigError, loadConfig } from './config';
+import { ContentCache, loadContentRows } from './content';
+import { createDb, waitForDb } from './db';
+import { consoleLogger as log } from './log';
+import { migrate } from './migrate';
+import { adminLimits } from './routes/admin';
+import { limits } from './routes/public';
+import { raceLimits, STALE_RUN_MS } from './routes/race';
+import { ensureAdmin, seedIfEmpty } from './seed';
+
+const CONTENT_REFRESH_MS = 3 * 60 * 1000;
+const CLEANUP_MS = 60 * 60 * 1000;
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const db = createDb(config.db);
+  log.info(`Connecting to MySQL at ${config.db.host}:${config.db.port}/${config.db.database} as ${config.db.user}`);
+  await waitForDb(db, log.warn);
+
+  // One server at a time migrates and seeds (named locks belong to a connection, so use one).
+  await db.withConnection(async (c) => {
+    const lock = await c.one<{ ok: number | null }>("SELECT GET_LOCK('matchday_setup', 120) AS ok");
+    if (Number(lock?.ok) !== 1) throw new Error('Timed out waiting for another server to finish setting up the database.');
+    try {
+      const applied = await migrate(c, config.migrationsDir, log.info);
+      if (!applied.length) log.info('Database schema is up to date.');
+      if (await seedIfEmpty(c)) log.info('Empty database: added the built-in teams, stadiums, seasons and levels.');
+      await ensureAdmin(c, config.adminUsername, config.adminPassword, new Date(), log);
+    } finally {
+      await c.one("SELECT RELEASE_LOCK('matchday_setup') AS released");
+    }
+  });
+
+  const content = new ContentCache(() => loadContentRows(db), CONTENT_REFRESH_MS, (e) => log.error('Content refresh failed', e));
+  await content.refresh();
+  await mkdir(config.uploadDir, { recursive: true });
+
+  const app = createApp({ db, config, content, log, now: () => new Date() });
+  const server = app.listen(config.port, (err?: Error) => {
+    // Express 5 calls back with the error when the port can't be used (e.g. already taken).
+    if (err) {
+      log.error(`Could not listen on port ${config.port}`, err);
+      process.exit(1);
+    }
+    log.info(`Games server listening on http://localhost:${config.port} (Matchday at /, Road Atlas at /race/, admin at /admin/)`);
+  });
+
+  const timers = [
+    setInterval(() => content.refresh().catch((e) => log.error('Content refresh failed', e)), CONTENT_REFRESH_MS),
+    setInterval(() => {
+      db.run('DELETE FROM sessions WHERE expires_at < ? LIMIT 10000', [new Date()]).catch((e) => log.error('Session cleanup failed', e));
+      db.run("DELETE FROM race_runs WHERE status = 'started' AND started_at < ? LIMIT 10000", [new Date(Date.now() - STALE_RUN_MS)]).catch((e) =>
+        log.error('Road Atlas run cleanup failed', e),
+      );
+      for (const l of [...Object.values(limits), ...Object.values(adminLimits), ...Object.values(raceLimits)]) l.sweep();
+    }, CLEANUP_MS),
+  ];
+  for (const t of timers) t.unref();
+
+  let stopping = false;
+  const stop = (signal: string): void => {
+    if (stopping) return;
+    stopping = true;
+    log.info(`${signal}: shutting down`);
+    for (const t of timers) clearInterval(t);
+    server.close(() => {
+      db.close().finally(() => process.exit(0));
+    });
+    // Don't wait forever for keep-alive connections.
+    setTimeout(() => process.exit(0), 10_000).unref();
+    server.closeIdleConnections();
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
+}
+
+main().catch((e) => {
+  if (e instanceof ConfigError) log.error(`Configuration error: ${e.message}`);
+  else log.error('The server could not start', e);
+  process.exit(1);
+});

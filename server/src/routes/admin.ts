@@ -1,0 +1,247 @@
+/** Admin API under /api/admin: everything but /login needs an admin Bearer token. */
+import express, { Router } from 'express';
+import type { Deps } from '../app';
+import type { AdminInfo, AdminUser, DashboardResponse, LevelStats, UsersResponse } from '../admin-api';
+import { adminAuth, createSession, deleteSession } from '../auth';
+import { HttpError, invalid, isDuplicateKey, notFound } from '../errors';
+import { clearAdminCookie, setAdminCookie } from '../gate';
+import { parseKind, parseLimit, seasonLeaderboard } from '../leaderboard';
+import { iso } from '../model';
+import { RateLimiter, rateLimit } from '../ratelimit';
+import { fakeVerify, hashPassword, hashToken, verifyPassword } from '../security';
+import { IMAGE_TYPES, MAX_UPLOAD_BYTES, saveImage, sniffImage } from '../uploads';
+import { idOf, obj, parseAdminCreate, parseLogin, str } from '../validate';
+import { adminContentRoutes } from './admin-content';
+
+export const adminLimits = { login: new RateLimiter(10, 10 * 60 * 1000) };
+
+interface AdminRow {
+  id: number;
+  username: string;
+  password_hash: string;
+  created_at: Date;
+  last_login_at: Date | null;
+}
+
+const adminInfo = (a: Pick<AdminRow, 'id' | 'username' | 'created_at' | 'last_login_at'>): AdminInfo => ({
+  id: a.id,
+  username: a.username,
+  createdAt: iso(a.created_at)!,
+  lastLoginAt: iso(a.last_login_at),
+});
+
+/** Start of today, UTC. */
+const todayUtc = (t: Date): Date => new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()));
+
+export function adminRoutes(deps: Deps): Router {
+  const { db, config, content, now } = deps;
+  const r = Router();
+
+  r.post('/login', rateLimit(adminLimits.login, (req) => `admin-login:${req.ip ?? '?'}`), async (req, res) => {
+    const body = parseLogin(req.body);
+    const a = await db.one<AdminRow>('SELECT id, username, password_hash, created_at, last_login_at FROM admins WHERE username = ?', [body.username]);
+    const ok = a ? await verifyPassword(body.password, a.password_hash) : await fakeVerify(body.password);
+    if (!a || !ok) throw new HttpError(401, 'bad_credentials', 'Wrong username or password.');
+    const t = now();
+    const token = await createSession(db, 'admin', a.id, t);
+    await db.run('UPDATE admins SET last_login_at = ? WHERE id = ?', [t, a.id]);
+    if (config.adminOnly) setAdminCookie(req, res, token); // opens the games for this browser (gate.ts)
+    res.json({ token, admin: adminInfo({ ...a, last_login_at: t }) });
+  });
+
+  r.use(adminAuth(db, now));
+  // Any successful write may change what the game shows.
+  r.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') res.on('finish', () => res.statusCode < 400 && content.invalidate());
+    next();
+  });
+
+  r.get('/me', async (req, res) => {
+    const a = await db.one<AdminRow>('SELECT id, username, password_hash, created_at, last_login_at FROM admins WHERE id = ?', [req.admin!.id]);
+    if (!a) throw new HttpError(401, 'unauthorized', 'Sign in again.');
+    // An admin who signed in before admin-only mode was turned on gets the games cookie too.
+    if (config.adminOnly) setAdminCookie(req, res, req.admin!.token);
+    res.json({ admin: adminInfo(a) });
+  });
+
+  r.post('/logout', async (req, res) => {
+    await deleteSession(db, 'admin', req.admin!.token);
+    clearAdminCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  r.put('/password', async (req, res) => {
+    const b = obj(req.body);
+    const current = str(b.currentPassword, 'Current password', { min: 1, max: 200, trim: false });
+    const next = str(b.newPassword, 'New password', { min: 8, max: 200, trim: false });
+    const a = await db.one<AdminRow>('SELECT id, username, password_hash, created_at, last_login_at FROM admins WHERE id = ?', [req.admin!.id]);
+    if (!a || !(await verifyPassword(current, a.password_hash))) throw new HttpError(403, 'bad_credentials', 'The current password is wrong.');
+    await db.run('UPDATE admins SET password_hash = ? WHERE id = ?', [await hashPassword(next), a.id]);
+    // Sign out everywhere else.
+    await db.run("DELETE FROM sessions WHERE kind = 'admin' AND subject_id = ? AND token_hash <> ?", [a.id, hashToken(req.admin!.token)]);
+    res.json({ ok: true });
+  });
+
+  r.get('/admins', async (_req, res) => {
+    const rows = await db.rows<AdminRow>('SELECT id, username, created_at, last_login_at FROM admins ORDER BY id');
+    res.json({ admins: rows.map(adminInfo) });
+  });
+
+  r.post('/admins', async (req, res) => {
+    const body = parseAdminCreate(req.body);
+    const t = now();
+    try {
+      const { insertId } = await db.run('INSERT INTO admins (username, password_hash, created_at) VALUES (?, ?, ?)', [body.username, await hashPassword(body.password), t]);
+      res.status(201).json({ admin: adminInfo({ id: insertId, username: body.username, created_at: t, last_login_at: null }) });
+    } catch (e) {
+      if (isDuplicateKey(e)) throw new HttpError(409, 'username_taken', 'There is already an admin with that username.');
+      throw e;
+    }
+  });
+
+  r.delete('/admins/:id', async (req, res) => {
+    const id = idOf(req.params, 'Admin');
+    if (id === req.admin!.id) throw invalid("You can't remove your own account.");
+    const { affectedRows } = await db.run('DELETE FROM admins WHERE id = ?', [id]);
+    if (!affectedRows) throw notFound('Admin');
+    await db.run("DELETE FROM sessions WHERE kind = 'admin' AND subject_id = ?", [id]);
+    res.json({ ok: true });
+  });
+
+  r.get('/dashboard', async (_req, res) => {
+    const t = now();
+    const [users, recent, today, levels] = await Promise.all([
+      db.one<{ n: number }>('SELECT COUNT(*) AS n FROM users'),
+      db.one<{ n: number }>('SELECT COUNT(*) AS n FROM users WHERE created_at >= ?', [new Date(t.getTime() - 7 * 864e5)]),
+      db.one<{ runs: number; wins: number }>("SELECT COUNT(*) AS runs, COALESCE(SUM(status = 'won'), 0) AS wins FROM runs WHERE started_at >= ?", [todayUtc(t)]),
+      db.rows<{ id: number; season_id: number; name: string; status: 'draft' | 'published'; plays: number; wins: number }>(
+        `SELECT l.id, l.season_id, l.name, l.status, COUNT(r.id) AS plays, COALESCE(SUM(r.status = 'won'), 0) AS wins
+           FROM levels l
+           JOIN seasons s ON s.id = l.season_id
+           LEFT JOIN runs r ON r.level_id = l.id AND r.status <> 'rejected'
+          GROUP BY l.id, l.season_id, l.name, l.status, l.sort_order, s.id, s.sort_order
+          ORDER BY s.sort_order, s.id, l.sort_order, l.id`,
+      ),
+    ]);
+    const out: DashboardResponse = {
+      users: Number(users?.n ?? 0),
+      newUsers7d: Number(recent?.n ?? 0),
+      runsToday: Number(today?.runs ?? 0),
+      winsToday: Number(today?.wins ?? 0),
+      levels: levels.map(
+        (l): LevelStats => ({
+          levelId: l.id,
+          seasonId: l.season_id,
+          name: l.name,
+          status: l.status,
+          plays: Number(l.plays),
+          wins: Number(l.wins),
+          winRate: Number(l.plays) > 0 ? Number(l.wins) / Number(l.plays) : null,
+        }),
+      ),
+    };
+    res.json(out);
+  });
+
+  r.get('/users', async (req, res) => {
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 40) : '';
+    const limit = parseLimit(req.query.limit);
+    const offset = typeof req.query.offset === 'string' && /^\d{1,7}$/.test(req.query.offset) ? Number(req.query.offset) : 0;
+    let where = '';
+    const params: unknown[] = [];
+    if (search) {
+      where = 'WHERE u.username LIKE ?';
+      params.push(`%${search.replace(/[\\%_]/g, '\\$&')}%`);
+      if (/^\d{1,10}$/.test(search)) {
+        where += ' OR u.id = ?';
+        params.push(Number(search));
+      }
+    }
+    const [rows, total] = await Promise.all([
+      db.rows<{ id: number; username: string; team_id: number | null; banned: number; created_at: Date; last_seen_at: Date | null; runs: number; wins: number }>(
+        `SELECT u.id, u.username, u.team_id, u.banned, u.created_at, u.last_seen_at,
+                (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
+                (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
+           FROM users u ${where}
+          ORDER BY u.created_at DESC, u.id DESC
+          LIMIT ? OFFSET ?`,
+        [...params, limit, offset],
+      ),
+      db.one<{ n: number }>(`SELECT COUNT(*) AS n FROM users u ${where}`, params),
+    ]);
+    const out: UsersResponse = { users: rows.map(adminUser), total: Number(total?.n ?? 0) };
+    res.json(out);
+  });
+
+  const loadUser = async (id: number): Promise<AdminUser> => {
+    const u = await db.one<{ id: number; username: string; team_id: number | null; banned: number; created_at: Date; last_seen_at: Date | null; runs: number; wins: number }>(
+      `SELECT u.id, u.username, u.team_id, u.banned, u.created_at, u.last_seen_at,
+              (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
+              (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
+         FROM users u WHERE u.id = ?`,
+      [id],
+    );
+    if (!u) throw notFound('Player');
+    return adminUser(u);
+  };
+
+  r.post('/users/:id/ban', async (req, res) => {
+    const id = idOf(req.params, 'Player');
+    await loadUser(id);
+    await db.run('UPDATE users SET banned = 1 WHERE id = ?', [id]);
+    await db.run("DELETE FROM sessions WHERE kind = 'user' AND subject_id = ?", [id]);
+    res.json({ user: await loadUser(id) });
+  });
+
+  r.post('/users/:id/unban', async (req, res) => {
+    const id = idOf(req.params, 'Player');
+    await loadUser(id);
+    await db.run('UPDATE users SET banned = 0 WHERE id = ?', [id]);
+    res.json({ user: await loadUser(id) });
+  });
+
+  r.delete('/users/:id', async (req, res) => {
+    const id = idOf(req.params, 'Player');
+    const { affectedRows } = await db.run('DELETE FROM users WHERE id = ?', [id]);
+    if (!affectedRows) throw notFound('Player');
+    await db.run("DELETE FROM sessions WHERE kind = 'user' AND subject_id = ?", [id]);
+    res.json({ ok: true });
+  });
+
+  r.get('/seasons/:id/leaderboard', async (req, res) => {
+    const seasonId = idOf(req.params, 'Season');
+    if (!(await db.one('SELECT id FROM seasons WHERE id = ?', [seasonId]))) throw notFound('Season');
+    const kind = parseKind(req.query.kind);
+    if (!kind) throw invalid("kind must be 'players' or 'teams'.");
+    res.json(await seasonLeaderboard(db, seasonId, kind, parseLimit(req.query.limit), null));
+  });
+
+  r.post('/uploads', express.raw({ type: () => true, limit: MAX_UPLOAD_BYTES }), async (req, res) => {
+    const type = String(req.headers['content-type'] ?? '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const declared = IMAGE_TYPES[type];
+    if (!declared) throw new HttpError(415, 'unsupported_type', 'Upload a PNG, JPEG or WebP image.');
+    const data = req.body as unknown;
+    if (!Buffer.isBuffer(data) || data.length === 0) throw invalid('The upload is empty.');
+    if (sniffImage(data) !== declared) throw new HttpError(415, 'unsupported_type', "That file isn't a valid PNG, JPEG or WebP image.");
+    res.status(201).json({ url: await saveImage(config.uploadDir, data, declared) });
+  });
+
+  r.use(adminContentRoutes(deps));
+  return r;
+}
+
+function adminUser(u: { id: number; username: string; team_id: number | null; banned: number; created_at: Date; last_seen_at: Date | null; runs: number; wins: number }): AdminUser {
+  return {
+    id: u.id,
+    username: u.username,
+    teamId: u.team_id,
+    banned: !!Number(u.banned),
+    createdAt: iso(u.created_at)!,
+    lastSeenAt: iso(u.last_seen_at),
+    runs: Number(u.runs),
+    wins: Number(u.wins),
+  };
+}

@@ -1,0 +1,158 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
+import type { Config } from './config';
+import type { ContentCache } from './content';
+import type { Db } from './db';
+import { HttpError } from './errors';
+import { adminOnly } from './gate';
+import type { Logger } from './log';
+import { adminRoutes } from './routes/admin';
+import { publicRoutes } from './routes/public';
+import { raceRoutes } from './routes/race';
+
+export interface Deps {
+  db: Db;
+  config: Config;
+  content: ContentCache;
+  log: Logger;
+  now: () => Date;
+}
+
+/** Lets the listed origins (e.g. a Capacitor app) call the API. Tokens go in a header, so no cookies are involved. */
+export function cors(origins: readonly string[]): RequestHandler {
+  const any = origins.includes('*');
+  const allowed = new Set(origins);
+  return (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && (any || allowed.has(origin))) {
+      res.setHeader('Access-Control-Allow-Origin', any ? '*' : origin);
+      res.vary('Origin');
+      if (req.method === 'OPTIONS') {
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader('Access-Control-Max-Age', '86400');
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  };
+}
+
+/** Serves a Vite build: hashed files under assets/ are cached for a year, everything else is revalidated. */
+function staticBuild(dir: string): RequestHandler {
+  return express.static(dir, {
+    index: 'index.html',
+    setHeaders(res, file) {
+      const hashed = file.split(path.sep).includes('assets');
+      res.setHeader('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+    },
+  });
+}
+
+/** Single-page app fallback: paths without a file extension get index.html. */
+function spaFallback(dir: string, prefix: string): RequestHandler {
+  const index = path.join(dir, 'index.html');
+  return (req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.path.startsWith(prefix) || path.extname(req.path)) return next();
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(index);
+  };
+}
+
+export function errorHandler(log: Logger): ErrorRequestHandler {
+  return (err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
+      return;
+    }
+    const e = err as { type?: string; status?: number; statusCode?: number; message?: string };
+    const status = e.status ?? e.statusCode;
+    if (e.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'invalid_json', message: 'The request body is not valid JSON.' });
+    } else if (e.type === 'entity.too.large') {
+      res.status(413).json({ error: 'too_large', message: 'The request body is too large.' });
+    } else if (status === 404) {
+      res.status(404).json({ error: 'not_found', message: 'Not found.' });
+    } else if (typeof status === 'number' && status >= 400 && status < 500) {
+      res.status(status).json({ error: 'bad_request', message: e.message ?? 'Bad request.' });
+    } else {
+      log.error(`${req.method} ${req.originalUrl} failed`, err);
+      res.status(500).json({ error: 'server_error', message: 'Something went wrong on the server. Try again.' });
+    }
+  };
+}
+
+export function createApp(deps: Deps): express.Express {
+  const { config, log } = deps;
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.trustProxy);
+  app.set('etag', 'weak');
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // Until the games open to everyone: signed-in admins only (see gate.ts).
+  if (config.adminOnly) app.use(adminOnly(deps.db, deps.now));
+
+  app.use('/api', cors(config.corsOrigins), (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+  app.use('/api', express.json({ limit: '512kb' }));
+  app.use('/api/admin', adminRoutes(deps));
+  app.use('/api/race', raceRoutes(deps));
+  app.use('/api', publicRoutes(deps));
+  app.use('/api', (req, _res, next) => next(new HttpError(404, 'not_found', `No API endpoint ${req.method} ${req.originalUrl}.`)));
+
+  // Android app links for an app that wraps the game (see Config.android).
+  app.get('/.well-known/assetlinks.json', (_req, res, next) => {
+    if (!config.android) return next();
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: { namespace: 'android_app', package_name: config.android.packageName, sha256_cert_fingerprints: config.android.sha256 },
+      },
+    ]);
+  });
+
+  // Uploaded images have random names and never change. CORS too, so an app build can draw them into WebGL textures.
+  app.use('/uploads', cors(config.corsOrigins), express.static(config.uploadDir, { maxAge: '365d', immutable: true, index: false, dotfiles: 'deny', fallthrough: false }));
+
+  if (existsSync(path.join(config.adminDir, 'index.html'))) {
+    app.use('/admin', (_req, res, next) => {
+      res.setHeader('X-Frame-Options', 'DENY');
+      next();
+    });
+    app.use('/admin', staticBuild(config.adminDir));
+    app.use(spaFallback(config.adminDir, '/admin/'));
+  } else {
+    log.warn(`No admin build in ${config.adminDir}: /admin is not served (run npm run build).`);
+  }
+  // Road Atlas, before Matchday: Matchday's page answers every other path without a file extension.
+  if (existsSync(path.join(config.raceDir, 'index.html'))) {
+    // (Routes ignore a trailing slash, so check the path itself.)
+    app.get('/race', (req, res, next) => (req.path === '/race' ? res.redirect(301, '/race/') : next()));
+    app.use('/race', staticBuild(config.raceDir));
+    app.use(spaFallback(config.raceDir, '/race/'));
+  } else {
+    log.warn(`No Road Atlas build in ${config.raceDir}: /race/ is not served (run npm run build).`);
+  }
+  if (existsSync(path.join(config.gameDir, 'index.html'))) {
+    app.use(staticBuild(config.gameDir));
+    app.use(spaFallback(config.gameDir, '/'));
+  } else {
+    log.warn(`No game build in ${config.gameDir}: / is not served (run npm run build).`);
+  }
+
+  app.use((req, _res, next) => next(new HttpError(404, 'not_found', `Nothing at ${req.path}.`)));
+  app.use(errorHandler(log));
+  return app;
+}

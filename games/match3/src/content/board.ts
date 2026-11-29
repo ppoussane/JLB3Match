@@ -1,0 +1,176 @@
+/**
+ * Board shapes, obstacles and level checks. Pure functions, shared by the game, the server and the
+ * admin panel's level editor.
+ */
+import { BUS_WIDTH } from '../core/match3';
+import type { BoardDef, BoardItem, Goal, LevelDef, ObstacleType, Pos } from '../core/types';
+
+export { BUS_WIDTH };
+/** Every level is played on a 9 x 9 grid; its shape can leave cells out. */
+export const BOARD_SIZE = 9;
+/** Limits on obstacle strength. */
+export const MAX_HP: Record<ObstacleType, number> = { ice: 2, frozen: 2, stone: 2, bus: 9 };
+
+export const OBSTACLE_INFO: Record<ObstacleType, { name: string; hpName: string; about: string }> = {
+  ice: { name: 'Ice', hpName: 'layers', about: 'Sits under a piece. Clear the piece on top to crack it.' },
+  frozen: { name: 'Frozen player', hpName: 'layers', about: "The piece can't move. Match it or blast it to crack the ice." },
+  stone: { name: 'Stone', hpName: 'hits', about: 'Fills a cell. Match next to it or blast it to break it.' },
+  bus: { name: 'Team bus', hpName: 'defenders', about: `Parked across ${BUS_WIDTH} cells. Every match next to it or blast knocks a defender off.` },
+};
+
+const rows9 = (f: (r: number, c: number) => boolean): string[] =>
+  Array.from({ length: BOARD_SIZE }, (_, r) => Array.from({ length: BOARD_SIZE }, (_, c) => (f(r, c) ? '#' : '.')).join(''));
+
+const mid = (BOARD_SIZE - 1) / 2;
+
+/** Ready-made shapes for the level editor. '#' is a cell, '.' is outside the shape. */
+export const SHAPES: Record<string, { name: string; shape: string[] }> = {
+  full: { name: 'Full pitch', shape: rows9(() => true) },
+  plus: { name: 'Plus', shape: rows9((r, c) => Math.abs(r - mid) <= 1.5 || Math.abs(c - mid) <= 1.5) },
+  cross: { name: 'Multiply (X)', shape: rows9((r, c) => Math.abs(r - c) <= 1 || Math.abs(r + c - 2 * mid) <= 1) },
+  diamond: { name: 'Diamond', shape: rows9((r, c) => Math.abs(r - mid) + Math.abs(c - mid) <= 5) },
+  circle: { name: 'Football', shape: rows9((r, c) => (r - mid) ** 2 + (c - mid) ** 2 <= 4.6 ** 2) },
+  ring: { name: 'Centre circle', shape: rows9((r, c) => !(Math.abs(r - mid) <= 1 && Math.abs(c - mid) <= 1)) },
+  hourglass: { name: 'Hourglass', shape: rows9((r, c) => Math.abs(c - mid) <= Math.abs(r - mid) + 1) },
+  heart: {
+    name: 'Heart',
+    shape: ['.##...##.', '####.####', '#########', '#########', '#########', '.#######.', '..#####..', '...###...', '....#....'],
+  },
+  goal: { name: 'Goalmouth', shape: ['#########', '#########', '#########', '###...###', '###...###', '###...###', '###...###', '###...###', '###...###'] },
+  arrow: { name: 'Arrow', shape: ['....#....', '...###...', '..#####..', '.#######.', '#########', '...###...', '...###...', '...###...', '...###...'] },
+  wings: { name: 'Two wings', shape: rows9((_, c) => c !== 4) },
+  shirt: { name: 'Shirt', shape: ['###...###', '#########', '#########', '..#####..', '..#####..', '..#####..', '..#####..', '..#####..', '..#####..'] },
+  cup: { name: 'Cup', shape: ['#########', '#########', '.#######.', '..#####..', '...###...', '...###...', '..#####..', '.#######.', '.#######.'] },
+};
+
+export function fullShape(rows = BOARD_SIZE, cols = BOARD_SIZE): string[] {
+  return Array.from({ length: rows }, () => '#'.repeat(cols));
+}
+
+/** The level's board, filled in: a full rectangle when the level has none. */
+export function boardOf(level: Pick<LevelDef, 'rows' | 'cols' | 'board'>): BoardDef {
+  return level.board ?? { shape: fullShape(level.rows, level.cols), items: [] };
+}
+
+export const isCellIn = (shape: string[], r: number, c: number): boolean => shape[r]?.[c] === '#';
+
+export function cellsOf(shape: string[]): Pos[] {
+  const out: Pos[] = [];
+  shape.forEach((row, r) => [...row].forEach((ch, c) => ch === '#' && out.push({ r, c })));
+  return out;
+}
+
+/** Cells an item covers: a bus covers BUS_WIDTH cells of its row, everything else one. */
+export function itemCells(item: Pick<BoardItem, 'type' | 'r' | 'c'>): Pos[] {
+  const w = item.type === 'bus' ? BUS_WIDTH : 1;
+  return Array.from({ length: w }, (_, i) => ({ r: item.r, c: item.c + i }));
+}
+
+/** Items of each type on a board. */
+export function countItems(board: BoardDef): Record<ObstacleType, number> {
+  const n: Record<ObstacleType, number> = { ice: 0, frozen: 0, stone: 0, bus: 0 };
+  for (const it of board.items) n[it.type]++;
+  return n;
+}
+
+const OBSTACLE_GOALS: ObstacleType[] = ['ice', 'frozen', 'stone', 'bus'];
+export const isObstacleGoal = (g: Goal): g is Extract<Goal, { type: ObstacleType }> => (OBSTACLE_GOALS as string[]).includes(g.type);
+
+/**
+ * Places an item, replacing whatever it would clash with. Ice and a frozen player can share a cell;
+ * stones and buses need cells of their own. Returns the new item list, or null if it doesn't fit.
+ */
+export function placeItem(board: BoardDef, item: BoardItem): BoardItem[] | null {
+  const cells = itemCells(item);
+  if (!cells.every((p) => isCellIn(board.shape, p.r, p.c))) return null;
+  const solid = item.type === 'stone' || item.type === 'bus';
+  const clash = (other: BoardItem): boolean => {
+    const overlaps = itemCells(other).some((p) => cells.some((q) => q.r === p.r && q.c === p.c));
+    if (!overlaps) return false;
+    if (other.type === item.type) return true;
+    const otherSolid = other.type === 'stone' || other.type === 'bus';
+    return solid || otherSolid;
+  };
+  return [...board.items.filter((it) => !clash(it)), item];
+}
+
+/** Removes every item covering a cell. */
+export function removeItemsAt(board: BoardDef, p: Pos): BoardItem[] {
+  return board.items.filter((it) => !itemCells(it).some((q) => q.r === p.r && q.c === p.c));
+}
+
+/** Turns cells on or off; items left outside the shape are dropped. */
+export function withShape(board: BoardDef, shape: string[]): BoardDef {
+  return { shape, items: board.items.filter((it) => itemCells(it).every((p) => isCellIn(shape, p.r, p.c))) };
+}
+
+export interface LevelCheck {
+  /** Problems that make the level unplayable or broken: don't publish. */
+  errors: string[];
+  /** Worth a look, but the level works. */
+  warnings: string[];
+}
+
+/** Checks a level definition: the board, goals, stars and times. */
+export function checkLevel(level: LevelDef): LevelCheck {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const board = boardOf(level);
+  if (!level.name?.trim()) errors.push('The level needs a name.');
+  if (level.rows !== BOARD_SIZE || level.cols !== BOARD_SIZE) warnings.push(`Levels are usually ${BOARD_SIZE} x ${BOARD_SIZE}.`);
+  if (board.shape.length !== level.rows || board.shape.some((row) => row.length !== level.cols || /[^#.]/.test(row)))
+    errors.push(`The shape must be ${level.rows} rows of ${level.cols} characters, each '#' or '.'.`);
+  if (!Number.isInteger(level.colors) || level.colors < 3 || level.colors > 6) errors.push('Player types must be 3 to 6.');
+  if (!Number.isInteger(level.moves) || level.moves < 1) errors.push('Moves must be at least 1.');
+
+  const cells = cellsOf(board.shape);
+  if (cells.length < 20) errors.push(`The shape has only ${cells.length} cells; it needs at least 20.`);
+  else if (cells.length < 35) warnings.push(`Small board (${cells.length} cells): check it doesn't run out of moves too often.`);
+
+  const solid = new Set<string>();
+  const seen = new Map<string, ObstacleType[]>();
+  for (const it of board.items) {
+    const name = OBSTACLE_INFO[it.type]?.name ?? it.type;
+    if (!OBSTACLE_INFO[it.type]) {
+      errors.push(`Unknown item type '${it.type}'.`);
+      continue;
+    }
+    if (!Number.isInteger(it.hp) || it.hp < 1 || it.hp > MAX_HP[it.type]) errors.push(`${name} at row ${it.r + 1}, column ${it.c + 1} needs 1 to ${MAX_HP[it.type]} ${OBSTACLE_INFO[it.type].hpName}.`);
+    for (const p of itemCells(it)) {
+      const k = `${p.r},${p.c}`;
+      if (!isCellIn(board.shape, p.r, p.c)) errors.push(`${name} at row ${it.r + 1}, column ${it.c + 1} is outside the shape.`);
+      const here = seen.get(k) ?? [];
+      if (here.includes(it.type) || ((it.type === 'stone' || it.type === 'bus') && here.length > 0) || (here.length > 0 && solid.has(k)))
+        errors.push(`Two items overlap at row ${p.r + 1}, column ${p.c + 1}.`);
+      here.push(it.type);
+      seen.set(k, here);
+      if (it.type === 'stone' || it.type === 'bus') solid.add(k);
+    }
+  }
+  const pieces = cells.length - solid.size;
+  if (pieces < 15) errors.push('Too few cells are left for pieces once stones and buses are placed.');
+
+  const counts = countItems(board);
+  if (!Array.isArray(level.goals) || level.goals.length === 0) errors.push('Add at least one goal.');
+  else if (level.goals.length > 4) errors.push('At most 4 goals fit on the screen.');
+  for (const g of level.goals ?? []) {
+    if (g.type === 'collect') {
+      if (!(g.color >= 0 && g.color < level.colors)) errors.push(`A collect goal uses player type ${g.color + 1}, but the level has ${level.colors}.`);
+      if (!(g.count > 0)) errors.push('Collect goals need a count.');
+    } else if (g.type === 'score') {
+      if (!(g.target > 0)) errors.push('The score goal needs a target.');
+    } else if (g.type === 'balls') {
+      if (!(g.count > 0)) errors.push('The football goal needs a count.');
+    } else if (isObstacleGoal(g)) {
+      if (!(g.count > 0)) errors.push(`The ${OBSTACLE_INFO[g.type].name.toLowerCase()} goal needs a count.`);
+      if (g.count > counts[g.type]) errors.push(`The goal asks for ${g.count} ${OBSTACLE_INFO[g.type].name.toLowerCase()}, but the board has ${counts[g.type]}.`);
+    } else errors.push(`Unknown goal type '${(g as { type: string }).type}'.`);
+  }
+  if (level.goals?.some((g) => g.type === 'balls') && (level.ballsOnBoard ?? 1) < 1) errors.push('Footballs on the board must be at least 1.');
+
+  const s = level.stars;
+  if (!Array.isArray(s) || s.length !== 3 || !(s[0] > 0 && s[0] <= s[1] && s[1] <= s[2])) errors.push('Star scores must be 3 rising numbers.');
+  const t = level.times;
+  if (!t || !(t.record > 0 && t.record <= t.top10 && t.top10 <= t.average)) errors.push('Times must rise: record, then top 10%, then average.');
+  return { errors, warnings };
+}

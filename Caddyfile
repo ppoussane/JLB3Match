@@ -1,0 +1,7 @@
+# HTTPS in front of the app (docker compose --profile https up -d): Matchday at /, Road Atlas at /race/.
+# Caddy gets and renews the certificate for DOMAIN by itself; DOMAIN must point at this server.
+# Other websites on this server get their own block here (see "Other sites on the same server" in DEPLOY.md).
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}
