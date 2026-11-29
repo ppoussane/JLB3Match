@@ -37,11 +37,15 @@ Both take a backup first, keep the server's settings and uploaded files, and run
 
 The first admin passwords were generated on the server: `grep ADMIN_PASSWORD /srv/games/.env` and `grep ADMIN_PASSWORD /var/www/chareharch/.env`. Change them after signing in (games: Admins page; Chareharch: Settings). They are only read when the admin account is first created.
 
+**Private for now (since 2026-11-29):** both sites open for the admin only.
+- Games: `ADMIN_ONLY=1`. Everyone else gets the admin panel's sign-in, and the games' files and API answer 401. Signing in there opens the games in that browser (or installed app) for 12 hours. To open them to everyone: `ADMIN_ONLY=0`, then restart the games.
+- Chareharch: `SITE_PRIVATE=true`. Everyone else gets the sign-in page (no sign-ups), and anyone else who signs in is signed out. To open it: `SITE_PRIVATE=false`, then run `optimize`.
+
 Chareharch's email goes to its log (`MAIL_MAILER=log`) until an SMTP account is set in its `.env` (`MAIL_MAILER=smtp`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`). Until then, sign-up verification emails and contact-form notifications are not delivered (contact messages still appear in Admin → Messages).
 
 ## Domain, CDN and HTTPS
 
-- **DNS:** at ArvanCloud (name servers `i.ns.arvancdn.ir` and `n.ns.arvancdn.ir`). Three A records, `@`, `www` and `games`, point at 62.3.42.238 with the CDN (cloud) on. Visitors connect to ArvanCloud, and ArvanCloud connects to this server.
+- **DNS:** at ArvanCloud (name servers `i.ns.arvancdn.ir` and `n.ns.arvancdn.ir`). Three A records, `@`, `www` and `games`, point at 62.3.42.238. `@` and `www` have the CDN (cloud) on: visitors connect to ArvanCloud, and ArvanCloud connects to this server. `games` is DNS only (cloud off) since ArvanCloud's HTTPS couldn't be turned on, so it reaches this server directly, with its own certificate.
 - **What visitors see:** ArvanCloud's certificate. In the ArvanCloud panel, three settings should be on: HTTPS with its free certificate, redirect HTTP to HTTPS, and HTTPS as each record's protocol for reaching this server.
 - **This server's certificates:** from Let's Encrypt (certbot, webroot `/var/www/letsencrypt`, an account without an email address), one for `chareharch.ir` with `www` and one for `games.chareharch.ir`. `certbot.timer` renews them, and nginx reloads afterwards (`/etc/letsencrypt/renewal-hooks/deploy/reload-nginx`). To test renewal: `certbot renew --dry-run --no-random-sleep-on-renew`.
 - **Visitor addresses:** nginx takes the visitor's address (`X-Real-IP`) and protocol (`X-Forwarded-Proto`) from the CDN's headers, and only on requests from ArvanCloud's addresses. Those are listed in `/etc/nginx/conf.d/cdn.conf`, which `/usr/local/sbin/update-cdn-ips` (from `update-cdn-ips.sh`) rewrites every Monday. This way the logs and the games' rate limits see real visitors, not ArvanCloud.
@@ -82,6 +86,6 @@ Restore a database: `gunzip -c games-2026-11-29.sql.gz | mysql games` (or `chare
 
 ## Still to do
 
-- Turn on HTTPS in the ArvanCloud panel (the three settings above). Until then the sites work over plain HTTP only.
+- HTTPS for chareharch.ir: either turn on HTTPS in the ArvanCloud panel (the three settings above), or turn the CDN off for `@` and `www` like `games`. Until then it works over plain HTTP only, including the admin's sign-in.
 - After that, send Chareharch's cookies over HTTPS only: `SESSION_SECURE_COOKIE=true` in its `.env`, then `optimize`. Not before, because browsers drop such cookies over plain HTTP and every form would fail.
 - Email for Chareharch (see Settings and passwords).
