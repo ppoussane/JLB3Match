@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { SHAPES } from '@game/content/board';
-import type { Venue } from '@game/content/types';
+import { PITCH_COLORS, type Venue } from '@game/content/types';
 import { PIECES } from '@game/data/pieces';
 import type { AdminLevel, AdminSeason, AdminStadium } from '@server/admin-api';
 import { ApiError, api } from '../api';
-import { MiniBoard } from '../components/art';
-import { Button, Card, ErrorBox, Field, IconButton, Modal, MoveButtons, PageHeader, Spinner, StatusPill, confirmDialog, moved, toast, toastError } from '../components/ui';
+import { MiniBoard, MiniPitch } from '../components/art';
+import { Button, Card, ColorInput, ErrorBox, Field, IconButton, Modal, MoveButtons, PageHeader, Spinner, StatusPill, confirmDialog, moved, toast, toastError } from '../components/ui';
 import { fromLocalInput, num, toLocalInput } from '../lib/format';
 import { useLoad } from '../lib/hooks';
 import { goalText, levelsPerStadium, newLevel } from '../lib/level';
@@ -87,11 +87,13 @@ function SeasonSettings({ season, stadiums, onSaved }: { season: AdminSeason; st
   const [list, setList] = useState<number[]>(season.stadiums);
   const [startsAt, setStartsAt] = useState(toLocalInput(season.startsAt));
   const [endsAt, setEndsAt] = useState(toLocalInput(season.endsAt));
+  const [pitch, setPitch] = useState(season.pitch);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     setName(season.name);
     setVenue(season.venue);
     setList(season.stadiums);
+    setPitch(season.pitch);
     setStartsAt(toLocalInput(season.startsAt));
     setEndsAt(toLocalInput(season.endsAt));
   }, [season]);
@@ -99,7 +101,14 @@ function SeasonSettings({ season, stadiums, onSaved }: { season: AdminSeason; st
   const save = async (): Promise<void> => {
     setBusy(true);
     try {
-      const r = await api.put<{ season: AdminSeason }>(`/seasons/${season.id}`, { name, venue, stadiums: list, startsAt: fromLocalInput(startsAt), endsAt: fromLocalInput(endsAt) });
+      const r = await api.put<{ season: AdminSeason }>(`/seasons/${season.id}`, {
+        name,
+        venue,
+        stadiums: list,
+        pitch,
+        startsAt: fromLocalInput(startsAt),
+        endsAt: fromLocalInput(endsAt),
+      });
       onSaved(r.season);
       toast('Season saved');
     } catch (e) {
@@ -115,6 +124,12 @@ function SeasonSettings({ season, stadiums, onSaved }: { season: AdminSeason; st
         <input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
       </Field>
       <VenueEditor venue={venue} stadiums={list} all={stadiums} levelCount={season.levels.length} onVenue={setVenue} onStadiums={setList} />
+      <Field label="Pitch colour" hint="The grass under the players in this season's levels. Give each season a slightly different green.">
+        <div className="pitch-field">
+          <ColorInput value={pitch} onChange={setPitch} swatches={PITCH_COLORS} />
+          <MiniPitch grass={pitch} />
+        </div>
+      </Field>
       <fieldset className="fieldset">
         <legend>Competition</legend>
         <p className="field-hint">Only levels started between these dates count for the season tables. Leave a date empty for no limit.</p>

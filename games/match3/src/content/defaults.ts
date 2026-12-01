@@ -1,11 +1,12 @@
 /**
- * The content the game ships with: fictional clubs, their squads and stadiums, and the first two seasons.
+ * The content the game ships with: fictional clubs, their squads and stadiums, and three seasons.
  * The game falls back to it when the server can't be reached, and the server copies it into an empty
- * database on its first start. After that, the admin panel is where content is edited.
+ * database on its first start (seasons added later reach older databases once: see server/src/seed.ts).
+ * After that, the admin panel is where content is edited.
  */
 import { Rng } from '../core/rng';
-import { SEASON_1_LEVELS, SEASON_2_LEVELS } from './default-levels';
-import type { Beard, Content, HairStyle, Mouth, PlayerDef, PlayerFace, Position, SeasonDef, StadiumDef, TeamDef } from './types';
+import { SEASON_1_LEVELS, SEASON_2_LEVELS, SEASON_3_LEVELS } from './default-levels';
+import { type Beard, type Content, type HairStyle, type Mouth, PITCH_COLORS, type PlayerDef, type PlayerFace, type Position, type SeasonDef, type StadiumDef, type TeamDef } from './types';
 
 function hash(text: string): number {
   let h = 2166136261;
@@ -121,13 +122,16 @@ export const DEFAULT_STADIUMS: StadiumDef[] = [
   stadium(12, 'Mountain Ground', 'Highcliff', 15000, 'day', '#7c3aed', '#f8fafc', '#2f9e52'),
 ];
 
+/** Each season has its own shade of pitch green (PITCH_COLORS, in order). */
 export const DEFAULT_SEASONS: SeasonDef[] = [
-  { id: 1, name: 'Home Season', venue: 'home', stadiums: [], startsAt: null, endsAt: null, levels: SEASON_1_LEVELS },
-  { id: 2, name: 'Away Days', venue: 'list', stadiums: [9, 10, 11, 12], startsAt: null, endsAt: null, levels: SEASON_2_LEVELS },
+  { id: 1, name: 'Home Season', venue: 'home', stadiums: [], pitch: PITCH_COLORS[0], startsAt: null, endsAt: null, levels: SEASON_1_LEVELS },
+  { id: 2, name: 'Away Days', venue: 'list', stadiums: [9, 10, 11, 12], pitch: PITCH_COLORS[1], startsAt: null, endsAt: null, levels: SEASON_2_LEVELS },
+  // Away at other clubs' grounds, the semi-final at Mountain Ground and the final at the National Stadium.
+  { id: 3, name: 'Cup Run', venue: 'list', stadiums: [3, 6, 1, 8, 4, 7, 2, 5, 12, 9], pitch: PITCH_COLORS[2], startsAt: null, endsAt: null, levels: SEASON_3_LEVELS },
 ];
 
 export const DEFAULT_CONTENT: Content = {
-  version: 'builtin-1',
+  version: 'builtin-2',
   teams: DEFAULT_TEAMS,
   stadiums: DEFAULT_STADIUMS,
   seasons: DEFAULT_SEASONS,

@@ -142,7 +142,7 @@ export function PlayerForm({ teamId, kit, player, onSaved, onClose }: { teamId: 
             Random face
           </Button>
         </fieldset>
-        <Field label="Photo" hint="A head-and-shoulders photo replaces the drawn face on the tiles.">
+        <Field label="Photo" hint="A photo with the face near the top middle replaces the drawn player. The tiles zoom in on the face.">
           <ImageField value={photo} onChange={setPhoto} label="photo" square />
         </Field>
         <div className="modal-actions">

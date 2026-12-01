@@ -130,7 +130,9 @@ export function gameUrl(dev: boolean, loc: { protocol: string; hostname: string;
   return dev ? `${loc.protocol}//${loc.hostname}:5180/` : `${loc.origin}/`;
 }
 
-export const playtestUrl = (game: string, level: LevelDef): string => `${game}#playtest=${base64url(JSON.stringify(level))}`;
+/** The game's play test link for a level, on its season's pitch colour. */
+export const playtestUrl = (game: string, level: LevelDef, pitch?: string): string =>
+  `${game}#playtest=${base64url(JSON.stringify(level))}${pitch && /^#[0-9a-f]{6}$/i.test(pitch) ? `&pitch=${pitch.slice(1)}` : ''}`;
 
 /** JSON with sorted keys, to tell whether an edited level differs from the saved one. */
 export function stableStringify(v: unknown): string {

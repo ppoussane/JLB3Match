@@ -1,5 +1,5 @@
 import { DEFAULT_CONTENT } from '../content/defaults';
-import type { Content, SeasonDef, StadiumDef, TeamDef } from '../content/types';
+import { type Content, DEFAULT_PITCH, type SeasonDef, type StadiumDef, type TeamDef } from '../content/types';
 import type { LevelDef } from '../core/types';
 import { api } from './api';
 
@@ -66,6 +66,11 @@ const FALLBACK_STADIUM: StadiumDef = {
 /** The team's home ground. */
 export function homeStadium(team: TeamDef): StadiumDef {
   return stadiumById(team.stadiumId) ?? content.stadiums[0] ?? FALLBACK_STADIUM;
+}
+
+/** The grass colour of a season's pitch (content cached from an older server has none). */
+export function pitchFor(season: SeasonDef | undefined): string {
+  return season?.pitch && /^#[0-9a-f]{6}$/i.test(season.pitch) ? season.pitch : DEFAULT_PITCH;
 }
 
 /**

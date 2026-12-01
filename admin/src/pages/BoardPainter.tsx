@@ -1,7 +1,9 @@
 /** The 9 x 9 board painter: click or drag to paint cells and obstacles with the game's own rules and art. */
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { darken } from '@game/art/canvas';
 import { drawBus, drawFrozen, drawIce, drawObstacleIcon, drawStone, stoneLook } from '@game/art/obstacles';
 import { BUS_WIDTH, MAX_HP, OBSTACLE_INFO, SHAPES, countItems, withShape } from '@game/content/board';
+import { DEFAULT_PITCH } from '@game/content/types';
 import type { BoardDef, ObstacleType, Pos } from '@game/core/types';
 import { Button } from '../components/ui';
 import { type Tool, isOn, lineCells, paint } from '../lib/level';
@@ -80,7 +82,7 @@ function ToolIcon({ t }: { t: ToolDef }) {
   return <canvas ref={ref} style={{ width: 28, height: 28 }} aria-hidden />;
 }
 
-function drawBoard(ctx: CanvasRenderingContext2D, board: BoardDef, cell: number, hover: Pos | null): void {
+function drawBoard(ctx: CanvasRenderingContext2D, board: BoardDef, cell: number, hover: Pos | null, grass: string): void {
   const rows = board.shape.length;
   const cols = board.shape[0]?.length ?? 0;
   ctx.clearRect(0, 0, cols * cell, rows * cell);
@@ -90,7 +92,7 @@ function drawBoard(ctx: CanvasRenderingContext2D, board: BoardDef, cell: number,
       const x = c * cell;
       const y = r * cell;
       if (isOn(board, { r, c })) {
-        ctx.fillStyle = r % 2 ? '#2c9a4e' : '#258a45';
+        ctx.fillStyle = r % 2 ? grass : darken(grass, 0.1);
         ctx.fillRect(x, y, cell, cell);
         ctx.strokeStyle = 'rgba(255,255,255,0.12)';
         ctx.lineWidth = 1;
@@ -143,7 +145,18 @@ function drawBoard(ctx: CanvasRenderingContext2D, board: BoardDef, cell: number,
   }
 }
 
-export function BoardPainter({ board, onChange, onStrokeStart }: { board: BoardDef; onChange: (b: BoardDef) => void; onStrokeStart: () => void }) {
+export function BoardPainter({
+  board,
+  grass = DEFAULT_PITCH,
+  onChange,
+  onStrokeStart,
+}: {
+  board: BoardDef;
+  /** The season's pitch colour. */
+  grass?: string;
+  onChange: (b: BoardDef) => void;
+  onStrokeStart: () => void;
+}) {
   const [toolId, setToolId] = useState('cells');
   const [busHp, setBusHp] = useState(5);
   const [hover, setHover] = useState<Pos | null>(null);
@@ -179,8 +192,8 @@ export function BoardPainter({ board, onChange, onStrokeStart }: { board: BoardD
     c.width = cols * cell * dpr;
     c.height = rows * cell * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawBoard(ctx, board, cell, hover);
-  }, [board, cell, rows, cols, hover]);
+    drawBoard(ctx, board, cell, hover, grass);
+  }, [board, cell, rows, cols, hover, grass]);
 
   const cellAt = (e: PointerEvent<HTMLCanvasElement>): Pos | null => {
     const rect = e.currentTarget.getBoundingClientRect();

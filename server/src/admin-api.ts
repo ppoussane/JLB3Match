@@ -112,6 +112,8 @@ export interface AdminLevel {
   /** Real players' times on the current version (used by the game once wins >= minWins). */
   live: { wins: number; minWins: number; times: SpeedTimes } | null;
   updatedAt: string;
+  /** Its season's pitch colour, on single-level responses (GET /levels/:id and the level writes). */
+  pitch?: string;
 }
 
 export interface AdminSeason extends Omit<SeasonDef, 'levels'> {
@@ -140,7 +142,8 @@ export interface UsersResponse {
 export type StadiumInput = Omit<StadiumDef, 'id'>;
 export type TeamInput = Omit<TeamDef, 'id' | 'players'>;
 export type PlayerInput = Omit<PlayerDef, 'id'>;
-export type SeasonInput = Omit<SeasonDef, 'id' | 'levels'>;
+/** pitch: optional; a new season without one gets the next green from PITCH_COLORS that no season uses. */
+export type SeasonInput = Omit<SeasonDef, 'id' | 'levels' | 'pitch'> & { pitch?: string };
 
 export interface UploadResponse {
   url: string;

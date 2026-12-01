@@ -6,8 +6,9 @@
  * through the holes, so new pieces slide in from the edge of the shape and pieces falling through a gap
  * in the shape disappear and come out the other side.
  */
+import { DEFAULT_PITCH } from '../content/types';
 import type { Pos } from '../core/types';
-import { TAU, makeCanvas, roundRectPath } from './canvas';
+import { TAU, darken, makeCanvas, mix, roundRectPath } from './canvas';
 
 const cellsOf = (shape: string[]): Pos[] => {
   const out: Pos[] = [];
@@ -15,13 +16,13 @@ const cellsOf = (shape: string[]): Pos[] => {
   return out;
 };
 
-/** Mown grass with pitch markings, `cols x cell` by `rows x cell`. */
-export function drawPitch(rows: number, cols: number, cell: number): HTMLCanvasElement {
+/** Mown grass in the `grass` colour with pitch markings, `cols x cell` by `rows x cell`. */
+export function drawPitch(rows: number, cols: number, cell: number, grass: string = DEFAULT_PITCH): HTMLCanvasElement {
   const gw = cols * cell;
   const gh = rows * cell;
   const { canvas, ctx } = makeCanvas(gw, gh);
   for (let c = 0; c < cols; c++) {
-    ctx.fillStyle = c % 2 === 0 ? '#2f9f4d' : '#289043';
+    ctx.fillStyle = c % 2 === 0 ? grass : darken(grass, 0.1);
     ctx.fillRect(c * cell, 0, cell, gh);
   }
   for (let r = 0; r < rows; r++)
@@ -62,6 +63,8 @@ export interface OverlayOpts {
   background: CanvasImageSource;
   /** How far the frame reaches out from the cells. */
   pad: number;
+  /** The pitch colour; the frame is drawn in darker shades of it. */
+  grass?: string;
 }
 
 /** The background with a hole for every cell and a frame drawn round the shape (see the file comment). */
@@ -80,11 +83,13 @@ export function drawBoardOverlay(o: OverlayOpts): HTMLCanvasElement {
       f.fill();
     }
   };
-  grow(o.pad, '#0c3b20');
-  grow(o.pad - 3, '#2c5c3f');
-  grow(o.pad - 6, '#0c3b20');
-  grow(8.5, '#e3efe6');
-  grow(3.5, '#2a9446');
+  const grass = o.grass ?? DEFAULT_PITCH;
+  const edge = darken(grass, 0.6);
+  grow(o.pad, edge);
+  grow(o.pad - 3, mix(darken(grass, 0.42), '#888888', 0.2));
+  grow(o.pad - 6, edge);
+  grow(8.5, mix('#ffffff', grass, 0.08));
+  grow(3.5, darken(grass, 0.06));
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.5)';
   ctx.shadowBlur = 20;

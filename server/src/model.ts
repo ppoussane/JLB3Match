@@ -44,6 +44,7 @@ export interface SeasonRow {
   name: string;
   venue: Venue;
   stadium_ids: unknown;
+  pitch: string;
   starts_at: Date | null;
   ends_at: Date | null;
   status: Status;

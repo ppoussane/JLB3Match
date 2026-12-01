@@ -1,6 +1,7 @@
 /** Admin CRUD for stadiums, teams, players, seasons and levels. */
 import { Router } from 'express';
 import { checkLevel } from '@game/content/board';
+import { DEFAULT_PITCH, PITCH_COLORS } from '@game/content/types';
 import type { LevelDef } from '@game/core/types';
 import type { Deps } from '../app';
 import type { AdminLevel, AdminSeason, AdminStadium, AdminTeam } from '../admin-api';
@@ -27,7 +28,7 @@ import { idList, idOf, isPermutation, obj, parseLevelDef, parsePlayer, parseSeas
 const STADIUM_COLS = 'id, name, city, capacity, sky, seats, accent, grass, image';
 const TEAM_COLS = 'id, slug, name, short, kit_primary, kit_secondary, kit_trim, kit_pattern, badge, stadium_id, sort_order';
 const PLAYER_COLS = 'id, team_id, name, shirt_number, position, face, photo, sort_order';
-const SEASON_COLS = 'id, name, venue, stadium_ids, starts_at, ends_at, status, sort_order';
+const SEASON_COLS = 'id, name, venue, stadium_ids, pitch, starts_at, ends_at, status, sort_order';
 const LEVEL_COLS = 'id, season_id, sort_order, status, name, definition, version, updated_at';
 
 type LevelRowT = LevelRow & { updated_at: Date };
@@ -334,6 +335,7 @@ export function adminContentRoutes(deps: Deps): Router {
       name: s.name,
       venue: s.venue,
       stadiums: json<number[]>(s.stadium_ids) ?? [],
+      pitch: s.pitch,
       startsAt: iso(s.starts_at),
       endsAt: iso(s.ends_at),
       status: s.status,
@@ -359,8 +361,13 @@ export function adminContentRoutes(deps: Deps): Router {
 
   const loadLevel = async (id: number): Promise<AdminLevel> => {
     const row = await loadLevelRow(id);
-    const [counts, stats] = await Promise.all([playCounts('AND level_id = ?', [id]), loadLiveStats(db, id)]);
+    const [counts, stats, season] = await Promise.all([
+      playCounts('AND level_id = ?', [id]),
+      loadLiveStats(db, id),
+      db.one<{ pitch: string }>('SELECT pitch FROM seasons WHERE id = ?', [row.season_id]),
+    ]);
     const level = adminLevel(row, counts);
+    level.pitch = season?.pitch ?? DEFAULT_PITCH;
     const stat = stats.get(id);
     level.live = stat ? { wins: stat.wins, minWins: MIN_WINS, times: liveTimes(stat) } : null;
     return level;
@@ -397,9 +404,11 @@ export function adminContentRoutes(deps: Deps): Router {
     const s = parseSeason(req.body);
     await checkStadiums(s.stadiums);
     const order = await nextOrder(db, 'SELECT MAX(sort_order) AS n FROM seasons', []);
+    const used = new Set((await db.rows<{ pitch: string }>('SELECT pitch FROM seasons')).map((x) => x.pitch.toLowerCase()));
+    const pitch = s.pitch ?? PITCH_COLORS.find((c) => !used.has(c)) ?? DEFAULT_PITCH;
     const { insertId } = await db.run(
-      "INSERT INTO seasons (name, venue, stadium_ids, starts_at, ends_at, status, sort_order) VALUES (?, ?, ?, ?, ?, 'draft', ?)",
-      [s.name, s.venue, JSON.stringify(s.stadiums), s.startsAt, s.endsAt, order],
+      "INSERT INTO seasons (name, venue, stadium_ids, pitch, starts_at, ends_at, status, sort_order) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?)",
+      [s.name, s.venue, JSON.stringify(s.stadiums), pitch, s.startsAt, s.endsAt, order],
     );
     res.status(201).json({ season: await loadSeason(insertId) });
   });
@@ -410,10 +419,11 @@ export function adminContentRoutes(deps: Deps): Router {
     const current = await loadSeason(id);
     await checkStadiums(s.stadiums);
     if (current.status === 'published') listNeedsStadium(s);
-    await db.run('UPDATE seasons SET name = ?, venue = ?, stadium_ids = ?, starts_at = ?, ends_at = ? WHERE id = ?', [
+    await db.run('UPDATE seasons SET name = ?, venue = ?, stadium_ids = ?, pitch = ?, starts_at = ?, ends_at = ? WHERE id = ?', [
       s.name,
       s.venue,
       JSON.stringify(s.stadiums),
+      s.pitch ?? current.pitch,
       s.startsAt,
       s.endsAt,
       id,

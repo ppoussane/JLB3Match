@@ -167,6 +167,9 @@ describe('admin content', () => {
     expect(rejects(() => parseSeason({ name: 'Cup', venue: 'list', startsAt: '2027-01-02', endsAt: '2027-01-01' }))).toMatch(/after the start/);
     rejects(() => parseSeason({ name: 'Cup', venue: 'away' }));
     rejects(() => parseSeason({ name: 'Cup', venue: 'list', startsAt: 'soon' }));
+    expect(parseSeason({ name: 'Cup', venue: 'home' }).pitch).toBeNull();
+    expect(parseSeason({ name: 'Cup', venue: 'home', pitch: '#4A9537' }).pitch).toBe('#4a9537');
+    expect(rejects(() => parseSeason({ name: 'Cup', venue: 'home', pitch: 'green' }))).toMatch(/Pitch colour/);
   });
 
   it('checks reorder lists and route ids', () => {

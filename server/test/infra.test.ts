@@ -33,6 +33,17 @@ describe('migrations', () => {
       expect(s.split('(').length).toBe(s.split(')').length);
     }
   });
+
+  it('adds the season pitch colour and the built-in updates table', async () => {
+    const sql = splitSql(await readFile(path.join(migrations, '003_season_pitch.sql'), 'utf8'));
+    expect(sql).toHaveLength(3);
+    expect(sql[0]).toMatch(/^ALTER TABLE seasons ADD COLUMN pitch CHAR\(7\) NOT NULL/);
+    // The same greens as the game's PITCH_COLORS, in order.
+    const { PITCH_COLORS } = await import('@game/content/types');
+    expect(sql[1]).toContain(PITCH_COLORS.map((c) => `'${c}'`).join(', '));
+    expect(sql[2]).toMatch(/^CREATE TABLE IF NOT EXISTS builtin_updates \(/);
+    expect(sql[2]).toMatch(/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci$/);
+  });
 });
 
 describe('config', () => {

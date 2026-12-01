@@ -77,6 +77,13 @@ describe('play test link and helpers', () => {
     expect(fromBase64url(base64url('a'.repeat(100_000)))).toHaveLength(100_000);
   });
 
+  it("adds the season's pitch colour when there is one", () => {
+    const l = level(full());
+    expect(playtestUrl('/', l, '#4A9537')).toMatch(/^\/#playtest=[A-Za-z0-9_-]+&pitch=4A9537$/);
+    expect(playtestUrl('/', l, 'green')).not.toContain('pitch=');
+    expect(playtestUrl('/', l)).not.toContain('pitch=');
+  });
+
   it('points at the game dev server in development and the same origin in production', () => {
     const loc = { protocol: 'http:', hostname: '192.168.1.5', origin: 'http://192.168.1.5:5181' };
     expect(gameUrl(true, loc)).toBe('http://192.168.1.5:5180/');

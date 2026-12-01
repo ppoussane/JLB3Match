@@ -1,6 +1,7 @@
 /**
- * The games server: waits for MySQL, migrates, seeds an empty database with Matchday's built-in content,
- * creates the first admin, then serves the API, Matchday (/), Road Atlas (/race/) and the admin panel (/admin/).
+ * The games server: waits for MySQL, migrates, seeds an empty database with Matchday's built-in content
+ * (or adds built-in seasons that came later to an older one), creates the first admin, then serves the
+ * API, Matchday (/), Road Atlas (/race/) and the admin panel (/admin/).
  */
 import { mkdir } from 'node:fs/promises';
 import { createApp } from './app';
@@ -12,7 +13,7 @@ import { migrate } from './migrate';
 import { adminLimits } from './routes/admin';
 import { limits } from './routes/public';
 import { raceLimits, STALE_RUN_MS } from './routes/race';
-import { ensureAdmin, seedIfEmpty } from './seed';
+import { applyBuiltinUpdates, ensureAdmin, seedIfEmpty } from './seed';
 
 const CONTENT_REFRESH_MS = 3 * 60 * 1000;
 const CLEANUP_MS = 60 * 60 * 1000;
@@ -31,6 +32,7 @@ async function main(): Promise<void> {
       const applied = await migrate(c, config.migrationsDir, log.info);
       if (!applied.length) log.info('Database schema is up to date.');
       if (await seedIfEmpty(c)) log.info('Empty database: added the built-in teams, stadiums, seasons and levels.');
+      for (const name of await applyBuiltinUpdates(c)) log.info(`Added built-in content: ${name}.`);
       await ensureAdmin(c, config.adminUsername, config.adminPassword, new Date(), log);
     } finally {
       await c.one("SELECT RELEASE_LOCK('matchday_setup') AS released");

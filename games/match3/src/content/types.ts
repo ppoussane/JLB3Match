@@ -41,7 +41,7 @@ export interface PlayerDef {
   number: number;
   position: Position;
   face: PlayerFace;
-  /** URL of an uploaded head-and-shoulders photo. When set, it replaces the drawn face on tiles. */
+  /** URL of an uploaded photo, face near the top middle. When set, it replaces the drawn player (tiles zoom in on the face). */
   photo?: string | null;
 }
 
@@ -95,10 +95,17 @@ export interface StadiumDef {
  */
 export type Venue = 'home' | 'list';
 
+/** Suggested pitch colours: a slightly different green for each season. The built-in seasons use them in order. */
+export const PITCH_COLORS: readonly string[] = ['#2f9f4d', '#289562', '#4a9537', '#26783a', '#40a547', '#258367'];
+/** The pitch colour when a season has none. */
+export const DEFAULT_PITCH = PITCH_COLORS[0];
+
 export interface SeasonDef {
   id: number;
   name: string;
   venue: Venue;
+  /** The grass under the pieces in this season's levels, '#rrggbb'. The mown stripes are drawn a little darker. */
+  pitch: string;
   /** Stadium ids in playing order, for venue 'list'. */
   stadiums: number[];
   /** Competition window as ISO 8601 dates. Only runs started inside it count for the season tables. Null: no limit. */

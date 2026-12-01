@@ -59,10 +59,10 @@ Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's 
 
 ## Matchday: what's in it
 
-- **Clubs and squads.** Pick one of the clubs; the tiles are cartoon players in its kit (or their photos, once uploaded). Each tile type has its own colour and frame shape. Before every level you pick which squad players are on the pitch.
-- **Seasons.** Levels come in seasons, each with its own competition: every win adds your best total on that level to your season points, with a table of players and a table of clubs (all their fans' points added up). A season can have start and end dates; only runs inside them count.
+- **Clubs and squads.** Pick one of the clubs. Each tile shows just the head of one of its players (cartoon, or their photo once uploaded) on the tile type's own strong colour and frame shape. There are no shirts on the tiles, so nothing competes with the colours: red, blue, green, yellow, purple and orange, each in its own shape. Before every level you pick which squad players are on the pitch.
+- **Seasons.** Levels come in seasons, each with its own competition: every win adds your best total on that level to your season points, with a table of players and a table of clubs (all their fans' points added up). A season can have start and end dates; only runs inside them count. Three come built in: Home Season (12 levels), Away Days (10) and the Cup Run (10, round other clubs' grounds to a final at the National Stadium). Each season's pitch is its own shade of green.
 - **Stadiums.** The first season is played at your club's home ground. Later seasons go round stadiums the admin picks, in the order they set. Stadiums are drawn in their own colours, sky and size, or use an uploaded photo.
-- **9 x 9 boards in any shape**: plus, multiply sign, diamond, heart, cup, shirt, goalmouth and more. Pieces fall straight through gaps in the shape and slide diagonally around obstacles.
+- **9 x 9 boards in any shape**: plus, multiply sign, diamond, heart, cup, shirt, goalmouth, three lanes, an H-shaped bridge, a goal net with holes, a corner, four windows, a football boot and more. Pieces fall straight through gaps in the shape and slide diagonally around obstacles.
 - **Obstacles:**
   - Ice under a piece (1 or 2 layers): clear the piece on top to crack it.
   - Frozen players (1 or 2 layers): they can't move, and matching or blasting them cracks the ice.
@@ -85,7 +85,7 @@ Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's 
 
 Sign in at `/admin/` with the first admin from `.env` (add more admins and change passwords there).
 
-- **Seasons and levels:** create, order and publish seasons, set where each is played (home stadium or a list of stadiums in order) and its competition dates. Add, duplicate, order and publish levels. Only published levels in published seasons reach the game.
+- **Seasons and levels:** create, order and publish seasons, set where each is played (home stadium or a list of stadiums in order), its pitch colour and its competition dates. Add, duplicate, order and publish levels. Only published levels in published seasons reach the game.
 - **Level editor:** paint the 9 x 9 board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
 - **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded photos, previewed as the game draws them.
 - **Stadiums:** name, city, capacity, colours, sky and an optional photo, with a live preview.
@@ -108,7 +108,7 @@ Sign in at `/admin/` with the first admin from `.env` (add more admins and chang
 
 `games/race/src`: see [games/race/README.md](games/race/README.md). Its `net/` folder holds the account code: `types.ts` (the API contract, shared with the server), `progress.ts` (cleaning and merging saves, shared with the server, with tests), `session.ts` (the shared sign-in), `sync.ts` (cloud saves), `runs.ts` (leaderboard runs) and `api.ts`.
 
-`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts`, and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
+`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
 
 In the game's dev server, `window.__game` exposes the running level for testing in the browser console.
 

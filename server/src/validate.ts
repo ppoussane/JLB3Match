@@ -241,6 +241,8 @@ export interface SeasonInput {
   name: string;
   venue: Venue;
   stadiums: number[];
+  /** Null when not sent: a new season then gets the next unused green, an edited one keeps its own. */
+  pitch: string | null;
   startsAt: Date | null;
   endsAt: Date | null;
 }
@@ -251,7 +253,8 @@ export function parseSeason(body: unknown): SeasonInput {
   const startsAt = isoDate(b.startsAt, 'Start date');
   const endsAt = isoDate(b.endsAt, 'End date');
   if (startsAt && endsAt && endsAt <= startsAt) throw invalid('The end date must be after the start date.');
-  return { name: str(b.name, 'Name', { min: 1, max: 80 }), venue, stadiums: idList(b.stadiums ?? [], 'Stadiums', 50), startsAt, endsAt };
+  const pitch = b.pitch === undefined || b.pitch === null || b.pitch === '' ? null : color(b.pitch, 'Pitch colour');
+  return { name: str(b.name, 'Name', { min: 1, max: 80 }), venue, stadiums: idList(b.stadiums ?? [], 'Stadiums', 50), pitch, startsAt, endsAt };
 }
 
 const GOAL_TYPES = ['collect', 'balls', 'score', 'ice', 'frozen', 'stone', 'bus'] as const;

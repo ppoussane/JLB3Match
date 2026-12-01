@@ -20,7 +20,7 @@ import {
 import { FONT_DISPLAY } from './fonts';
 import { drawBus, drawDefenderHead, drawFrozen, drawIce, drawObstacleIcon, drawStone, stoneLook } from './obstacles';
 import { layout } from '../ui/layout';
-import { drawBadge } from './portrait';
+import { drawBadge, drawTile } from './portrait';
 import { drawCrest, drawStadium } from './scenery';
 
 function put(scene: Phaser.Scene, key: string, canvas: HTMLCanvasElement): void {
@@ -59,13 +59,13 @@ export function loadImages(scene: Phaser.Scene, urls: (string | null | undefined
   });
 }
 
-/** Tiles for a line-up: each tile type's frame with its player's face or photo. */
+/** Tiles for a line-up: each tile type's colour and shape with its player's head or photo. */
 export function ensureLineupTextures(scene: Phaser.Scene, lineup: Lineup): void {
   lineup.players.forEach((player, i) => {
     const key = tileKey(lineup, i);
     if (scene.textures.exists(key) || !PIECES[i]) return;
     const { canvas, ctx } = makeCanvas(TILE_TEX, TILE_TEX);
-    drawBadge(ctx, TILE_TEX / 2, TILE_TEX / 2 - 2, 50, PIECES[i], player.face, lineup.team, image(scene, player.photo));
+    drawTile(ctx, TILE_TEX / 2, TILE_TEX / 2 - 2, 50, PIECES[i], player.face, lineup.team, image(scene, player.photo));
     put(scene, key, canvas);
   });
 }
@@ -126,15 +126,15 @@ export function ensureStadiumTexture(scene: Phaser.Scene, stadium: StadiumDef, t
 }
 
 /**
- * The two board layers for a level (see art/board.ts): 'board-base' (grass, under the pieces) and
- * 'board-over' (the background with a hole per cell and the frame, over the pieces).
+ * The two board layers for a level (see art/board.ts): 'board-base' (grass in the season's pitch colour,
+ * under the pieces) and 'board-over' (the background with a hole per cell and the frame, over the pieces).
  */
-export function buildBoardTextures(scene: Phaser.Scene, level: LevelDef, x: number, y: number, background: string): void {
+export function buildBoardTextures(scene: Phaser.Scene, level: LevelDef, x: number, y: number, background: string, grass: string): void {
   const shape = level.board?.shape ?? Array.from({ length: level.rows }, () => '#'.repeat(level.cols));
-  put(scene, 'board-base', drawPitch(level.rows, level.cols, CELL));
+  put(scene, 'board-base', drawPitch(level.rows, level.cols, CELL, grass));
   const bg = scene.textures.get(background).getSourceImage() as CanvasImageSource;
   const height = Math.min(layout.H, Math.ceil(y + level.rows * CELL + BOARD_PAD + 34));
-  put(scene, 'board-over', drawBoardOverlay({ shape, cell: CELL, x, y, width: layout.W, height, background: bg, pad: BOARD_PAD }));
+  put(scene, 'board-over', drawBoardOverlay({ shape, cell: CELL, x, y, width: layout.W, height, background: bg, pad: BOARD_PAD, grass }));
 }
 
 /** Stone and bus pictures for the hits they have left, drawn on first use. */

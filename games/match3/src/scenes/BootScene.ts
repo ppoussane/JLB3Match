@@ -7,7 +7,7 @@ import { content, homeStadium, loadContent, teamById } from '../state/content';
 import { refreshAccount, save } from '../state/save';
 import { layout } from '../ui/layout';
 
-/** A level sent by the admin panel's "Play test" button: #playtest=<base64url of the level JSON>. */
+/** A level sent by the admin panel's "Play test" button: #playtest=<base64url of the level JSON>[&pitch=rrggbb]. */
 function playtestLevel(): LevelDef | null {
   const m = /[#&]playtest=([A-Za-z0-9_-]+)/.exec(location.hash);
   if (!m) return null;
@@ -42,8 +42,9 @@ export class BootScene extends Phaser.Scene {
     await loadImages(this, [...content.teams.map((t) => t.badge), ...team.players.map((p) => p.photo), homeStadium(team).image]);
     const test = playtestLevel();
     if (test) {
+      const pitch = /[#&]pitch=([0-9a-fA-F]{6})\b/.exec(location.hash)?.[1];
       history.replaceState(null, '', location.pathname + location.search);
-      this.scene.start('Game', { playtest: test });
+      this.scene.start('Game', { playtest: test, pitch: pitch ? `#${pitch}` : undefined });
     } else this.scene.start('Title');
   }
 }

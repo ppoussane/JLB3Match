@@ -1,6 +1,7 @@
 /** Live previews drawn with the game's own Canvas 2D art (no Phaser). */
 import { type DependencyList, useEffect, useRef } from 'react';
-import { drawBadge, shapePath } from '@game/art/portrait';
+import { drawTile, shapePath } from '@game/art/portrait';
+import { drawPitch } from '@game/art/board';
 import { drawCrest, drawStadium } from '@game/art/scenery';
 import { BUS_WIDTH, boardOf } from '@game/content/board';
 import type { Kit, PlayerFace, StadiumDef } from '@game/content/types';
@@ -47,7 +48,7 @@ export function Crest({ team, size = 48 }: { team: CrestTeam; size?: number }) {
   );
 }
 
-/** One board tile: a player in a tile type's frame. */
+/** One board tile as the game draws it: the player's head on a tile type's colour and shape. */
 export function Tile({ piece, face, kit, photo, size = 72 }: { piece: PieceStyle; face: PlayerFace; kit: Kit; photo?: string | null; size?: number }) {
   const img = useImage(photo);
   return (
@@ -56,7 +57,27 @@ export function Tile({ piece, face, kit, photo, size = 72 }: { piece: PieceStyle
       height={size}
       title={piece.name}
       deps={[piece, JSON.stringify(face), kit.primary, kit.secondary, kit.trim, kit.pattern, img]}
-      draw={(ctx, w, h) => drawBadge(ctx, w / 2, h / 2 - h * 0.02, w * 0.42, piece, face, kit, img)}
+      draw={(ctx, w, h) => drawTile(ctx, w / 2, h / 2 - h * 0.02, w * 0.42, piece, face, kit, img)}
+    />
+  );
+}
+
+/** A corner of the game's pitch in a season's grass colour, with two tiles on it. */
+export function MiniPitch({ grass, width = 150 }: { grass: string; width?: number }) {
+  const ok = /^#[0-9a-f]{6}$/i.test(grass);
+  const height = Math.round(width / 2);
+  return (
+    <CanvasView
+      width={width}
+      height={height}
+      className="mini-pitch"
+      title="The pitch in the game"
+      deps={[ok ? grass : '']}
+      draw={(ctx, w, h) => {
+        if (!ok) return;
+        const art = drawPitch(9, 9, 60, grass);
+        ctx.drawImage(art, 0, 0, art.width, art.width / 2, 0, 0, w, h);
+      }}
     />
   );
 }

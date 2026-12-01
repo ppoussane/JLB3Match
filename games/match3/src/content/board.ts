@@ -41,6 +41,15 @@ export const SHAPES: Record<string, { name: string; shape: string[] }> = {
   wings: { name: 'Two wings', shape: rows9((_, c) => c !== 4) },
   shirt: { name: 'Shirt', shape: ['###...###', '#########', '#########', '..#####..', '..#####..', '..#####..', '..#####..', '..#####..', '..#####..'] },
   cup: { name: 'Cup', shape: ['#########', '#########', '.#######.', '..#####..', '...###...', '...###...', '..#####..', '.#######.', '.#######.'] },
+  lanes: { name: 'Three lanes', shape: rows9((_, c) => c !== 2 && c !== 6) },
+  bridge: { name: 'Bridge (H)', shape: rows9((r, c) => Math.abs(r - mid) <= 1 || Math.abs(c - mid) >= 2) },
+  net: { name: 'Goal net', shape: rows9((r, c) => !(r % 3 === 1 && c % 3 === 1)) },
+  corner: { name: 'Corner', shape: rows9((r, c) => c <= r + 1) },
+  window: { name: 'Four windows', shape: rows9((r, c) => r !== mid && c !== mid) },
+  boot: {
+    name: 'Football boot',
+    shape: ['.####....', '.####....', '.####....', '.####....', '.######..', '.########', '#########', '#########', '.##.##.##'],
+  },
 };
 
 export function fullShape(rows = BOARD_SIZE, cols = BOARD_SIZE): string[] {

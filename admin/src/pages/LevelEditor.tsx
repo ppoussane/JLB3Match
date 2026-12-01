@@ -125,7 +125,7 @@ export function LevelEditor({ id }: { id: number }) {
   };
 
   const playtest = (): void => {
-    window.open(playtestUrl(gameUrl(import.meta.env.DEV, location), def), '_blank', 'noopener');
+    window.open(playtestUrl(gameUrl(import.meta.env.DEV, location), def, meta?.pitch), '_blank', 'noopener');
   };
 
   const board = boardOf(def);
@@ -176,6 +176,7 @@ export function LevelEditor({ id }: { id: number }) {
           <Card title="Board">
             <BoardPainter
               board={board}
+              grass={meta?.pitch}
               onStrokeStart={snapshot}
               onChange={(b) => setDef((d) => (d ? withBoard(d, b) : d))}
             />

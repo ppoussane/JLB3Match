@@ -1,6 +1,6 @@
 import type { PieceStyle, Shape } from '../data/pieces';
 import type { Kit, PlayerFace } from '../content/types';
-import { TAU, darken, lighten, regularPoints, roundRectPath, roundedPoly, starPoints } from './canvas';
+import { TAU, darken, lighten, makeCanvas, regularPoints, roundRectPath, roundedPoly, starPoints } from './canvas';
 
 /** Adds the frame shape for a tile type to a new path. R is roughly the frame radius. */
 export function shapePath(ctx: CanvasRenderingContext2D, shape: Shape, cx: number, cy: number, R: number): void {
@@ -38,18 +38,18 @@ export function shapePath(ctx: CanvasRenderingContext2D, shape: Shape, cx: numbe
 }
 
 /**
- * One tile: a coloured frame in the tile type's shape with a cartoon player inside, or the player's photo
- * when they have one. Drawn around (cx, cy) with frame radius R.
+ * A frame in a tile type's shape: drop shadow, coloured rim, `fill` clipped to the inside (radius `inner`
+ * is passed to it), a gloss and the outlines. Drawn around (cx, cy) with frame radius R.
  */
-export function drawBadge(
+function drawFrame(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   R: number,
   piece: PieceStyle,
-  player: PlayerFace,
-  team: Kit,
-  photo?: CanvasImageSource | null,
+  rim: [number, number],
+  gloss: number,
+  fill: (inner: number) => void,
 ): void {
   // drop shadow
   ctx.save();
@@ -61,39 +61,32 @@ export function drawBadge(
   ctx.fill();
   ctx.restore();
 
-  // coloured frame
+  // coloured rim: lighter at the top, darker at the bottom
   shapePath(ctx, piece.shape, cx, cy, R);
   const frame = ctx.createLinearGradient(0, cy - R, 0, cy + R);
-  frame.addColorStop(0, lighten(piece.color, 0.35));
+  frame.addColorStop(0, lighten(piece.color, rim[0]));
   frame.addColorStop(0.5, piece.color);
-  frame.addColorStop(1, darken(piece.color, 0.2));
+  frame.addColorStop(1, darken(piece.color, rim[1]));
   ctx.fillStyle = frame;
   ctx.fill();
 
-  // inner background + portrait, clipped to the inner shape
   const inner = R * 0.84;
   ctx.save();
   shapePath(ctx, piece.shape, cx, cy, inner);
   ctx.clip();
-  const bg = ctx.createRadialGradient(cx, cy - inner * 0.2, inner * 0.1, cx, cy, inner * 1.2);
-  bg.addColorStop(0, lighten(piece.color, 0.62));
-  bg.addColorStop(1, lighten(piece.color, 0.18));
-  ctx.fillStyle = bg;
-  ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
-  if (photo) drawPhoto(ctx, photo, cx, cy, inner);
-  else drawPortrait(ctx, cx, cy + R * 0.04, R / 50, player, team);
+  fill(inner);
   ctx.restore();
 
   // gloss
   ctx.save();
   shapePath(ctx, piece.shape, cx, cy, R);
   ctx.clip();
-  const gloss = ctx.createLinearGradient(0, cy - R, 0, cy);
-  gloss.addColorStop(0, 'rgba(255,255,255,0.55)');
-  gloss.addColorStop(1, 'rgba(255,255,255,0)');
+  const shine = ctx.createLinearGradient(0, cy - R, 0, cy - R * 0.25);
+  shine.addColorStop(0, `rgba(255,255,255,${gloss})`);
+  shine.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.beginPath();
-  ctx.ellipse(cx, cy - R * 0.62, R * 0.78, R * 0.4, 0, 0, TAU);
-  ctx.fillStyle = gloss;
+  ctx.ellipse(cx, cy - R * 0.66, R * 0.74, R * 0.36, 0, 0, TAU);
+  ctx.fillStyle = shine;
   ctx.fill();
   ctx.restore();
 
@@ -109,18 +102,114 @@ export function drawBadge(
   ctx.stroke();
 }
 
-/** A photo cover-fitted into a square around (cx, cy), slightly zoomed onto the face (the top middle). */
-function drawPhoto(ctx: CanvasRenderingContext2D, photo: CanvasImageSource, cx: number, cy: number, r: number): void {
+/**
+ * A player in a round badge: head and shoulders in the club's kit on a light background, or their photo.
+ * Used for squad cards and menus. Drawn around (cx, cy) with frame radius R.
+ */
+export function drawBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  R: number,
+  piece: PieceStyle,
+  player: PlayerFace,
+  team: Kit,
+  photo?: CanvasImageSource | null,
+): void {
+  drawFrame(ctx, cx, cy, R, piece, [0.35, 0.2], 0.55, (inner) => {
+    const bg = ctx.createRadialGradient(cx, cy - inner * 0.2, inner * 0.1, cx, cy, inner * 1.2);
+    bg.addColorStop(0, lighten(piece.color, 0.62));
+    bg.addColorStop(1, lighten(piece.color, 0.18));
+    ctx.fillStyle = bg;
+    ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
+    if (photo) drawPhoto(ctx, photo, cx, cy, inner, false);
+    else drawPortrait(ctx, cx, cy + R * 0.04, R / 50, player, team);
+  });
+}
+
+/** How big the head is in each frame shape, and how far it sits below the centre (both relative to R). */
+const HEAD_FIT: Record<Shape, { scale: number; dy: number }> = {
+  circle: { scale: 1, dy: 0.05 },
+  square: { scale: 1.02, dy: 0.04 },
+  diamond: { scale: 0.9, dy: 0.06 },
+  hexagon: { scale: 0.98, dy: 0.05 },
+  shield: { scale: 0.92, dy: 0 },
+  star: { scale: 0.84, dy: 0.1 },
+};
+
+/**
+ * One board tile: the tile type's frame shape filled with its own strong colour, and only the player's head
+ * on it (or their photo, zoomed onto the face). No shirt, so the tile's colour is what the eye picks up.
+ * Drawn around (cx, cy) with frame radius R.
+ */
+export function drawTile(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  R: number,
+  piece: PieceStyle,
+  player: PlayerFace,
+  team: Kit,
+  photo?: CanvasImageSource | null,
+): void {
+  drawFrame(ctx, cx, cy, R, piece, [0.3, 0.32], 0.4, (inner) => {
+    const bg = ctx.createRadialGradient(cx, cy - inner * 0.35, inner * 0.08, cx, cy, inner * 1.1);
+    bg.addColorStop(0, lighten(piece.color, 0.3));
+    bg.addColorStop(0.55, piece.color);
+    bg.addColorStop(1, darken(piece.color, 0.12));
+    ctx.fillStyle = bg;
+    ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
+    if (photo) drawPhoto(ctx, photo, cx, cy, inner, true);
+    else drawOutlinedHead(ctx, cx, cy, R, piece, player, team);
+  });
+}
+
+/** The canvas pixels per drawing unit (above 1 on a high-density screen's scaled canvas). */
+function pixelScale(ctx: CanvasRenderingContext2D): number {
+  const t = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  return t ? Math.max(1, Math.hypot(t.a, t.b)) : 1;
+}
+
+/** The head with a dark outline in the tile's colour and a soft shadow, so it stands out from the colour. */
+function drawOutlinedHead(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number, piece: PieceStyle, player: PlayerFace, team: Kit): void {
+  const k = pixelScale(ctx);
+  const fit = HEAD_FIT[piece.shape];
+  const size = Math.ceil(R * 2.4 * k);
+  const head = makeCanvas(size, size);
+  drawHead(head.ctx, size / 2, size / 2 + R * fit.dy * k, ((R * k) / 36) * fit.scale, player, team);
+  const outline = makeCanvas(size, size);
+  outline.ctx.drawImage(head.canvas, 0, 0);
+  outline.ctx.globalCompositeOperation = 'source-in';
+  outline.ctx.fillStyle = darken(piece.dark, 0.25);
+  outline.ctx.fillRect(0, 0, size, size);
+
+  const x = cx - size / k / 2;
+  const y = cy - size / k / 2;
+  const s = size / k;
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  ctx.drawImage(outline.canvas, x, y + R * 0.07, s, s);
+  ctx.globalAlpha = 1;
+  const w = R * 0.045;
+  for (let i = 0; i < 8; i++) ctx.drawImage(outline.canvas, x + Math.cos((i * TAU) / 8) * w, y + Math.sin((i * TAU) / 8) * w, s, s);
+  ctx.drawImage(head.canvas, x, y, s, s);
+  ctx.restore();
+}
+
+/**
+ * A photo cover-fitted into a square around (cx, cy). Portrait photos keep their top (the head); landscape
+ * ones are centred. `face` zooms in further and towards the top, for tiles that show only the head.
+ */
+function drawPhoto(ctx: CanvasRenderingContext2D, photo: CanvasImageSource, cx: number, cy: number, r: number, face: boolean): void {
   const img = photo as HTMLImageElement;
   const iw = img.naturalWidth || (img as unknown as { width: number }).width;
   const ih = img.naturalHeight || (img as unknown as { height: number }).height;
   if (!iw || !ih) return;
-  const box = r * 2.15;
+  const box = r * (face ? 2.7 : 2.15);
   const k = Math.max(box / iw, box / ih);
   const w = iw * k;
   const h = ih * k;
-  // Portrait photos keep their top (the head); landscape ones are centred.
-  const y = ih > iw ? cy - box / 2 : cy - h / 2;
+  const y = face ? cy - r * 1.12 : ih > iw ? cy - box / 2 : cy - h / 2;
   ctx.drawImage(photo, cx - w / 2, y, w, h);
 }
 
@@ -128,23 +217,10 @@ function drawPhoto(ctx: CanvasRenderingContext2D, photo: CanvasImageSource, cx: 
 export function drawPortrait(ctx: CanvasRenderingContext2D, cx: number, cy: number, u: number, p: PlayerFace, team: Kit): void {
   const hx = cx;
   const hy = cy - 5 * u;
-  const hr = 22 * u;
   const skinDark = darken(p.skin, 0.2);
-  const line = darken(p.skin, 0.55);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-
-  // hair behind the head
-  ctx.fillStyle = p.hairColor;
-  if (p.hair === 'afro') {
-    ctx.beginPath();
-    ctx.arc(hx, hy - 6 * u, 31 * u, 0, TAU);
-    ctx.fill();
-  } else if (p.hair === 'long') {
-    roundRectPath(ctx, hx - 26 * u, hy - 20 * u, 52 * u, 50 * u, 18 * u);
-    ctx.fill();
-  }
-
+  drawHairBehind(ctx, hx, hy, u, p);
   // shirt
   ctx.save();
   ctx.beginPath();
@@ -200,6 +276,35 @@ export function drawPortrait(ctx: CanvasRenderingContext2D, cx: number, cy: numb
   ctx.lineWidth = 4 * u;
   ctx.stroke();
 
+  drawHeadFeatures(ctx, hx, hy, u, p, team);
+}
+
+/** Just the head (hair, ears and face) centred on (hx, hy), in the same units as drawPortrait. */
+export function drawHead(ctx: CanvasRenderingContext2D, hx: number, hy: number, u: number, p: PlayerFace, team: Kit): void {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  drawHairBehind(ctx, hx, hy, u, p);
+  drawHeadFeatures(ctx, hx, hy, u, p, team);
+}
+
+/** Long hair and afros, which show behind the head. */
+function drawHairBehind(ctx: CanvasRenderingContext2D, hx: number, hy: number, u: number, p: PlayerFace): void {
+  ctx.fillStyle = p.hairColor;
+  if (p.hair === 'afro') {
+    ctx.beginPath();
+    ctx.arc(hx, hy - 6 * u, 31 * u, 0, TAU);
+    ctx.fill();
+  } else if (p.hair === 'long') {
+    roundRectPath(ctx, hx - 26 * u, hy - 20 * u, 52 * u, 50 * u, 18 * u);
+    ctx.fill();
+  }
+}
+
+/** Ears, head, hair, headband and face. */
+function drawHeadFeatures(ctx: CanvasRenderingContext2D, hx: number, hy: number, u: number, p: PlayerFace, team: Kit): void {
+  const hr = 22 * u;
+  const skinDark = darken(p.skin, 0.2);
+  const line = darken(p.skin, 0.55);
   // ears
   for (const side of [-1, 1]) {
     ctx.beginPath();

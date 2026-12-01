@@ -11,7 +11,7 @@ import { BoardView } from '../game/BoardView';
 import { Effects, pieceColor } from '../game/Effects';
 import { Hud, goalIcon } from '../game/Hud';
 import { api } from '../state/api';
-import { content, contentOnline, findLevel, homeStadium, teamById, venueFor } from '../state/content';
+import { content, contentOnline, findLevel, homeStadium, pitchFor, teamById, venueFor } from '../state/content';
 import { type BoosterId, type LevelReward, lineupFor, persist, recordWin, save, signedIn, speedTimesFor } from '../state/save';
 import { DESIGN_H, layout, syncLayout } from '../ui/layout';
 import { Button, delayP, fadeIn, formatTime, goTo, tweenP } from '../ui/ui';
@@ -63,6 +63,8 @@ export interface GameData {
   levelId?: number;
   /** A level from the admin panel's "Play test" button: played as is, with nothing saved. */
   playtest?: LevelDef;
+  /** The play test's pitch colour (its season's). */
+  pitch?: string;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -140,7 +142,8 @@ export class GameScene extends Phaser.Scene {
     ensureLineupTextures(this, this.lineup);
     const bg = ensureStadiumTexture(this, this.stadium, this.team);
     this.add.image(0, 0, bg).setOrigin(0);
-    buildBoardTextures(this, this.level, this.boardX, this.boardY, bg);
+    const pitch = this.playtest ? (this.data_.pitch ?? pitchFor(undefined)) : pitchFor(this.season);
+    buildBoardTextures(this, this.level, this.boardX, this.boardY, bg, pitch);
     this.add.image(this.boardX, this.boardY, 'board-base').setOrigin(0).setDepth(2);
     this.add.image(0, 0, 'board-over').setOrigin(0).setDepth(11);
     if (this.level.goals.some((g) => g.type === 'balls')) {

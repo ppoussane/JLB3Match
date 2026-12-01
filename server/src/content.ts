@@ -64,6 +64,7 @@ export function buildContent(rows: ContentRows): BuiltContent {
       name: s.name,
       venue: s.venue,
       stadiums: json<number[]>(s.stadium_ids) ?? [],
+      pitch: s.pitch,
       startsAt: iso(s.starts_at),
       endsAt: iso(s.ends_at),
       levels,
@@ -79,7 +80,7 @@ export async function loadContentRows(q: Queryable): Promise<ContentRows> {
     q.rows<StadiumRow>('SELECT id, name, city, capacity, sky, seats, accent, grass, image FROM stadiums'),
     q.rows<TeamRow>('SELECT id, slug, name, short, kit_primary, kit_secondary, kit_trim, kit_pattern, badge, stadium_id, sort_order FROM teams'),
     q.rows<PlayerRow>('SELECT id, team_id, name, shirt_number, position, face, photo, sort_order FROM players'),
-    q.rows<SeasonRow>("SELECT id, name, venue, stadium_ids, starts_at, ends_at, status, sort_order FROM seasons WHERE status = 'published'"),
+    q.rows<SeasonRow>("SELECT id, name, venue, stadium_ids, pitch, starts_at, ends_at, status, sort_order FROM seasons WHERE status = 'published'"),
     q.rows<LevelRow>(
       `SELECT l.id, l.season_id, l.sort_order, l.status, l.name, l.definition, l.version
          FROM levels l JOIN seasons s ON s.id = l.season_id

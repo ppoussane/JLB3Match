@@ -44,8 +44,8 @@ export function rowsFrom(content: Content): ContentRows {
         ({ id, team_id, name, shirt_number, position, face: JSON.parse(face as string), photo, sort_order }) as PlayerRow,
     ),
     seasons: seed.seasons.map(
-      ([id, name, venue, stadium_ids, starts_at, ends_at, status, sort_order]) =>
-        ({ id, name, venue, stadium_ids: JSON.parse(stadium_ids as string), starts_at, ends_at, status, sort_order }) as SeasonRow,
+      ([id, name, venue, stadium_ids, pitch, starts_at, ends_at, status, sort_order]) =>
+        ({ id, name, venue, stadium_ids: JSON.parse(stadium_ids as string), pitch, starts_at, ends_at, status, sort_order }) as SeasonRow,
     ),
     levels: seed.levels.map(
       ([id, season_id, sort_order, status, name, definition, version]) =>
