@@ -70,7 +70,7 @@ async function signUp(username: string): Promise<string> {
 }
 
 /** Starts and finishes a run `seconds` long. */
-async function drive(token: string, levelId: string, distance: number, seconds = 120, carId = 'crossover') {
+async function drive(token: string, levelId: string, distance: number, seconds = 120, carId = 'toyota-corolla-cross') {
   const start = await call<RaceRunStarted>('POST', '/api/race/runs', { levelId, carId }, token);
   expect(start.status).toBe(201);
   later(seconds);
@@ -110,11 +110,18 @@ describe('cloud saves', () => {
     const empty = await call<RaceSaveResponse>('GET', '/api/race/save', undefined, token);
     expect(empty.body).toEqual({ progress: null, revision: 0, updatedAt: null });
 
+    // Old car ids (from before the cars had brands) come back as the Toyotas they became.
     const progress = { ...freshProgress(), bank: 950, owned: ['crossover', 'sedan', 'rocket'], selected: 'sedan', levelBest: { alps: 1950, moon: 4 } };
     const first = await call<RaceSaveResponse>('PUT', '/api/race/save', { progress, revision: 0 }, token);
     expect(first.status).toBe(200);
     expect(first.body.revision).toBe(1);
-    expect(first.body.progress).toEqual({ ...freshProgress(), bank: 950, owned: ['crossover', 'sedan'], selected: 'sedan', levelBest: { alps: 1950 } });
+    expect(first.body.progress).toEqual({
+      ...freshProgress(),
+      bank: 950,
+      owned: ['toyota-corolla-cross', 'toyota-corolla'],
+      selected: 'toyota-corolla',
+      levelBest: { alps: 1950 },
+    });
 
     const back = await call<RaceSaveResponse>('GET', '/api/race/save', undefined, token);
     expect(back.body.progress).toEqual(first.body.progress);
@@ -154,14 +161,15 @@ describe('runs and leaderboards', () => {
     expect(worse.body).toEqual({ best: 900, newBest: false, rank: 1 });
 
     const ana = await signUp('ana');
-    const better = await drive(ana, 'alps', 1500);
+    // An older game version sends the starter car's old id: it counts, under the car's id today.
+    const better = await drive(ana, 'alps', 1500, 120, 'crossover');
     expect(better.body).toEqual({ best: 1500, newBest: true, rank: 1 });
 
     const board = await call<RaceBoard>('GET', '/api/race/leaderboard/alps', undefined, kim);
     expect(board.status).toBe(200);
     expect(board.body.rows.map((r) => [r.rank, r.username, r.distance, r.carId])).toEqual([
-      [1, 'ana', 1500, 'crossover'],
-      [2, 'kim', 900, 'crossover'],
+      [1, 'ana', 1500, 'toyota-corolla-cross'],
+      [2, 'kim', 900, 'toyota-corolla-cross'],
     ]);
     expect(board.body.me).toMatchObject({ rank: 2, username: 'kim' });
 
@@ -205,6 +213,15 @@ describe('runs and leaderboards', () => {
     // Just inside the limit counts.
     const fair = await drive(kim, 'alps', Math.floor(limit), 20);
     expect(fair.status).toBe(200);
+  });
+
+  it('allow the faster vehicles more distance in the same time', async () => {
+    expect(maxRunDistance('ducati-panigale-v4', 60)).toBeGreaterThan(maxRunDistance('toyota-corolla-cross', 60));
+    expect(maxRunDistance('bmw-m4', 60)).toBeGreaterThan(maxRunDistance('toyota-lc300', 60));
+    const rider = await signUp('rider');
+    const limit = maxRunDistance('kawasaki-klx300', 30);
+    expect((await drive(rider, 'deylaman', Math.floor(limit), 30, 'kawasaki-klx300')).status).toBe(200);
+    expect(mem.runs[0]).toMatchObject({ car_id: 'kawasaki-klx300', level_id: 'deylaman' });
   });
 
   it('only let the owner finish a run, once, with real levels and cars', async () => {

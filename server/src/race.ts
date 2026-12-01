@@ -1,12 +1,13 @@
 /** Road Atlas rules on the server: which runs are believable, and the leaderboards. */
-import { CARS, type CarModel } from '@race/game/car/carData';
+import { findCar, type CarModel } from '@race/game/car/carData';
 import { applyUpgrades, MAX_LEVEL, UPGRADES, type UpgradeLevels } from '@race/game/car/upgrades';
 import { LEVELS, type LevelDef } from '@race/game/levels';
 import type { RaceBoard, RaceBoardRow } from '@race/net/types';
 import type { Queryable } from './db';
 
 export const raceLevel = (id: string): LevelDef | null => LEVELS.find((l) => l.id === id) ?? null;
-export const raceCar = (id: string): CarModel | null => CARS.find((c) => c.cls.id === id) ?? null;
+/** A vehicle by id; the first cars' old ids still work (older game versions send them). */
+export const raceCar = (id: string): CarModel | null => findCar(id);
 
 const MAXED = Object.fromEntries(UPGRADES.map((u) => [u.id, MAX_LEVEL])) as UpgradeLevels;
 

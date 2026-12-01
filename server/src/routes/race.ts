@@ -97,11 +97,12 @@ export function raceRoutes(deps: Deps): Router {
     const levelId = str(body.levelId, 'levelId', { min: 1, max: 40 });
     const carId = str(body.carId, 'carId', { min: 1, max: 40 });
     if (!raceLevel(levelId)) throw new HttpError(404, 'level_not_found', "That level isn't available.");
-    if (!raceCar(carId)) throw invalid('Pick one of the cars in the game.');
+    const car = raceCar(carId);
+    if (!car) throw invalid('Pick one of the cars in the game.');
     const { insertId } = await db.run("INSERT INTO race_runs (user_id, level_id, car_id, started_at, status) VALUES (?, ?, ?, ?, 'started')", [
       u.id,
       levelId,
-      carId,
+      car.cls.id,
       now(),
     ]);
     const out: RaceRunStarted = { runId: insertId };
