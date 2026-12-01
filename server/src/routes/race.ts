@@ -4,14 +4,15 @@
  */
 import { Router } from 'express';
 import { cleanProgress, MAX_DISTANCE } from '@race/net/progress';
-import type { RaceEndReason, RaceRunResult, RaceRunStarted, RaceSaveResponse } from '@race/net/types';
+import type { RaceEndReason, RacePerks, RaceRunResult, RaceRunStarted, RaceSaveResponse } from '@race/net/types';
 import type { Deps } from '../app';
-import { userAuth } from '../auth';
+import { findAdminSession, userAuth } from '../auth';
 import type { Queryable } from '../db';
 import { HttpError, conflict, invalid, isDuplicateKey } from '../errors';
+import { ADMIN_COOKIE, readCookie } from '../gate';
 import { parseLimit } from '../leaderboard';
 import { json } from '../model';
-import { maxRunDistance, raceBoard, raceCar, raceLevel, raceRank } from '../race';
+import { ADMIN_TEST_COINS, maxRunDistance, raceBoard, raceCar, raceLevel, raceRank } from '../race';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { int, obj, routeId, str } from '../validate';
 
@@ -58,6 +59,14 @@ export function raceRoutes(deps: Deps): Router {
   const signedIn = userAuth(db, true, now, onSeenError);
   const maybeSignedIn = userAuth(db, false, now, onSeenError);
   const byUser = (prefix: string) => (req: { user?: { id: number }; ip?: string }) => `race-${prefix}:${req.user?.id ?? req.ip}`;
+
+  // Testing extras: an admin signed in to the admin panel (its HttpOnly cookie, gate.ts) gets plenty of coins.
+  r.get('/perks', async (req, res) => {
+    const token = readCookie(req.headers.cookie, ADMIN_COOKIE);
+    const admin = token ? await findAdminSession(db, token, now()) : undefined;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ testCoins: admin ? ADMIN_TEST_COINS : 0 } satisfies RacePerks);
+  });
 
   r.get('/save', signedIn, async (req, res) => {
     res.json(saveResponse(await readSave(db, req.user!.id)));

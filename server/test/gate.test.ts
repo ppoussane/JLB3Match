@@ -111,6 +111,8 @@ describe('admin-only mode', () => {
     expect(await (await s.get('/race/', { ...page, cookie })).text()).toContain('RACE_DIR');
     expect((await s.get('/race/assets/app-abc123.js', { cookie })).status).toBe(200);
     expect((await s.get('/api/race/leaderboard/alps', { cookie })).status).toBe(200);
+    // While the games are being tested, the admin's wallet gets topped up (routes/race.ts).
+    expect(await (await s.get('/api/race/perks', { cookie })).json()).toEqual({ testCoins: 10_000_000 });
     // Opening the panel (its sign-in check) renews the cookie.
     expect(gamesCookie(await s.get('/api/admin/me', { authorization: `Bearer ${token}` }))).toMatch(/^games_admin=[^;]+/);
 
@@ -128,6 +130,9 @@ describe('without admin-only mode', () => {
       const res = await s.post('/api/admin/login', ADMIN);
       expect(res.status).toBe(200);
       expect(res.headers.getSetCookie()).toEqual([]);
+      // No admin cookie, no testing coins (and a made-up one doesn't count).
+      expect(await (await s.get('/api/race/perks')).json()).toEqual({ testCoins: 0 });
+      expect(await (await s.get('/api/race/perks', { cookie: 'games_admin=made-up' })).json()).toEqual({ testCoins: 0 });
     } finally {
       await s.close();
     }

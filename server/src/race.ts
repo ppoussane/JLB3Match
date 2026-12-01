@@ -5,6 +5,9 @@ import { LEVELS, type LevelDef } from '@race/game/levels';
 import type { RaceBoard, RaceBoardRow } from '@race/net/types';
 import type { Queryable } from './db';
 
+/** While the games are being tested, a signed-in admin's wallet is topped up to this when the game starts. */
+export const ADMIN_TEST_COINS = 10_000_000;
+
 export const raceLevel = (id: string): LevelDef | null => LEVELS.find((l) => l.id === id) ?? null;
 /** A vehicle by id; the first cars' old ids still work (older game versions send them). */
 export const raceCar = (id: string): CarModel | null => findCar(id);
