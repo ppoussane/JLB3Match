@@ -31,8 +31,8 @@ describe('content built from the database', () => {
     rows.levels.find((l) => l.id === 1)!.sort_order = 50;
     rows.seasons[0].sort_order = 5;
     const { content, levels } = buildContent(rows);
-    expect(content.seasons.map((s) => s.id)).toEqual([2, 3, 1]);
-    const ids = content.seasons[2].levels.map((l) => l.id);
+    expect(content.seasons.map((s) => s.id)).toEqual([2, 3, 4, 1]);
+    const ids = content.seasons[3].levels.map((l) => l.id);
     expect(ids).not.toContain(2);
     expect(ids.at(-1)).toBe(1);
     expect(levels.has(2)).toBe(false);
@@ -40,6 +40,7 @@ describe('content built from the database', () => {
 
     rows.seasons[1].status = 'draft';
     rows.seasons[2].status = 'draft';
+    rows.seasons[3].status = 'draft';
     expect(buildContent(rows).content.seasons.map((s) => s.id)).toEqual([1]);
     // A published season with nothing published in it is left out.
     for (const l of rows.levels) if (l.season_id === 1) l.status = 'draft';

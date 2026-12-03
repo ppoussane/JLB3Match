@@ -3,6 +3,7 @@ import { crestKey, ensureStadiumTexture, ensureTeamTextures } from '../art/textu
 import { sfx } from '../audio/sfx';
 import { FONT_BODY, GAME_W, textStyle } from '../config';
 import type { SeasonDef } from '../content/types';
+import { Effects } from '../game/Effects';
 import { homeStadium, playableSeasons, seasonOpen, teamById, venueFor } from '../state/content';
 import { persist, save, starsOn, unlockedIn } from '../state/save';
 import { layout, syncLayout } from '../ui/layout';
@@ -19,9 +20,29 @@ export class MapScene extends Phaser.Scene {
   private dragged = false;
   private drag: { y: number; scroll: number } | null = null;
   private minScroll = 0;
+  /** How fast the path is gliding after the player lets go, in units a ms. */
+  private glide = 0;
+  private lastMove = { y: 0, t: 0 };
+  /** The level the player has just won, when they come from it: their crest moves on from there. */
+  private won: number | null = null;
 
   constructor() {
     super('Map');
+  }
+
+  init(data?: { won?: number }): void {
+    this.won = data?.won ?? null;
+    // Phaser keeps a scene's data for the next start without any: the crest should only move on once.
+    this.sys.settings.data = {};
+  }
+
+  update(_time: number, delta: number): void {
+    if (this.drag || Math.abs(this.glide) < 0.02) return;
+    const cam = this.cameras.main;
+    const to = Phaser.Math.Clamp(cam.scrollY + this.glide * Math.min(50, delta), this.minScroll, 0);
+    if (to === cam.scrollY) this.glide = 0;
+    cam.setScroll(0, to);
+    this.glide *= Math.pow(0.9955, delta);
   }
 
   create(): void {
@@ -29,6 +50,7 @@ export class MapScene extends Phaser.Scene {
     fadeIn(this);
     this.dragged = false;
     this.drag = null;
+    this.glide = 0;
     const team = teamById(save.team);
     ensureTeamTextures(this, team);
     const seasons = playableSeasons();
@@ -148,6 +170,7 @@ export class MapScene extends Phaser.Scene {
     }
 
     const showVenue = season.venue === 'list' && season.stadiums.length > 1;
+    const here = Math.min(unlocked, levels.length) - 1;
     levels.forEach((level, i) => {
       const { x, y } = pts[i];
       const locked = i + 1 > unlocked;
@@ -155,6 +178,11 @@ export class MapScene extends Phaser.Scene {
       const current = i + 1 === unlocked && stars === 0;
       const key = locked ? 'node-gray' : stars > 0 ? 'node-gold' : 'node-green';
       const node = new Button(this, x, y, { texture: key, onClick: () => this.open(level.id, locked) });
+      // Nodes pop up from where the player is, outwards.
+      const movingOn = current && i > 0 && levels[i - 1].id === this.won;
+      const pop = movingOn ? 950 : 120 + Math.abs(i - here) * 70;
+      node.setScale(0);
+      this.tweens.add({ targets: node, scale: 1, duration: 360, delay: pop, ease: 'Back.Out' });
       if (locked) node.add(this.add.image(0, -8, 'ic-lock').setScale(0.75));
       else node.add(this.add.text(0, -10, String(i + 1), textStyle(70)).setOrigin(0.5));
       if (!locked) {
@@ -173,10 +201,31 @@ export class MapScene extends Phaser.Scene {
           .setAlpha(locked ? 0.5 : 0.9);
       }
       if (current) {
-        this.tweens.add({ targets: node, scale: 1.1, duration: 600, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+        this.tweens.add({ targets: node, scale: 1.1, duration: 600, delay: pop + 400, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
         // Your club's crest marks where you are, on the side away from the level name.
-        const crest = this.add.image(x + (right ? -150 : 150), y - 10, crestKey(team)).setScale(0.5);
-        this.tweens.add({ targets: crest, y: y - 30, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+        const crest = this.add.image(x + (right ? -150 : 150), y - 10, crestKey(team)).setScale(0.5).setDepth(5);
+        const bob = (): void => void this.tweens.add({ targets: crest, y: y - 30, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+        if (movingOn) {
+          // It comes from the level just won, in one big jump, and opens this one.
+          const fx = new Effects(this);
+          const from = pts[i - 1];
+          crest.setPosition(from.x, from.y - 40).setScale(0.62);
+          this.tweens.add({ targets: crest, x: x + (right ? -150 : 150), duration: 620, delay: 420, ease: 'Sine.InOut' });
+          this.tweens.chain({
+            targets: crest,
+            tweens: [
+              { y: y - 190, scale: 0.78, duration: 360, delay: 420, ease: 'Quad.Out' },
+              { y: y - 10, scale: 0.5, duration: 260, ease: 'Quad.In' },
+            ],
+            onComplete: bob,
+          });
+          this.time.delayedCall(960, () => {
+            fx.rays(x, y, 0x8af58a, 1.5, 700, 4);
+            fx.ring(x, y, 0x3ddc6a, 1.5, 480);
+            fx.sparkle(x, y, 16, 0xffe066);
+            sfx.star(1);
+          });
+        } else bob();
       }
     });
 
@@ -192,15 +241,24 @@ export class MapScene extends Phaser.Scene {
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       this.drag = { y: p.y, scroll: this.cameras.main.scrollY };
       this.dragged = false;
+      this.glide = 0;
+      this.lastMove = { y: p.y, t: this.time.now };
     });
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       if (!this.drag || !p.isDown || this.minScroll === 0) return;
       const dy = p.y - this.drag.y;
       if (Math.abs(dy) > 18) this.dragged = true;
       if (this.dragged) this.cameras.main.setScroll(0, Phaser.Math.Clamp(this.drag.scroll - dy, this.minScroll, 0));
+      const dt = this.time.now - this.lastMove.t;
+      if (dt > 0) {
+        this.glide = Phaser.Math.Linear(this.glide, (this.lastMove.y - p.y) / dt, 0.6);
+        this.lastMove = { y: p.y, t: this.time.now };
+      }
     });
     this.input.on('pointerup', () => {
       this.drag = null;
+      // The path keeps gliding only when it was still moving as the player let go.
+      if (!this.dragged || this.time.now - this.lastMove.t > 80) this.glide = 0;
     });
     this.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
       this.cameras.main.setScroll(0, Phaser.Math.Clamp(this.cameras.main.scrollY + dy, this.minScroll, 0));

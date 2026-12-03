@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { hexNum } from '../art/canvas';
 import { type Lineup, buildBoardTextures, ensureLineupTextures, ensureStadiumTexture } from '../art/textures';
 import { sfx } from '../audio/sfx';
-import { BOARD_PAD, CELL, FONT_BODY, GAME_W, textStyle } from '../config';
+import { BASE_CELL, BOARD_PAD, FONT_BODY, GAME_W, textStyle } from '../config';
 import type { RunFinishResponse, SeasonDef, StadiumDef, TeamDef } from '../content/types';
 import { Match3, type SpeedReward, type SpeedTier, UNUSED_MOVE_POINTS, manhattan, samePos } from '../core/match3';
 import { scoreRun } from '../core/replay';
@@ -13,12 +13,8 @@ import { Hud, goalIcon } from '../game/Hud';
 import { api } from '../state/api';
 import { content, contentOnline, findLevel, homeStadium, pitchFor, teamById, venueFor } from '../state/content';
 import { type BoosterId, type LevelReward, lineupFor, persist, recordWin, save, signedIn, speedTimesFor } from '../state/save';
-import { DESIGN_H, layout, syncLayout } from '../ui/layout';
+import { type BoardPlace, DESIGN_H, layout, placeBoard, syncLayout } from '../ui/layout';
 import { Button, delayP, fadeIn, formatTime, goTo, tweenP } from '../ui/ui';
-
-// Design positions (1080x1920). create() moves them to fit the real screen: see ui/layout.ts.
-const DESIGN_BOARD_Y = 470;
-const DESIGN_BOOSTER_Y = 1690;
 
 type State = 'intro' | 'play' | 'busy' | 'end';
 
@@ -80,6 +76,8 @@ export class GameScene extends Phaser.Scene {
   private hud!: Hud;
   private fx!: Effects;
   private state: State = 'intro';
+  /** The board and the panels have been made (that waits for the server's seed). */
+  private ready = false;
   /** Seconds the player has spent on their turns; animations don't count. */
   private elapsed = 0;
   /** The times this attempt is measured against for speed rewards. */
@@ -94,11 +92,12 @@ export class GameScene extends Phaser.Scene {
   private boosterUi = new Map<BoosterId, BoosterUi>();
   private boosterHint?: Phaser.GameObjects.Text;
   private boosterRings = new Map<BoosterId, Phaser.GameObjects.Image>();
-  /** Top bar offset, board position and booster row for this screen's shape. */
-  private topY = 0;
-  private boardX = 0;
-  private boardY = DESIGN_BOARD_Y;
-  private boosterY = DESIGN_BOOSTER_Y;
+  /** Where the board, top bar and boosters go for this level on this screen. */
+  private place!: BoardPlace;
+  /** Collected pieces still on their way to their goals. */
+  private inFlight = 0;
+  /** Progress on each goal once everything in flight has arrived. */
+  private goalsDue: number[] | null = null;
   private data_: GameData = {};
 
   constructor() {
@@ -113,12 +112,15 @@ export class GameScene extends Phaser.Scene {
     this.season = ref?.season;
     this.index = ref?.index ?? 0;
     this.state = 'intro';
+    this.ready = false;
     this.elapsed = 0;
     this.runId = null;
     this.idleMs = 0;
     this.nextHintAt = 5000;
     this.selected = null;
     this.drag = null;
+    this.inFlight = 0;
+    this.goalsDue = null;
     this.booster = null;
     this.boosterUi = new Map();
     this.boosterHint = undefined;
@@ -130,11 +132,9 @@ export class GameScene extends Phaser.Scene {
       this.scene.start('Map');
       return;
     }
-    const L = syncLayout(this);
-    this.topY = L.top;
-    this.boardX = (GAME_W - this.level.cols * CELL) / 2;
-    this.boardY = DESIGN_BOARD_Y + L.mid;
-    this.boosterY = DESIGN_BOOSTER_Y + L.bottom;
+    syncLayout(this);
+    const net = this.level.goals.some((g) => g.type === 'balls');
+    this.place = placeBoard(this.level.rows, this.level.cols, net);
     fadeIn(this);
     this.team = teamById(save.team);
     this.lineup = { team: this.team, players: lineupFor(this.team, this.level.colors) };
@@ -143,13 +143,12 @@ export class GameScene extends Phaser.Scene {
     const bg = ensureStadiumTexture(this, this.stadium, this.team);
     this.add.image(0, 0, bg).setOrigin(0);
     const pitch = this.playtest ? (this.data_.pitch ?? pitchFor(undefined)) : pitchFor(this.season);
-    buildBoardTextures(this, this.level, this.boardX, this.boardY, bg, pitch);
-    this.add.image(this.boardX, this.boardY, 'board-base').setOrigin(0).setDepth(2);
+    const { x, y, cell } = this.place;
+    buildBoardTextures(this, this.level, this.lineup, this.place, bg, pitch);
+    this.add.image(x, y, 'board-base').setOrigin(0).setDepth(2);
     this.add.image(0, 0, 'board-over').setOrigin(0).setDepth(11);
-    if (this.level.goals.some((g) => g.type === 'balls')) {
-      this.add.image(GAME_W / 2, this.boardY + this.level.rows * CELL + BOARD_PAD - 4, 'goalnet').setOrigin(0.5, 0).setDepth(11.5);
-    }
-    this.fx = new Effects(this);
+    if (net) this.add.image(GAME_W / 2, y + this.level.rows * cell + BOARD_PAD - 4, 'goalnet').setOrigin(0.5, 0).setDepth(11.5);
+    this.fx = new Effects(this, cell / BASE_CELL);
     this.buildTopBar();
     void this.begin();
   }
@@ -159,7 +158,7 @@ export class GameScene extends Phaser.Scene {
     let seed = (Date.now() ^ Math.imul(this.level.id, 2654435761)) >>> 0;
     this.times = speedTimesFor(this.level);
     if (!this.playtest && signedIn() && contentOnline) {
-      const wait = this.add.text(GAME_W / 2, this.boardY + 4.5 * CELL, 'Getting the pitch ready…', textStyle(44)).setOrigin(0.5).setDepth(40);
+      const wait = this.add.text(GAME_W / 2, this.boardMidY(), 'Getting the pitch ready…', textStyle(44)).setOrigin(0.5).setDepth(40);
       try {
         const run = await api.startRun(this.level.id);
         this.runId = run.runId;
@@ -174,9 +173,12 @@ export class GameScene extends Phaser.Scene {
     }
     // A new random board every attempt. The seed and the move history are all the server needs to replay it.
     this.engine = new Match3(this.level, seed);
-    this.view = new BoardView(this, this.engine, this.lineup, this.fx, this.boardX, this.boardY);
-    this.hud = new Hud(this, this.level, this.lineup, this.topY);
+    this.view = new BoardView(this, this.engine, this.lineup, this.fx, this.place);
+    this.view.onPop = (r) => this.flyToGoal(r);
+    this.view.onHit = (h) => this.flyHitToGoal(h);
+    this.hud = new Hud(this, this.level, this.lineup, this.fx, this.place.topY);
     this.buildBoosters();
+    this.ready = true;
 
     this.input.on('pointerdown', this.onDown, this);
     this.input.on('pointermove', this.onMove, this);
@@ -190,10 +192,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    // Pieces fall and wobble whoever's turn it is, once there is a board.
+    if (this.ready) this.view.update(delta);
     if (this.state !== 'play') return;
     // The clock only runs while it's the player's turn, so long cascades don't cost them time.
     this.elapsed += delta / 1000;
     this.hud.setClock(this.elapsed, this.times);
+    this.view.idle(delta);
     if (this.booster) return;
     this.idleMs += delta;
     if (this.idleMs > this.nextHintAt) {
@@ -205,9 +210,14 @@ export class GameScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- layout
 
+  private boardMidY(): number {
+    return this.place.y + (this.level.rows * this.place.cell) / 2;
+  }
+
   private buildTopBar(): void {
-    new Button(this, 92, 84 + this.topY, { texture: 'rbtn', icon: 'ic-pause', iconScale: 0.85, onClick: () => this.openPause() }).setDepth(30);
-    const sound = new Button(this, GAME_W - 92, 84 + this.topY, {
+    const { topY } = this.place;
+    new Button(this, 92, 84 + topY, { texture: 'rbtn', icon: 'ic-pause', iconScale: 0.85, onClick: () => this.openPause() }).setDepth(30);
+    const sound = new Button(this, GAME_W - 92, 84 + topY, {
       texture: 'rbtn',
       icon: save.muted ? 'ic-mute' : 'ic-sound',
       iconScale: 0.85,
@@ -219,23 +229,24 @@ export class GameScene extends Phaser.Scene {
       },
     }).setDepth(30);
     const title = this.playtest ? 'PLAY TEST' : `LEVEL ${this.index + 1}`;
-    this.add.text(GAME_W / 2, 56 + this.topY, title, textStyle(46, '#ffcf3a')).setOrigin(0.5).setDepth(30);
+    this.add.text(GAME_W / 2, 56 + topY, title, textStyle(46, '#ffcf3a')).setOrigin(0.5).setDepth(30);
     this.add
-      .text(GAME_W / 2, 104 + this.topY, this.level.name, textStyle(34, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }))
+      .text(GAME_W / 2, 104 + topY, this.level.name, textStyle(34, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }))
       .setOrigin(0.5)
       .setDepth(30);
   }
 
   private buildBoosters(): void {
+    const { boosterY } = this.place;
     for (const b of BOOSTERS) {
-      const ring = this.add.image(b.x, this.boosterY, 'sel').setScale(1.35).setDepth(29).setVisible(false);
+      const ring = this.add.image(b.x, boosterY, 'sel').setScale(1.35).setDepth(29).setVisible(false);
       this.tweens.add({ targets: ring, alpha: 0.35, scale: 1.45, duration: 450, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
       this.boosterRings.set(b.id, ring);
-      const btn = new Button(this, b.x, this.boosterY, { texture: 'rbtn-big', icon: b.icon, onClick: () => this.onBooster(b.id) }).setDepth(30);
-      const badgeBg = this.add.circle(b.x + 58, this.boosterY - 58, 28, 0xff4d5a).setStrokeStyle(5, 0xffffff).setDepth(31);
-      const badge = this.add.text(b.x + 58, this.boosterY - 60, '', textStyle(34, '#ffffff', { strokeThickness: 4 })).setOrigin(0.5).setDepth(32);
+      const btn = new Button(this, b.x, boosterY, { texture: 'rbtn-big', icon: b.icon, onClick: () => this.onBooster(b.id) }).setDepth(30);
+      const badgeBg = this.add.circle(b.x + 58, boosterY - 58, 28, 0xff4d5a).setStrokeStyle(5, 0xffffff).setDepth(31);
+      const badge = this.add.text(b.x + 58, boosterY - 60, '', textStyle(34, '#ffffff', { strokeThickness: 4 })).setOrigin(0.5).setDepth(32);
       this.add
-        .text(b.x, this.boosterY + 104, b.label, textStyle(32, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }))
+        .text(b.x, boosterY + 104, b.label, textStyle(32, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }))
         .setOrigin(0.5)
         .setDepth(30);
       this.boosterUi.set(b.id, { btn, badge, badgeBg });
@@ -311,9 +322,12 @@ export class GameScene extends Phaser.Scene {
     this.state = 'end';
     this.endInteraction();
     const sending = this.sendRun();
-    await delayP(this, 450); // let the last combo word clear first
+    // Let the last pieces reach their goals and the last combo word clear first.
+    await delayP(this, 450);
+    for (let i = 0; i < 10 && this.inFlight > 0; i++) await delayP(this, 60);
     sfx.whistle(3);
-    await this.fx.banner('MATCH WON!', '#3ddc6a', 140, 520);
+    this.view.celebrate();
+    await this.fx.banner('MATCH WON!', '#3ddc6a', 140, 620);
     const local = scoreRun(this.engine, this.elapsed, this.times);
     await this.cashInMoves(local.movesLeft);
     await this.showSpeedRewards(local.speed, local.points + local.movesBonus);
@@ -357,10 +371,10 @@ export class GameScene extends Phaser.Scene {
     this.drag = null;
   }
 
-  /** Each of the level's unused moves turns into points: a spark flies from the moves dial onto the board. */
+  /** Each of the level's unused moves turns into points: a football is kicked from the moves dial onto the pitch. */
   private async cashInMoves(count: number): Promise<void> {
     if (count <= 0) return;
-    void this.fx.banner(`${count} MOVES LEFT!`, '#ffe066', 104, 420);
+    void this.fx.banner(`${count} MOVES LEFT!`, '#ffd43b', 104, 420);
     const d = this.hud.dial;
     const gap = Phaser.Math.Clamp(1800 / count, 70, 170);
     const cells: Pos[] = [];
@@ -372,22 +386,12 @@ export class GameScene extends Phaser.Scene {
       const color = pieceColor(this.engine.at(p)?.color ?? -1);
       this.hud.setMoves(this.engine.movesLeft - i - 1, this.level.moves);
       this.hud.setScore(this.engine.score + (i + 1) * UNUSED_MOVE_POINTS, 0);
-      const spark = this.add.image(d.x, d.y, 'p-star').setTint(0xffe066).setBlendMode(Phaser.BlendModes.ADD).setScale(0.8).setDepth(60);
-      this.tweens.add({
-        targets: spark,
-        x,
-        y,
-        scale: 0.45,
-        angle: 240,
-        duration: 320,
-        ease: 'Cubic.In',
-        onComplete: () => {
-          spark.destroy();
-          this.fx.burst(x, y, color, 0.9);
-          this.fx.glow(x, y, color, 1.3, 320);
-          this.fx.floatText(x, y - 10, `+${UNUSED_MOVE_POINTS.toLocaleString('en-US')}`, 40);
-          sfx.pop(Math.min(i + 1, 11));
-        },
+      void this.arc('ball', { x: d.x, y: d.y }, { x, y }, { from: 0.35, peak: 0.95, to: 0.6, duration: 380, bend: (Math.random() - 0.5) * 420, spin: 400, color: 0xffe066 }).then(() => {
+        this.view.knock(p);
+        this.fx.burst(x, y, color, 0.9);
+        this.fx.glow(x, y, color, 1.3, 320);
+        this.fx.floatText(x, y - 10, `+${UNUSED_MOVE_POINTS.toLocaleString('en-US')}`, 40);
+        sfx.pop(Math.min(i + 1, 11));
       });
       await delayP(this, gap);
     }
@@ -400,7 +404,7 @@ export class GameScene extends Phaser.Scene {
    */
   private async showSpeedRewards(rewards: SpeedReward[], base: number): Promise<void> {
     if (rewards.length === 0) return;
-    const c = this.add.container(GAME_W / 2, this.boardY + 4 * CELL).setDepth(66).setScale(0);
+    const c = this.add.container(GAME_W / 2, this.boardMidY() - 54).setDepth(66).setScale(0);
     const back = this.add.graphics();
     back.fillStyle(0x000000, 0.4);
     back.fillRoundedRect(-450, -182, 900, 340, 44);
@@ -487,12 +491,18 @@ export class GameScene extends Phaser.Scene {
         const scale = i === 1 ? 1.7 : 1.35;
         c.add(this.add.image(x, sy, 'ic-star-off').setScale(scale));
         if (i < r.stars) {
-          const star = this.add.image(x, sy, 'ic-star').setScale(0);
+          const star = this.add.image(x, sy, 'ic-star').setScale(scale * 3.2).setAlpha(0).setAngle(-50);
           c.add(star);
+          // Each star is slammed into place.
           this.time.delayedCall(450 + i * 380, () => {
-            this.tweens.add({ targets: star, scale, duration: 380, ease: 'Back.Out' });
-            this.fx.sparkle(c.x + x, c.y + sy, 10, 0xffe066);
-            sfx.star(i);
+            this.tweens.add({ targets: star, scale, angle: 0, duration: 240, ease: 'Cubic.In' });
+            this.tweens.add({ targets: star, alpha: 1, duration: 120 });
+            this.time.delayedCall(240, () => {
+              this.fx.stamp(c.x + x, c.y + sy, 0xffe066, 1 + i * 0.25);
+              this.tweens.add({ targets: star, scale: { from: scale * 0.82, to: scale }, duration: 320, ease: 'Back.Out', easeParams: [4] });
+              this.tweens.add({ targets: c, y: { from: c.y + 8 + i * 4, to: c.y }, duration: 260, ease: 'Back.Out' });
+              sfx.star(i);
+            });
           });
         }
       });
@@ -511,10 +521,22 @@ export class GameScene extends Phaser.Scene {
       y += 170;
     }
 
-    const row = (labelText: string, value: string, size = 46, color = '#ffffff', labelColor = '#9fc3ff'): void => {
-      c.add(this.add.text(-W / 2 + 90, y, labelText, textStyle(size, labelColor, { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0, 0.5));
-      c.add(this.add.text(W / 2 - 90, y, value, textStyle(size, color)).setOrigin(1, 0.5));
+    // The rows slide in one after another.
+    let rows = 0;
+    const row = (labelText: string, value: string, size = 46, color = '#ffffff', labelColor = '#9fc3ff'): Phaser.GameObjects.Text => {
+      const left = this.add.text(-W / 2 + 90, y, labelText, textStyle(size, labelColor, { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0, 0.5);
+      const right = this.add.text(W / 2 - 90, y, value, textStyle(size, color)).setOrigin(1, 0.5);
+      const delay = 300 + rows++ * 90;
+      for (const [t, from] of [
+        [left, -60],
+        [right, 60],
+      ] as const) {
+        t.setAlpha(0);
+        this.tweens.add({ targets: t, x: { from: t.x + from, to: t.x }, alpha: 1, duration: 260, delay, ease: 'Cubic.Out' });
+      }
+      c.add([left, right]);
       y += size + 34;
+      return right;
     };
     row('Match points', this.engine.score.toLocaleString('en-US'));
     if (r.movesBonus > 0) row(`Moves left ×${r.movesLeft}`, `+${r.movesBonus.toLocaleString('en-US')}`, 46, '#9be7ff');
@@ -528,7 +550,20 @@ export class GameScene extends Phaser.Scene {
     line.fillRect(-W / 2 + 80, y - 30, W - 160, 4);
     c.add(line);
     y += 10;
-    row('Total', r.total.toLocaleString('en-US'), 60, '#ffe066');
+    const total = row('Total', r.total.toLocaleString('en-US'), 60, '#ffe066');
+    if (r.win && r.total > 0)
+      this.tweens.addCounter({
+        from: 0,
+        to: r.total,
+        delay: 300 + rows * 90,
+        duration: 700,
+        ease: 'Cubic.Out',
+        onUpdate: (tw) => total.setText(Math.round(tw.getValue() ?? r.total).toLocaleString('en-US')),
+        onComplete: () => {
+          total.setText(r.total.toLocaleString('en-US'));
+          this.tweens.add({ targets: total, scale: { from: 1.25, to: 1 }, duration: 300, ease: 'Back.Out' });
+        },
+      });
     if (r.reward?.newBest || r.verified?.newBest) {
       const best = this.add.text(W / 2 - 90, y - 50, 'NEW BEST!', textStyle(32, '#3ddc6a')).setOrigin(1, 0.5);
       c.add(best);
@@ -590,14 +625,17 @@ export class GameScene extends Phaser.Scene {
       texture: 'btn-navy',
       onClick: () => {
         void this.sendRun();
-        goTo(this, 'Map');
+        goTo(this, 'Map', r.win ? { won: this.level.id } : {});
       },
     });
     const by = H / 2 - 120;
     const bw = buttons.length === 3 ? 270 : 360;
     buttons.forEach((b, i) => {
       const x = -((buttons.length - 1) * (bw + 20)) / 2 + i * (bw + 20);
-      c.add(new Button(this, x, by, { texture: b.texture, label: b.label, fontSize: 48, width: bw, onClick: b.onClick }));
+      const btn = new Button(this, x, by, { texture: b.texture, label: b.label, fontSize: 48, width: bw, onClick: b.onClick });
+      c.add(btn);
+      btn.setScale(0);
+      this.tweens.add({ targets: btn, scale: 1, duration: 320, delay: 420 + i * 90, ease: 'Back.Out' });
     });
 
     this.tweens.add({ targets: c, scale: 1, alpha: 1, duration: 380, ease: 'Back.Out' });
@@ -651,7 +689,10 @@ export class GameScene extends Phaser.Scene {
     if (!this.drag || this.state !== 'play' || !p.isDown) return;
     const dx = p.x - this.drag.x;
     const dy = p.y - this.drag.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < CELL * 0.32) return;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < this.place.cell * 0.32) {
+      this.view.lean(dx, dy);
+      return;
+    }
     const a = this.drag.p;
     const b = Math.abs(dx) > Math.abs(dy) ? { r: a.r, c: a.c + Math.sign(dx) } : { r: a.r + Math.sign(dy), c: a.c };
     this.drag = null;
@@ -663,6 +704,7 @@ export class GameScene extends Phaser.Scene {
 
   private onUp(): void {
     if (this.drag?.wasSelected) this.select(null);
+    this.view.release();
     this.drag = null;
   }
 
@@ -716,7 +758,7 @@ export class GameScene extends Phaser.Scene {
     if (id) {
       sfx.booster();
       const msg = id === 'card' ? 'Tap a player, a stone or the bus' : 'Tap two neighbours to swap them';
-      this.boosterHint = this.add.text(GAME_W / 2, this.boardY - 42, msg, textStyle(40, '#ffe066')).setOrigin(0.5).setDepth(40);
+      this.boosterHint = this.add.text(GAME_W / 2, this.place.y - 42, msg, textStyle(40, '#ffe066')).setOrigin(0.5).setDepth(40);
       this.tweens.add({ targets: this.boosterHint, alpha: 0.5, duration: 500, yoyo: true, repeat: -1 });
     }
     this.refreshBoosters();
@@ -760,7 +802,7 @@ export class GameScene extends Phaser.Scene {
     this.engine.addMoves(5);
     sfx.booster();
     const d = this.hud.dial;
-    const t = this.add.text(780, this.boosterY, '+5', textStyle(72, '#3ddc6a')).setOrigin(0.5).setDepth(60);
+    const t = this.add.text(780, this.place.boosterY, '+5', textStyle(72, '#3ddc6a')).setOrigin(0.5).setDepth(60);
     await tweenP(this, { targets: t, x: d.x, y: d.y, scale: 0.7, duration: 600, ease: 'Cubic.InOut' });
     t.destroy();
     this.showMoves();
@@ -769,11 +811,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private toast(msg: string): void {
-    const t = this.add.text(GAME_W / 2, this.boosterY - 150, msg, textStyle(40, '#ffffff')).setOrigin(0.5).setDepth(60).setAlpha(0);
+    const t = this.add.text(GAME_W / 2, this.place.boosterY - 150, msg, textStyle(40, '#ffffff')).setOrigin(0.5).setDepth(60).setAlpha(0);
     this.tweens.chain({
       targets: t,
       tweens: [
-        { alpha: 1, y: this.boosterY - 170, duration: 200 },
+        { alpha: 1, y: this.place.boosterY - 170, duration: 200 },
         { alpha: 0, duration: 300, delay: 1300 },
       ],
       onComplete: () => t.destroy(),
@@ -784,65 +826,89 @@ export class GameScene extends Phaser.Scene {
 
   private async playSteps(steps: Step[]): Promise<void> {
     for (const step of steps) {
-      if (step.kind === 'clear' || step.kind === 'goal') this.scoreStep(step);
-      await this.view.play(step);
-    }
-  }
-
-  private scoreStep(step: Extract<Step, { kind: 'clear' | 'goal' }>): void {
-    this.hud.setScore(step.score);
-    const perGoal = new Map<number, number>();
-    let flown = 0;
-    for (const r of step.removed) {
-      const gi = this.hud.goalIndexFor(r);
-      if (gi < 0) continue;
-      const count = perGoal.get(gi) ?? 0;
-      if (count >= 8) continue;
-      perGoal.set(gi, count + 1);
-      const delay = step.kind === 'goal' ? 450 : r.wave * 140 + 120 + flown * 30;
-      this.flyToGoal(r, gi, delay, step.kind === 'goal');
-      flown++;
-    }
-    if (step.kind === 'clear') {
-      for (const h of step.hits ?? []) {
-        const gi = this.hud.goalIndexForHit(h);
-        if (gi < 0) continue;
-        this.flyHitToGoal(h, gi, h.wave * 140 + 260 + flown * 30);
-        flown++;
+      if (step.kind === 'clear' || step.kind === 'goal') {
+        this.hud.setScore(step.score);
+        this.goalsDue = step.goals;
+        this.hud.expect(step.goals);
       }
+      await this.view.play(step);
+      this.settleGoals();
     }
-    const goals = step.goals;
-    this.time.delayedCall((step.kind === 'goal' ? 1000 : 680) + flown * 30, () => this.hud.setGoals(goals));
   }
 
-  private flyToGoal(r: RemovedTile, gi: number, delay: number, fromNet: boolean): void {
-    const fx = this.view.cellX(r.pos.c);
-    const fy = fromNet ? this.view.y + this.view.height + 64 : this.view.cellY(r.pos.r);
-    const [key] = r.kind === 'ball' ? ['ic-ball'] : goalIcon({ type: 'collect', color: r.color, count: 0 }, this.lineup);
-    this.fly(key, fx, fy, r.kind === 'ball' ? 0.9 : 0.62, gi, delay);
+  /** Brings the goal counters up to date once nothing is on its way to them. */
+  private settleGoals(): void {
+    if (this.inFlight > 0 || !this.goalsDue) return;
+    this.hud.setGoals(this.goalsDue);
+    this.goalsDue = null;
+  }
+
+  /** A collected piece flies up to its goal from where it burst, or a football from the net. */
+  private flyToGoal(r: RemovedTile): void {
+    const gi = this.hud.goalIndexFor(r);
+    if (gi < 0) return;
+    const x = this.view.cellX(r.pos.c);
+    if (r.kind === 'ball') this.fly('ic-ball', x, this.view.y + this.view.height + 64, 0.9, gi, 0xffffff);
+    else this.fly(goalIcon({ type: 'collect', color: r.color, count: 0 }, this.lineup)[0], x, this.view.cellY(r.pos.r), 0.7, gi, pieceColor(r.color));
   }
 
   /** A cleared obstacle's icon flies up to its goal. A bus starts from the middle of its three cells. */
-  private flyHitToGoal(h: Hit, gi: number, delay: number): void {
-    const fx = this.view.cellX(h.pos.c) + (h.type === 'bus' ? CELL : 0);
-    this.fly(`ic-${h.type}`, fx, this.view.cellY(h.pos.r), 0.8, gi, delay);
+  private flyHitToGoal(h: Hit): void {
+    const gi = this.hud.goalIndexForHit(h);
+    if (gi < 0) return;
+    const x = this.view.cellX(h.pos.c) + (h.type === 'bus' ? this.place.cell : 0);
+    this.fly(`ic-${h.type}`, x, this.view.cellY(h.pos.r), 0.8, gi, h.type === 'bus' ? 0xffc21a : 0xbfeaff);
   }
 
-  private fly(key: string, fx: number, fy: number, scale: number, gi: number, delay: number): void {
+  private fly(key: string, x: number, y: number, scale: number, gi: number, color: number): void {
     const to = this.hud.goalPos(gi);
-    this.time.delayedCall(delay, () => {
-      const img = this.add.image(fx, fy, key).setScale(scale).setDepth(55);
-      this.tweens.add({ targets: img, x: to.x, duration: 540, ease: 'Sine.InOut' });
-      this.tweens.add({
-        targets: img,
-        y: to.y,
-        scale: 0.45,
-        duration: 540,
-        ease: 'Back.In',
+    // Pieces that burst together leave one after another and spread out on the way.
+    const wait = 90 + Math.min(this.inFlight, 14) * 28;
+    const side = x < GAME_W / 2 ? -1 : 1;
+    this.inFlight++;
+    this.time.delayedCall(wait, () => {
+      void this.arc(key, { x, y }, to, { from: scale * 0.6, peak: scale * 1.12, to: 0.45, duration: 560, bend: side * (120 + Math.random() * 130), spin: 0, color }).then(() => {
+        this.inFlight--;
+        this.hud.arrive(gi);
+        this.fx.sparkle(to.x, to.y, 4, color);
+        sfx.collect();
+        this.settleGoals();
+      });
+    });
+  }
+
+  /** Something flies in a curve from one place to another, off slowly and in fast, leaving sparks behind. */
+  private arc(
+    key: string,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    o: { from: number; peak: number; to: number; duration: number; bend: number; spin: number; color: number },
+  ): Promise<void> {
+    const img = this.add.image(from.x, from.y, key).setScale(o.from).setDepth(55);
+    const mx = Phaser.Math.Clamp((from.x + to.x) / 2 + o.bend, 60, GAME_W - 60);
+    // Dips away from where it is going first, like a piece being picked up.
+    const my = from.y + (to.y - from.y) * 0.2 - Math.sign(to.y - from.y) * 60;
+    let since = 0;
+    return new Promise((resolve) => {
+      this.tweens.addCounter({
+        from: 0,
+        to: 1,
+        duration: o.duration,
+        onUpdate: (tw) => {
+          const k = tw.getValue() ?? 0;
+          const t = k * k * (1.9 - 0.9 * k);
+          const u = 1 - t;
+          img.setPosition(u * u * from.x + 2 * u * t * mx + t * t * to.x, u * u * from.y + 2 * u * t * my + t * t * to.y);
+          img.setScale(k < 0.35 ? Phaser.Math.Linear(o.from, o.peak, Phaser.Math.Easing.Back.Out(k / 0.35)) : Phaser.Math.Linear(o.peak, o.to, (k - 0.35) / 0.65));
+          img.setAngle(o.spin * k);
+          if (this.time.now - since > 26) {
+            since = this.time.now;
+            this.fx.trail(img.x, img.y, o.color);
+          }
+        },
         onComplete: () => {
           img.destroy();
-          this.hud.bump(gi);
-          this.fx.sparkle(to.x, to.y, 3);
+          resolve();
         },
       });
     });

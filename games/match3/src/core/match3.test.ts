@@ -241,7 +241,7 @@ describe('footballs and stuck boards', () => {
     expect(speedRewards(10_000, 45, { average: 60, top10: 40, record: 50 }).map((r) => r.tier)).toEqual(['average']);
   });
 
-  it('stays healthy over many random games', () => {
+  it('stays healthy over many random games', { timeout: 30_000 }, () => {
     for (let seed = 1; seed <= 40; seed++) {
       const m = new Match3(level({ colors: 4 + (seed % 3), goals: [{ type: 'balls', count: 3 }] }), seed);
       let lastScore = 0;

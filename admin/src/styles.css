@@ -703,7 +703,8 @@ select:disabled {
   display: grid;
   place-items: center;
   overflow: hidden;
-  background: #f7f8fc;
+  /* Checks, so the see-through parts of a cut-out PNG are visible. */
+  background: repeating-conic-gradient(#e9edf5 0 25%, #fbfcfe 0 50%) 0 0 / 16px 16px;
   font-size: 0.8rem;
 }
 
@@ -714,7 +715,7 @@ select:disabled {
 .image-preview img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .image-actions {
@@ -1204,6 +1205,11 @@ a.row-title:hover {
 .venue-add {
   display: flex;
   gap: 8px;
+}
+
+.shape-size h3 {
+  margin: 16px 0 0;
+  font-size: 14px;
 }
 
 .shape-grid {

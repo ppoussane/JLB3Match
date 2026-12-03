@@ -1,13 +1,16 @@
 /** The game is always 1080 units wide. Its height follows the screen's shape: see ui/layout.ts. */
 export const GAME_W = 1080;
 
-/** Board cell size in game units (a 9 x 9 board fills 972 of the 1080), and the tile texture size. */
-export const CELL = 108;
-/** Tile sprites were drawn for 118-unit cells; this scales them to the cell. */
-export const TILE_SCALE = CELL / 118;
+/** The cell of a 9 x 9 board, in game units: the size effects were designed for. ui/layout.ts sizes each level's cells. */
+export const BASE_CELL = 108;
+/** Tile art is drawn on a TILE_TEX square for a cell of ART_CELL units, then scaled to the level's cell. */
+export const ART_CELL = 118;
 export const TILE_TEX = 128;
 
+/** How far the board's frame reaches out from the cells. */
 export const BOARD_PAD = 22;
+/** Height of the goal net under a board with footballs to bring down. */
+export const NET_H = 120;
 
 export { FONT_BODY, FONT_DISPLAY } from './art/fonts';
 import { FONT_DISPLAY } from './art/fonts';

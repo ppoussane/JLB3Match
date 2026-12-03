@@ -49,7 +49,10 @@ export async function seedIfEmpty(q: TxQueryable, content: Content = DEFAULT_CON
  * the next start (applyBuiltinUpdates); one filled after already has it. Once added, it is the admin's to
  * change or delete like any other season.
  */
-export const BUILTIN_UPDATES: readonly { name: string; seasonIds: readonly number[] }[] = [{ name: 'season-3-cup-run', seasonIds: [3] }];
+export const BUILTIN_UPDATES: readonly { name: string; seasonIds: readonly number[] }[] = [
+  { name: 'season-3-cup-run', seasonIds: [3] },
+  { name: 'season-4-title-race', seasonIds: [4] },
+];
 
 /**
  * Adds the built-in updates this database hasn't had yet. A season and its levels keep their built-in ids

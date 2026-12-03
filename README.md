@@ -59,10 +59,12 @@ Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's 
 
 ## Matchday: what's in it
 
-- **Clubs and squads.** Pick one of the clubs. Each tile shows just the head of one of its players (cartoon, or their photo once uploaded) on the tile type's own strong colour and frame shape. There are no shirts on the tiles, so nothing competes with the colours: red, blue, green, yellow, purple and orange, each in its own shape. Before every level you pick which squad players are on the pitch.
-- **Seasons.** Levels come in seasons, each with its own competition: every win adds your best total on that level to your season points, with a table of players and a table of clubs (all their fans' points added up). A season can have start and end dates; only runs inside them count. Three come built in: Home Season (12 levels), Away Days (10) and the Cup Run (10, round other clubs' grounds to a final at the National Stadium). Each season's pitch is its own shade of green.
+- **Clubs and squads.** Pick one of the clubs. Each tile shows just the head of one of its players (cartoon, or their picture once uploaded) on the tile type's own strong colour and frame shape. There are no shirts on the tiles, so nothing competes with the colours: red, blue, green, yellow, purple and orange, each in its own shape. Before every level you pick which squad players are on the pitch.
+- **Uploaded player pictures.** Upload a PNG (or WebP) with a transparent background: the game finds the head in it, even in a half-length picture, and puts it on the tile's colour with an outline. An ordinary photo also works, but it covers the colour.
+- **Seasons.** Levels come in seasons, each with its own competition: every win adds your best total on that level to your season points, with a table of players and a table of clubs (all their fans' points added up). A season can have start and end dates; only runs inside them count. Four come built in: Home Season (12 levels), Away Days (10), the Cup Run (10, round other clubs' grounds to a final at the National Stadium) and the Title Race (10, on tall boards with bigger pieces). Each season's pitch is its own shade of green.
 - **Stadiums.** The first season is played at your club's home ground. Later seasons go round stadiums the admin picks, in the order they set. Stadiums are drawn in their own colours, sky and size, or use an uploaded photo.
-- **9 x 9 boards in any shape**: plus, multiply sign, diamond, heart, cup, shirt, goalmouth, three lanes, an H-shaped bridge, a goal net with holes, a corner, four windows, a football boot and more. Pieces fall straight through gaps in the shape and slide diagonally around obstacles.
+- **Boards in two sizes and any shape**: 9 x 9 (plus, multiply sign, diamond, heart, cup, shirt, goalmouth, three lanes, an H-shaped bridge, a goal net with holes, a corner, four windows, a football boot and more) or 8 columns by 11 rows (tall pitch, players' tunnel, club badge, ladder, terrace, goalposts, water bottle, trophy and more). A board fills the screen's width, so fewer columns mean bigger pieces: about 17% bigger at 8. Pieces fall straight through gaps in the shape and slide diagonally around obstacles.
+- **Movement.** Pieces pour down under gravity, squash as they land and rock when something goes off next to them. They lean after your finger, matches flash and burst, a striker shoots footballs along its line, a bomb shoves the pieces round it away, and the golden ball picks off its targets with lightning. Collected pieces fly to their goal and count it down, and a win sets off a Mexican wave.
 - **Obstacles:**
   - Ice under a piece (1 or 2 layers): clear the piece on top to crack it.
   - Frozen players (1 or 2 layers): they can't move, and matching or blasting them cracks the ice.
@@ -79,15 +81,15 @@ Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's 
 - **Fair scores.** When you're signed in, the server picks the board (the seed) and replays your moves when you finish, so the score in the tables is the one it counted itself.
 - **Accounts.** Sign up with a username and password to compete. Guests can play everything offline.
 - **Boosters:** Red Card (remove a piece, or hit a stone or the bus), Substitution (swap any two neighbours), Extra Moves (+5 moves). Using a booster doesn't cost a move. Every win earns coins, and a first win also gives a booster.
-- **Fits the phone's shape:** the game is always 1080 units wide and grows taller to match the screen, from 9:16 up to about 9:21. The top bar and booster buttons stay clear of the camera notch and home indicator.
+- **Fits the phone's shape:** the game is always 1080 units wide and grows taller to match the screen, from 9:16 up to about 9:21. The top bar and booster buttons stay clear of the camera notch and home indicator, and move apart to make room for a tall board.
 
 ## The admin panel
 
 Sign in at `/admin/` with the first admin from `.env` (add more admins and change passwords there).
 
 - **Seasons and levels:** create, order and publish seasons, set where each is played (home stadium or a list of stadiums in order), its pitch colour and its competition dates. Add, duplicate, order and publish levels. Only published levels in published seasons reach the game.
-- **Level editor:** paint the 9 x 9 board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
-- **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded photos, previewed as the game draws them.
+- **Level editor:** pick a board size, paint the board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
+- **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded pictures, previewed as the game draws them.
 - **Stadiums:** name, city, capacity, colours, sky and an optional photo, with a live preview.
 - **Users and tables:** find players, ban or unban them, and see each season's tables. The dashboard shows plays and win rates per level.
 
@@ -98,17 +100,17 @@ Sign in at `/admin/` with the first admin from `.env` (add more admins and chang
 | Folder | What it holds |
 |---|---|
 | `core/` | Rules engine with no graphics: board shapes, matches, specials, obstacles, gravity, cascades, seeded random numbers, move history, and `replay.ts`, which the server uses to check scores. Has tests. |
-| `content/` | Shared with the server and admin panel: content and API types (`types.ts`), board presets and level checks (`board.ts`), the built-in teams, stadiums and seasons (`defaults.ts`, `default-levels.ts`), and simulated players (`simulate.ts`) |
-| `art/` | All placeholder art, drawn in code: tiles and portraits, obstacles, the board, stadiums and crests (the last four have no Phaser code, so the admin panel uses them too) |
-| `game/` | `BoardView` (animates each engine step), `Hud`, `Effects` (particles, beams, banners) |
+| `content/` | Shared with the server and admin panel: content and API types (`types.ts`), board sizes, presets and level checks (`board.ts`), the built-in teams, stadiums and seasons (`defaults.ts`, `default-levels.ts`), and simulated players (`simulate.ts`) |
+| `art/` | All placeholder art, drawn in code: tiles and portraits, obstacles, the board, stadiums and crests (these have no Phaser code, so the admin panel uses them too), and `cutout.ts`, which finds the head in an uploaded picture. `textures.ts` turns it all into Phaser textures, the board's at exactly the level's cell size |
+| `game/` | `BoardView` (animates each engine step), `motion.ts` (gravity and the springs), `timing.ts` (when each part of a blast happens), `Hud`, `Effects` (particles, shots, explosions, banners) |
 | `scenes/` | Boot, Title, Team, Account, Map (seasons), Squad, Game, Pause, Leaderboard |
 | `state/` | Content from the server (or the built-in copy offline), the API client, and saved progress |
-| `ui/` | Buttons, panels, the sign-in form, and `layout.ts`, which sizes the game to the screen's shape |
+| `ui/` | Buttons, panels, the sign-in form, and `layout.ts`, which sizes the game to the screen's shape and each level's board to the room there is |
 | `audio/` | Placeholder sound effects synthesised with Web Audio |
 
 `games/race/src`: see [games/race/README.md](games/race/README.md). Its `net/` folder holds the account code: `types.ts` (the API contract, shared with the server), `progress.ts` (cleaning and merging saves, shared with the server, with tests), `session.ts` (the shared sign-in), `sync.ts` (cloud saves), `runs.ts` (leaderboard runs) and `api.ts`.
 
-`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
+`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run and the Title Race, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
 
 In the game's dev server, `window.__game` exposes the running level for testing in the browser console.
 

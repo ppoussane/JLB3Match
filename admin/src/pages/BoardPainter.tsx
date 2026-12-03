@@ -1,8 +1,8 @@
-/** The 9 x 9 board painter: click or drag to paint cells and obstacles with the game's own rules and art. */
+/** The board painter: pick a size, then click or drag to paint cells and obstacles with the game's own rules and art. */
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { darken } from '@game/art/canvas';
 import { drawBus, drawFrozen, drawIce, drawObstacleIcon, drawStone, stoneLook } from '@game/art/obstacles';
-import { BUS_WIDTH, MAX_HP, OBSTACLE_INFO, SHAPES, countItems, withShape } from '@game/content/board';
+import { BOARD_SIZES, BUS_WIDTH, MAX_HP, OBSTACLE_INFO, SHAPES, countItems, presetsFor, resizeBoard, withShape } from '@game/content/board';
 import { DEFAULT_PITCH } from '@game/content/types';
 import type { BoardDef, ObstacleType, Pos } from '@game/core/types';
 import { Button } from '../components/ui';
@@ -166,7 +166,8 @@ export function BoardPainter({
   const stroke = useRef<{ on: boolean; seen: Set<string>; board: BoardDef; last: Pos | null } | null>(null);
   const rows = board.shape.length;
   const cols = board.shape[0]?.length ?? 9;
-  const cell = Math.max(1, Math.floor(size / Math.max(rows, cols)));
+  const cell = Math.max(1, Math.floor(Math.min(size / cols, (size * 1.2) / rows)));
+  const sizeName = BOARD_SIZES.find((b) => b.rows === rows && b.cols === cols)?.name;
 
   const tool: Tool = useMemo(() => {
     const t = TOOLS.find((x) => x.id === toolId)!.tool;
@@ -284,6 +285,24 @@ export function BoardPainter({
         </span>
         <div className="painter-actions">
           <select
+            value={sizeName ?? ''}
+            onChange={(e) => {
+              const to = BOARD_SIZES.find((b) => b.name === e.target.value);
+              if (!to) return;
+              onStrokeStart();
+              onChange(resizeBoard(board, to.rows, to.cols));
+            }}
+            aria-label="Board size"
+            title="Fewer columns make the pieces bigger. Changing the size keeps what fits; Undo brings the rest back."
+          >
+            {!sizeName && <option value="">{`${cols} x ${rows}`}</option>}
+            {BOARD_SIZES.map((b) => (
+              <option key={b.name} value={b.name}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <select
             value=""
             onChange={(e) => {
               const preset = SHAPES[e.target.value];
@@ -294,7 +313,7 @@ export function BoardPainter({
             aria-label="Shape preset"
           >
             <option value="">Shape preset…</option>
-            {Object.entries(SHAPES).map(([k, s]) => (
+            {presetsFor(rows, cols).map(([k, s]) => (
               <option key={k} value={k}>
                 {s.name}
               </option>

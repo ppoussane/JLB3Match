@@ -3,7 +3,7 @@
  * so a level is winnable by casual players and three stars take some skill.
  */
 import type { BoardItem, Goal, LevelDef, ObstacleType, SpeedTimes } from '../core/types';
-import { BOARD_SIZE, SHAPES } from './board';
+import { BOARD_SIZE, SHAPES, shapeSize } from './board';
 
 type Cell = [number, number];
 
@@ -24,8 +24,7 @@ const level = (id: number, s: Spec): LevelDef => ({
   id,
   name: s.name,
   intro: s.intro,
-  rows: BOARD_SIZE,
-  cols: BOARD_SIZE,
+  ...shapeSize(SHAPES[s.shape ?? 'full'].shape),
   colors: s.colors,
   moves: s.moves,
   times: s.times,
@@ -415,5 +414,126 @@ export const SEASON_3_LEVELS: LevelDef[] = [
     ballsOnBoard: 1,
     stars: [25000, 43500, 55500],
     times: { average: 80, top10: 31, record: 21 },
+  }),
+];
+
+/**
+ * The fourth season, on tall boards: 8 columns instead of 9 make the pieces bigger, and 11 rows give them
+ * further to fall.
+ */
+export const SEASON_4_LEVELS: LevelDef[] = [
+  level(33, {
+    name: 'Opening Day',
+    intro: 'A taller pitch and bigger players',
+    shape: 'tall',
+    colors: 5,
+    moves: 18,
+    goals: [
+      { type: 'collect', color: 1, count: 28 },
+      { type: 'collect', color: 4, count: 28 },
+    ],
+    stars: [9500, 22500, 28500],
+    times: { average: 30, top10: 11, record: 7 },
+  }),
+  level(34, {
+    name: 'The Tunnel',
+    intro: 'Clear the ice so the teams can come out',
+    shape: 'tunnel',
+    colors: 5,
+    moves: 20,
+    goals: [{ type: 'ice', count: 12 }, { type: 'collect', color: 0, count: 20 }],
+    items: put('ice', 1, rect(4, 2, 6, 5)),
+    stars: [13500, 22000, 27000],
+    times: { average: 35, top10: 13, record: 8 },
+  }),
+  level(35, {
+    name: 'Play for the Badge',
+    intro: 'Chip the stones off the club badge',
+    shape: 'badge',
+    colors: 5,
+    moves: 17,
+    goals: [{ type: 'stone', count: 6 }, { type: 'collect', color: 3, count: 22 }],
+    items: put('stone', 2, [[2, 1], [2, 6], [5, 2], [5, 5], [8, 3], [8, 4]]),
+    stars: [10500, 18500, 23500],
+    times: { average: 30, top10: 11, record: 7 },
+  }),
+  level(36, {
+    name: 'Long Ball',
+    intro: 'Bring two footballs all the way down',
+    shape: 'tall',
+    colors: 5,
+    moves: 34,
+    goals: [{ type: 'balls', count: 2 }],
+    ballsOnBoard: 1,
+    stars: [29500, 42500, 60500],
+    times: { average: 65, top10: 22, record: 14 },
+  }),
+  level(37, {
+    name: 'Up the Table',
+    intro: 'Ice on every rung of the ladder',
+    shape: 'ladder',
+    colors: 5,
+    moves: 32,
+    goals: [{ type: 'ice', count: 24 }],
+    items: put('ice', 1, [...rect(1, 0, 1, 7), ...rect(5, 0, 5, 7), ...rect(9, 0, 9, 7)]),
+    stars: [18500, 31000, 36500],
+    times: { average: 60, top10: 23, record: 16 },
+  }),
+  level(38, {
+    name: 'On the Terrace',
+    intro: 'Frozen fans, one on every step',
+    shape: 'terrace',
+    colors: 5,
+    moves: 24,
+    goals: [{ type: 'frozen', count: 6 }, { type: 'collect', color: 2, count: 25 }],
+    items: put('frozen', 2, [[2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7]]),
+    stars: [14500, 25000, 32500],
+    times: { average: 50, top10: 19, record: 13 },
+  }),
+  level(39, {
+    name: 'Between the Posts',
+    intro: 'Down either post and in',
+    shape: 'posts',
+    colors: 4,
+    moves: 26,
+    goals: [{ type: 'balls', count: 2 }, { type: 'stone', count: 4 }],
+    items: put('stone', 1, [[3, 1], [3, 6], [7, 1], [7, 6]]),
+    ballsOnBoard: 1,
+    stars: [25500, 38000, 51500],
+    times: { average: 50, top10: 14, record: 9 },
+  }),
+  level(40, {
+    name: 'Drinks Break',
+    intro: 'Ice-cold, straight from the bottle',
+    shape: 'bottle',
+    colors: 5,
+    moves: 28,
+    goals: [{ type: 'ice', count: 8 }, { type: 'frozen', count: 4 }],
+    items: [...put('ice', 2, rect(6, 2, 7, 5)), ...put('frozen', 2, [[4, 1], [4, 6], [9, 1], [9, 6]])],
+    stars: [24000, 35500, 43000],
+    times: { average: 55, top10: 22, record: 15 },
+  }),
+  level(41, {
+    name: 'Low Block',
+    intro: 'Two buses in front of their own goal',
+    shape: 'tall',
+    colors: 5,
+    moves: 24,
+    goals: [{ type: 'bus', count: 2 }, { type: 'collect', color: 1, count: 30 }],
+    items: [bus(7, 1, 7), bus(9, 4, 7)],
+    stars: [18500, 30000, 41500],
+    times: { average: 50, top10: 19, record: 13 },
+  }),
+  level(42, {
+    name: 'Title Decider',
+    intro: 'Win this one and lift the trophy',
+    shape: 'trophy',
+    colors: 5,
+    moves: 38,
+    goals: [{ type: 'balls', count: 1 }, { type: 'bus', count: 1 }, { type: 'ice', count: 8 }],
+    items: [bus(5, 2, 5), ...put('ice', 1, rect(9, 1, 9, 6)), ...put('ice', 2, [[8, 3], [8, 4]])],
+    ballsOnBoard: 1,
+    stars: [24000, 37000, 43000],
+    times: { average: 75, top10: 29, record: 19 },
   }),
 ];

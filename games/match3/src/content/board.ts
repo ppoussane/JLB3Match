@@ -6,8 +6,24 @@ import { BUS_WIDTH } from '../core/match3';
 import type { BoardDef, BoardItem, Goal, LevelDef, ObstacleType, Pos } from '../core/types';
 
 export { BUS_WIDTH };
-/** Every level is played on a 9 x 9 grid; its shape can leave cells out. */
+/** The usual board is 9 x 9; its shape can leave cells out. */
 export const BOARD_SIZE = 9;
+
+export interface BoardSize {
+  rows: number;
+  cols: number;
+  name: string;
+}
+
+/** The sizes the level editor offers. A board fills the screen's width, so fewer columns mean bigger pieces. */
+export const BOARD_SIZES: readonly BoardSize[] = [
+  { rows: BOARD_SIZE, cols: BOARD_SIZE, name: '9 x 9' },
+  { rows: 11, cols: 8, name: '8 x 11 (tall, bigger pieces)' },
+];
+
+/** The smallest and biggest boards that play well on a phone. */
+export const SIZE_LIMITS = { rows: [5, 12], cols: [5, 9] } as const;
+
 /** Limits on obstacle strength. */
 export const MAX_HP: Record<ObstacleType, number> = { ice: 2, frozen: 2, stone: 2, bus: 9 };
 
@@ -23,7 +39,7 @@ const rows9 = (f: (r: number, c: number) => boolean): string[] =>
 
 const mid = (BOARD_SIZE - 1) / 2;
 
-/** Ready-made shapes for the level editor. '#' is a cell, '.' is outside the shape. */
+/** Ready-made shapes for the level editor, for each of BOARD_SIZES. '#' is a cell, '.' is outside the shape. */
 export const SHAPES: Record<string, { name: string; shape: string[] }> = {
   full: { name: 'Full pitch', shape: rows9(() => true) },
   plus: { name: 'Plus', shape: rows9((r, c) => Math.abs(r - mid) <= 1.5 || Math.abs(c - mid) <= 1.5) },
@@ -50,7 +66,57 @@ export const SHAPES: Record<string, { name: string; shape: string[] }> = {
     name: 'Football boot',
     shape: ['.####....', '.####....', '.####....', '.####....', '.######..', '.########', '#########', '#########', '.##.##.##'],
   },
+  tall: { name: 'Tall pitch', shape: fullShape(11, 8) },
+  tunnel: {
+    name: "Players' tunnel",
+    shape: ['########', '########', '########', '########', '..####..', '..####..', '..####..', '########', '########', '########', '########'],
+  },
+  badge: {
+    name: 'Club badge',
+    shape: ['.######.', '########', '########', '########', '########', '########', '########', '.######.', '.######.', '..####..', '...##...'],
+  },
+  ladder: {
+    name: 'Ladder',
+    shape: ['########', '########', '########', '##....##', '########', '########', '########', '##....##', '########', '########', '########'],
+  },
+  terrace: {
+    name: 'Terrace',
+    shape: ['##......', '###.....', '####....', '#####...', '######..', '#######.', '########', '########', '########', '########', '########'],
+  },
+  posts: {
+    name: 'Goalposts',
+    shape: ['########', '########', '########', '########', '###..###', '###..###', '###..###', '###..###', '###..###', '###..###', '###..###'],
+  },
+  bottle: {
+    name: 'Water bottle',
+    shape: ['..####..', '..####..', '.######.', '########', '########', '########', '########', '########', '########', '########', '########'],
+  },
+  spot: {
+    name: 'Centre spot',
+    shape: ['########', '########', '########', '########', '###..###', '###..###', '###..###', '########', '########', '########', '########'],
+  },
+  gem: {
+    name: 'Tall diamond',
+    shape: ['...##...', '..####..', '.######.', '########', '########', '########', '########', '########', '.######.', '..####..', '...##...'],
+  },
+  trophy: {
+    name: 'Trophy',
+    shape: ['########', '########', '########', '########', '.######.', '.######.', '..####..', '...##...', '..####..', '.######.', '.######.'],
+  },
 };
+
+/** The size a shape is drawn for. */
+export const shapeSize = (shape: readonly string[]): { rows: number; cols: number } => ({ rows: shape.length, cols: shape[0]?.length ?? 0 });
+
+/** The ready-made shapes for a board size. */
+export const presetsFor = (rows: number, cols: number): [string, { name: string; shape: string[] }][] =>
+  Object.entries(SHAPES).filter(([, p]) => p.shape.length === rows && p.shape[0].length === cols);
+
+/** Changes a board's size: what fits stays, new cells are on, and items left outside are dropped. */
+export function resizeBoard(board: BoardDef, rows: number, cols: number): BoardDef {
+  const shape = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => board.shape[r]?.[c] ?? '#').join(''));
+  return withShape(board, shape);
+}
 
 export function fullShape(rows = BOARD_SIZE, cols = BOARD_SIZE): string[] {
   return Array.from({ length: rows }, () => '#'.repeat(cols));
@@ -126,7 +192,9 @@ export function checkLevel(level: LevelDef): LevelCheck {
   const warnings: string[] = [];
   const board = boardOf(level);
   if (!level.name?.trim()) errors.push('The level needs a name.');
-  if (level.rows !== BOARD_SIZE || level.cols !== BOARD_SIZE) warnings.push(`Levels are usually ${BOARD_SIZE} x ${BOARD_SIZE}.`);
+  const { rows, cols } = SIZE_LIMITS;
+  if (!(level.rows >= rows[0] && level.rows <= rows[1] && level.cols >= cols[0] && level.cols <= cols[1]))
+    errors.push(`Boards can be ${cols[0]} to ${cols[1]} cells wide and ${rows[0]} to ${rows[1]} tall.`);
   if (board.shape.length !== level.rows || board.shape.some((row) => row.length !== level.cols || /[^#.]/.test(row)))
     errors.push(`The shape must be ${level.rows} rows of ${level.cols} characters, each '#' or '.'.`);
   if (!Number.isInteger(level.colors) || level.colors < 3 || level.colors > 6) errors.push('Player types must be 3 to 6.');

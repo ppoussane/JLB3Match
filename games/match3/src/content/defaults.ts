@@ -1,11 +1,11 @@
 /**
- * The content the game ships with: fictional clubs, their squads and stadiums, and three seasons.
+ * The content the game ships with: fictional clubs, their squads and stadiums, and four seasons.
  * The game falls back to it when the server can't be reached, and the server copies it into an empty
  * database on its first start (seasons added later reach older databases once: see server/src/seed.ts).
  * After that, the admin panel is where content is edited.
  */
 import { Rng } from '../core/rng';
-import { SEASON_1_LEVELS, SEASON_2_LEVELS, SEASON_3_LEVELS } from './default-levels';
+import { SEASON_1_LEVELS, SEASON_2_LEVELS, SEASON_3_LEVELS, SEASON_4_LEVELS } from './default-levels';
 import { type Beard, type Content, type HairStyle, type Mouth, PITCH_COLORS, type PlayerDef, type PlayerFace, type Position, type SeasonDef, type StadiumDef, type TeamDef } from './types';
 
 function hash(text: string): number {
@@ -128,10 +128,12 @@ export const DEFAULT_SEASONS: SeasonDef[] = [
   { id: 2, name: 'Away Days', venue: 'list', stadiums: [9, 10, 11, 12], pitch: PITCH_COLORS[1], startsAt: null, endsAt: null, levels: SEASON_2_LEVELS },
   // Away at other clubs' grounds, the semi-final at Mountain Ground and the final at the National Stadium.
   { id: 3, name: 'Cup Run', venue: 'list', stadiums: [3, 6, 1, 8, 4, 7, 2, 5, 12, 9], pitch: PITCH_COLORS[2], startsAt: null, endsAt: null, levels: SEASON_3_LEVELS },
+  // Tall 8 x 11 boards, with the title decided at the National Stadium.
+  { id: 4, name: 'Title Race', venue: 'list', stadiums: [10, 2, 5, 11, 7, 4, 12, 1, 8, 9], pitch: PITCH_COLORS[3], startsAt: null, endsAt: null, levels: SEASON_4_LEVELS },
 ];
 
 export const DEFAULT_CONTENT: Content = {
-  version: 'builtin-2',
+  version: 'builtin-3',
   teams: DEFAULT_TEAMS,
   stadiums: DEFAULT_STADIUMS,
   seasons: DEFAULT_SEASONS,

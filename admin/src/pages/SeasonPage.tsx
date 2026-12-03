@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { SHAPES } from '@game/content/board';
+import { BOARD_SIZES, presetsFor } from '@game/content/board';
 import { PITCH_COLORS, type Venue } from '@game/content/types';
 import { PIECES } from '@game/data/pieces';
 import type { AdminLevel, AdminSeason, AdminStadium } from '@server/admin-api';
@@ -362,15 +362,20 @@ function NewLevel({ seasonId, onClose }: { seasonId: number; onClose: () => void
   };
   return (
     <Modal title="New level: pick a shape" onClose={onClose} wide>
-      <p className="field-hint">You can change the shape and paint cells in the editor afterwards.</p>
-      <div className="shape-grid">
-        {Object.entries(SHAPES).map(([key, s]) => (
-          <button key={key} type="button" className="shape-choice" disabled={busy !== null} onClick={() => create(key)}>
-            <MiniBoard level={{ rows: 9, cols: 9, board: { shape: s.shape, items: [] } }} size={72} />
-            <span>{busy === key ? 'Creating…' : s.name}</span>
-          </button>
-        ))}
-      </div>
+      <p className="field-hint">You can change the size and shape and paint cells in the editor afterwards.</p>
+      {BOARD_SIZES.map((size) => (
+        <section key={size.name} className="shape-size">
+          <h3>{size.name}</h3>
+          <div className="shape-grid">
+            {presetsFor(size.rows, size.cols).map(([key, s]) => (
+              <button key={key} type="button" className="shape-choice" disabled={busy !== null} onClick={() => create(key)}>
+                <MiniBoard level={{ ...size, board: { shape: s.shape, items: [] } }} size={72} />
+                <span>{busy === key ? 'Creating…' : s.name}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
     </Modal>
   );
 }

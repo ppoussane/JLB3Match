@@ -96,6 +96,11 @@ class Sfx {
     this.tone(150, 0.06, 'sine', 0.06);
   }
 
+  /** A piece reaching its goal. */
+  collect(): void {
+    this.tone(1180, 0.07, 'sine', 0.07, { slide: 1560 });
+  }
+
   special(): void {
     [660, 880, 1320].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.14, { delay: i * 0.05 }));
   }

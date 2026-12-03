@@ -53,6 +53,7 @@ describe('new levels and goals', () => {
     for (const key of Object.keys(SHAPES)) {
       const l = { ...newLevel(key), id: 1 } as LevelDef;
       expect(l.board!.shape).toEqual(SHAPES[key].shape);
+      expect([l.rows, l.cols]).toEqual([SHAPES[key].shape.length, SHAPES[key].shape[0].length]);
       expect(checkLevel(l).errors).toEqual([]);
     }
   });

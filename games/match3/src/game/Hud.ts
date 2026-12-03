@@ -4,6 +4,7 @@ import { sfx } from '../audio/sfx';
 import { FONT_BODY, textStyle } from '../config';
 import type { Goal, Hit, LevelDef, RemovedTile, SpeedTimes } from '../core/types';
 import { formatTime, panel } from '../ui/ui';
+import type { Effects } from './Effects';
 
 const DIAL = { x: 540, y: 272, r: 92 };
 
@@ -17,6 +18,9 @@ interface GoalItem {
   icon: Phaser.GameObjects.Image;
   text: Phaser.GameObjects.Text;
   target: number;
+  /** What is left of the goal as shown, and as it will be once everything on its way has arrived. */
+  left: number;
+  due: number;
   done: boolean;
   baseScale: number;
 }
@@ -52,7 +56,10 @@ export class Hud {
   private readonly lit = [false, false, false];
   private shownScore = 0;
   private scoreTween?: Phaser.Tweens.Tween;
+  private dialTween?: Phaser.Tweens.Tween;
   private lastMoves = Infinity;
+  /** Share of the moves dial that is filled in. */
+  private dialFill = 1;
   private lastSecond = -1;
   private clockTier = -1;
   /** Centre and radius of the moves dial. */
@@ -63,6 +70,7 @@ export class Hud {
     private readonly scene: Phaser.Scene,
     private readonly level: LevelDef,
     lineup: Lineup,
+    private readonly fx: Effects,
     private readonly dy = 0,
   ) {
     const depth = 20;
@@ -81,7 +89,7 @@ export class Hud {
         .text(x, y + 80, this.goalLabel(i, target), textStyle(g.type === 'score' || n >= 4 ? 38 : 46))
         .setOrigin(0.5)
         .setDepth(depth + 2);
-      this.goals.push({ icon, text, target, done: false, baseScale: scale });
+      this.goals.push({ icon, text, target, left: target, due: target, done: false, baseScale: scale });
     });
 
     // Moves left on a dial, with the match clock in a pill across its bottom edge.
@@ -124,23 +132,35 @@ export class Hud {
 
   /** Redraws the moves dial. Returns true when a move has just taken the player into their last five. */
   setMoves(left: number, total: number): boolean {
-    const d = this.dial;
     const frac = Phaser.Math.Clamp(left / total, 0, 1);
     const low = left <= 5;
     const color = low ? 0xff4d5a : frac > 0.5 ? 0x3ddc6a : 0xffcf3a;
-    this.ring.clear();
-    if (frac > 0.001) {
-      this.ring.lineStyle(18, color, 1);
-      this.ring.beginPath();
-      this.ring.arc(d.x, d.y, d.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
-      this.ring.strokePath();
-    }
+    this.dialTween?.stop();
+    this.dialTween = this.scene.tweens.addCounter({
+      from: this.dialFill,
+      to: frac,
+      duration: 260,
+      ease: 'Quad.Out',
+      onUpdate: (tw) => this.drawDial(tw.getValue() ?? frac, color),
+      onComplete: () => this.drawDial(frac, color),
+    });
     const dropped = left < this.lastMoves;
+    const changed = left !== this.lastMoves && this.lastMoves !== Infinity;
     this.lastMoves = left;
     this.movesText.setText(String(left)).setColor(low ? '#ff6b6b' : '#ffffff');
-    if (!low || left <= 0 || !dropped) return false;
-    this.scene.tweens.add({ targets: this.movesText, scale: { from: 1.3, to: 1 }, duration: 300, ease: 'Quad.Out' });
-    return true;
+    if (changed) this.scene.tweens.add({ targets: this.movesText, scale: { from: low ? 1.4 : 1.22, to: 1 }, duration: 300, ease: 'Back.Out' });
+    return low && left > 0 && dropped;
+  }
+
+  private drawDial(frac: number, color: number): void {
+    const d = this.dial;
+    this.dialFill = frac;
+    this.ring.clear();
+    if (frac <= 0.001) return;
+    this.ring.lineStyle(18, color, 1);
+    this.ring.beginPath();
+    this.ring.arc(d.x, d.y, d.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
+    this.ring.strokePath();
   }
 
   /** Time taken so far, in a pill coloured by the best speed reward still within reach (see CLOCK_COLORS). */
@@ -194,27 +214,48 @@ export class Hud {
       if (this.lit[i] || this.shownScore < s) return;
       this.lit[i] = true;
       const icon = this.starIcons[i].setTexture('ic-star');
-      this.scene.tweens.add({ targets: icon, scale: { from: 1, to: 0.5 }, duration: 320, ease: 'Back.Out' });
+      this.scene.tweens.add({ targets: icon, scale: { from: 1.3, to: 0.5 }, angle: { from: -70, to: 0 }, duration: 460, ease: 'Back.Out' });
+      this.fx.sparkle(icon.x, icon.y, 8, 0xffe066);
+      this.fx.glow(icon.x, icon.y, 0xffcf3a, 0.8, 360);
       sfx.star(i);
     });
   }
 
+  /** What the goals will stand at once the pieces on their way have arrived. */
+  expect(values: number[]): void {
+    this.goals.forEach((g, i) => (g.due = Math.min(g.due, Math.max(0, g.target - values[i]))));
+  }
+
+  /** A collected piece or obstacle reaches its goal, which counts down by one. */
+  arrive(i: number): void {
+    const g = this.goals[i];
+    this.bump(i);
+    if (!g.done) this.showGoal(i, Math.max(g.due, g.left - 1));
+  }
+
+  /** Puts the counters where they should be (for goals nothing flies to, such as a score). */
   setGoals(values: number[]): void {
-    values.forEach((v, i) => {
-      const g = this.goals[i];
-      if (!g || g.done) return;
-      const remaining = Math.max(0, g.target - v);
-      if (remaining > 0) {
-        g.text.setText(this.goalLabel(i, remaining));
-        return;
-      }
-      g.done = true;
-      g.text.setVisible(false);
-      const check = this.scene.add.image(g.icon.x + 38, g.icon.y + 40, 'ic-check').setScale(0).setDepth(23);
-      this.scene.tweens.add({ targets: check, scale: 0.62, duration: 320, ease: 'Back.Out' });
-      this.scene.tweens.add({ targets: g.icon, scale: { from: g.baseScale * 1.3, to: g.baseScale }, duration: 320, ease: 'Back.Out' });
-      sfx.coin();
-    });
+    this.expect(values);
+    this.goals.forEach((g, i) => g.done || this.showGoal(i, g.due));
+  }
+
+  private showGoal(i: number, left: number): void {
+    const g = this.goals[i];
+    const changed = left !== g.left;
+    g.left = left;
+    if (left > 0) {
+      if (changed) g.text.setText(this.goalLabel(i, left));
+      return;
+    }
+    g.done = true;
+    g.text.setVisible(false);
+    const check = this.scene.add.image(g.icon.x + 38, g.icon.y + 40, 'ic-check').setScale(0).setDepth(23);
+    this.scene.tweens.add({ targets: check, scale: 0.62, duration: 380, ease: 'Back.Out', easeParams: [3] });
+    this.scene.tweens.killTweensOf(g.icon);
+    this.scene.tweens.add({ targets: g.icon, scale: { from: g.baseScale * 1.45, to: g.baseScale }, duration: 420, ease: 'Back.Out' });
+    this.fx.ring(g.icon.x, g.icon.y, 0x3ddc6a, 0.9, 420);
+    this.fx.sparkle(g.icon.x, g.icon.y, 12, 0x8dffb0);
+    sfx.coin();
   }
 
   goalPos(i: number): { x: number; y: number } {
@@ -223,7 +264,8 @@ export class Hud {
 
   bump(i: number): void {
     const g = this.goals[i];
-    this.scene.tweens.add({ targets: g.icon, scale: { from: g.baseScale * 1.22, to: g.baseScale }, duration: 200, ease: 'Quad.Out' });
+    this.scene.tweens.killTweensOf(g.icon);
+    this.scene.tweens.add({ targets: g.icon, scale: { from: g.baseScale * 1.26, to: g.baseScale }, duration: 260, ease: 'Back.Out' });
   }
 
   /** Which goal a cleared obstacle counts towards, or -1. */

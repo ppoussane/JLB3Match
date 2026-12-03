@@ -1,6 +1,7 @@
 import type { PieceStyle, Shape } from '../data/pieces';
 import type { Kit, PlayerFace } from '../content/types';
 import { TAU, darken, lighten, makeCanvas, regularPoints, roundRectPath, roundedPoly, starPoints } from './canvas';
+import { type Cutout, cutoutOf, imageSize } from './cutout';
 
 /** Adds the frame shape for a tile type to a new path. R is roughly the frame radius. */
 export function shapePath(ctx: CanvasRenderingContext2D, shape: Shape, cx: number, cy: number, R: number): void {
@@ -38,8 +39,9 @@ export function shapePath(ctx: CanvasRenderingContext2D, shape: Shape, cx: numbe
 }
 
 /**
- * A frame in a tile type's shape: drop shadow, coloured rim, `fill` clipped to the inside (radius `inner`
- * is passed to it), a gloss and the outlines. Drawn around (cx, cy) with frame radius R.
+ * A frame in a tile type's shape: drop shadow, coloured rim, `background` clipped to the inside, a gloss, then
+ * `player` clipped to the inside (so the gloss never washes out the face) and the outlines. Both are passed
+ * the inside's radius. Drawn around (cx, cy) with frame radius R.
  */
 function drawFrame(
   ctx: CanvasRenderingContext2D,
@@ -49,7 +51,8 @@ function drawFrame(
   piece: PieceStyle,
   rim: [number, number],
   gloss: number,
-  fill: (inner: number) => void,
+  background: (inner: number) => void,
+  player: (inner: number) => void,
 ): void {
   // drop shadow
   ctx.save();
@@ -71,11 +74,14 @@ function drawFrame(
   ctx.fill();
 
   const inner = R * 0.84;
-  ctx.save();
-  shapePath(ctx, piece.shape, cx, cy, inner);
-  ctx.clip();
-  fill(inner);
-  ctx.restore();
+  const inside = (draw: (inner: number) => void): void => {
+    ctx.save();
+    shapePath(ctx, piece.shape, cx, cy, inner);
+    ctx.clip();
+    draw(inner);
+    ctx.restore();
+  };
+  inside(background);
 
   // gloss
   ctx.save();
@@ -90,6 +96,8 @@ function drawFrame(
   ctx.fill();
   ctx.restore();
 
+  inside(player);
+
   // outlines
   shapePath(ctx, piece.shape, cx, cy, R);
   ctx.lineJoin = 'round';
@@ -103,8 +111,9 @@ function drawFrame(
 }
 
 /**
- * A player in a round badge: head and shoulders in the club's kit on a light background, or their photo.
- * Used for squad cards and menus. Drawn around (cx, cy) with frame radius R.
+ * A player in a round badge: head and shoulders in the club's kit on a light background, or their uploaded
+ * picture (on the same background when it is a cut-out). Used for squad cards and menus. Drawn around
+ * (cx, cy) with frame radius R.
  */
 export function drawBadge(
   ctx: CanvasRenderingContext2D,
@@ -116,15 +125,31 @@ export function drawBadge(
   team: Kit,
   photo?: CanvasImageSource | null,
 ): void {
-  drawFrame(ctx, cx, cy, R, piece, [0.35, 0.2], 0.55, (inner) => {
-    const bg = ctx.createRadialGradient(cx, cy - inner * 0.2, inner * 0.1, cx, cy, inner * 1.2);
-    bg.addColorStop(0, lighten(piece.color, 0.62));
-    bg.addColorStop(1, lighten(piece.color, 0.18));
-    ctx.fillStyle = bg;
-    ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
-    if (photo) drawPhoto(ctx, photo, cx, cy, inner, false);
-    else drawPortrait(ctx, cx, cy + R * 0.04, R / 50, player, team);
-  });
+  drawFrame(
+    ctx,
+    cx,
+    cy,
+    R,
+    piece,
+    [0.35, 0.2],
+    0.55,
+    (inner) => {
+      const bg = ctx.createRadialGradient(cx, cy - inner * 0.2, inner * 0.1, cx, cy, inner * 1.2);
+      bg.addColorStop(0, lighten(piece.color, 0.62));
+      bg.addColorStop(1, lighten(piece.color, 0.18));
+      ctx.fillStyle = bg;
+      ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
+    },
+    (inner) => {
+      const cut = photo ? cutoutOf(photo) : null;
+      if (photo && cut) {
+        // With shoulders the head sits higher and smaller, so the shirt fills the bottom of the badge.
+        const at = cut.bust ? { h: 1.08, dy: -0.12 } : { h: 1.4, dy: 0.02 };
+        drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => placeCutout(c, photo, cut, x, y + r * at.dy, r * at.h, r * 1.46));
+      } else if (photo) drawPhoto(ctx, photo, cx, cy, inner, false);
+      else drawPortrait(ctx, cx, cy + R * 0.04, R / 50, player, team);
+    },
+  );
 }
 
 /** How big the head is in each frame shape, and how far it sits below the centre (both relative to R). */
@@ -139,8 +164,9 @@ const HEAD_FIT: Record<Shape, { scale: number; dy: number }> = {
 
 /**
  * One board tile: the tile type's frame shape filled with its own strong colour, and only the player's head
- * on it (or their photo, zoomed onto the face). No shirt, so the tile's colour is what the eye picks up.
- * Drawn around (cx, cy) with frame radius R.
+ * on it. An uploaded cut-out (a PNG with a transparent background) goes on the same colour, zoomed in on the
+ * head; an ordinary photo is zoomed onto the face and covers the colour. No shirt, so the tile's colour is
+ * what the eye picks up. Drawn around (cx, cy) with frame radius R.
  */
 export function drawTile(
   ctx: CanvasRenderingContext2D,
@@ -152,16 +178,30 @@ export function drawTile(
   team: Kit,
   photo?: CanvasImageSource | null,
 ): void {
-  drawFrame(ctx, cx, cy, R, piece, [0.3, 0.32], 0.4, (inner) => {
-    const bg = ctx.createRadialGradient(cx, cy - inner * 0.35, inner * 0.08, cx, cy, inner * 1.1);
-    bg.addColorStop(0, lighten(piece.color, 0.3));
-    bg.addColorStop(0.55, piece.color);
-    bg.addColorStop(1, darken(piece.color, 0.12));
-    ctx.fillStyle = bg;
-    ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
-    if (photo) drawPhoto(ctx, photo, cx, cy, inner, true);
-    else drawOutlinedHead(ctx, cx, cy, R, piece, player, team);
-  });
+  drawFrame(
+    ctx,
+    cx,
+    cy,
+    R,
+    piece,
+    [0.3, 0.32],
+    0.4,
+    (inner) => {
+      const bg = ctx.createRadialGradient(cx, cy - inner * 0.35, inner * 0.08, cx, cy, inner * 1.1);
+      bg.addColorStop(0, lighten(piece.color, 0.3));
+      bg.addColorStop(0.55, piece.color);
+      bg.addColorStop(1, darken(piece.color, 0.12));
+      ctx.fillStyle = bg;
+      ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
+    },
+    (inner) => {
+      const fit = HEAD_FIT[piece.shape];
+      const cut = photo ? cutoutOf(photo) : null;
+      if (photo && cut) drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => placeCutout(c, photo, cut, x, y + r * (fit.dy - 0.02), r * 1.42 * fit.scale, r * 1.46 * fit.scale));
+      else if (photo) drawPhoto(ctx, photo, cx, cy, inner, true);
+      else drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => drawHead(c, x, y + r * fit.dy, (r / 36) * fit.scale, player, team));
+    },
+  );
 }
 
 /** The canvas pixels per drawing unit (above 1 on a high-density screen's scaled canvas). */
@@ -170,13 +210,22 @@ function pixelScale(ctx: CanvasRenderingContext2D): number {
   return t ? Math.max(1, Math.hypot(t.a, t.b)) : 1;
 }
 
-/** The head with a dark outline in the tile's colour and a soft shadow, so it stands out from the colour. */
-function drawOutlinedHead(ctx: CanvasRenderingContext2D, cx: number, cy: number, R: number, piece: PieceStyle, player: PlayerFace, team: Kit): void {
+/**
+ * A head (or cut-out picture) with a dark outline in the tile's colour and a soft shadow, so it stands out from
+ * the colour. `paint` draws it round (x, y) for a frame of radius r, on a canvas of its own.
+ */
+function drawOutlined(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  R: number,
+  piece: PieceStyle,
+  paint: (ctx: CanvasRenderingContext2D, x: number, y: number, r: number) => void,
+): void {
   const k = pixelScale(ctx);
-  const fit = HEAD_FIT[piece.shape];
   const size = Math.ceil(R * 2.4 * k);
   const head = makeCanvas(size, size);
-  drawHead(head.ctx, size / 2, size / 2 + R * fit.dy * k, ((R * k) / 36) * fit.scale, player, team);
+  paint(head.ctx, size / 2, size / 2, R * k);
   const outline = makeCanvas(size, size);
   outline.ctx.drawImage(head.canvas, 0, 0);
   outline.ctx.globalCompositeOperation = 'source-in';
@@ -196,15 +245,22 @@ function drawOutlinedHead(ctx: CanvasRenderingContext2D, cx: number, cy: number,
   ctx.restore();
 }
 
+/** Draws a cut-out picture so its head is `tall` high (or `wide` wide, whichever is smaller), centred on (x, y). */
+function placeCutout(ctx: CanvasRenderingContext2D, photo: CanvasImageSource, cut: Cutout, x: number, y: number, tall: number, wide: number): void {
+  const { w, h } = imageSize(photo);
+  const k = Math.min(tall / cut.head.h, wide / cut.head.w);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(photo, x - (cut.head.x + cut.head.w / 2) * k, y - (cut.head.y + cut.head.h / 2) * k, w * k, h * k);
+}
+
 /**
  * A photo cover-fitted into a square around (cx, cy). Portrait photos keep their top (the head); landscape
  * ones are centred. `face` zooms in further and towards the top, for tiles that show only the head.
  */
 function drawPhoto(ctx: CanvasRenderingContext2D, photo: CanvasImageSource, cx: number, cy: number, r: number, face: boolean): void {
-  const img = photo as HTMLImageElement;
-  const iw = img.naturalWidth || (img as unknown as { width: number }).width;
-  const ih = img.naturalHeight || (img as unknown as { height: number }).height;
+  const { w: iw, h: ih } = imageSize(photo);
   if (!iw || !ih) return;
+  ctx.imageSmoothingQuality = 'high';
   const box = r * (face ? 2.7 : 2.15);
   const k = Math.max(box / iw, box / ih);
   const w = iw * k;

@@ -138,8 +138,12 @@ export function MiniBoard({ level, size = 54 }: { level: Pick<LevelDef, 'rows' |
       className="mini-board"
       deps={[JSON.stringify(board)]}
       draw={(ctx, w) => {
-        const n = Math.max(board.shape.length, board.shape[0]?.length ?? 0, 1);
-        const cell = w / n;
+        const rows = board.shape.length;
+        const cols = board.shape[0]?.length ?? 0;
+        const cell = w / Math.max(rows, cols, 1);
+        // A board that isn't square goes in the middle.
+        ctx.save();
+        ctx.translate((w - cols * cell) / 2, (w - rows * cell) / 2);
         board.shape.forEach((row, r) =>
           [...row].forEach((ch, c) => {
             if (ch !== '#') return;
@@ -167,6 +171,7 @@ export function MiniBoard({ level, size = 54 }: { level: Pick<LevelDef, 'rows' |
             ctx.fillRect(x + cell * 0.08, y + cell * 0.18, cell * BUS_WIDTH - cell * 0.16, cell * 0.64);
           }
         }
+        ctx.restore();
       }}
     />
   );

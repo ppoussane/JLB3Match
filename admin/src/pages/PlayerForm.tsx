@@ -142,8 +142,8 @@ export function PlayerForm({ teamId, kit, player, onSaved, onClose }: { teamId: 
             Random face
           </Button>
         </fieldset>
-        <Field label="Photo" hint="A photo with the face near the top middle replaces the drawn player. The tiles zoom in on the face.">
-          <ImageField value={photo} onChange={setPhoto} label="photo" square />
+        <Field label="Picture" hint="Best is a PNG with a transparent background: the tile's colour shows behind the player, and the tiles zoom in on the head. A photo with its own background also works (face near the top middle), but it covers the colour.">
+          <ImageField value={photo} onChange={setPhoto} label="picture" square />
         </Field>
         <div className="modal-actions">
           <Button onClick={onClose}>Cancel</Button>

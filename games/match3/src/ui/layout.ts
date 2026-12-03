@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import { GAME_W } from '../config';
+import { BOARD_PAD, GAME_W, NET_H } from '../config';
 
 /** The height every screen was designed for (9:16). */
 export const DESIGN_H = 1920;
@@ -48,6 +48,62 @@ export function measureLayout(): void {
   const top = spare >= 0 ? safeTop + spare * 0.25 : safeTop;
   const mid = spare >= 0 ? safeTop + spare * 0.7 : (top + bottom) / 2;
   Object.assign(layout, { H, safeTop, safeBottom, top: Math.round(top), mid: Math.round(mid), bottom });
+}
+
+/** Design y of a level's booster buttons, and how far they reach above (the count badge) and below (the label). */
+const BOOSTER = { y: 1690, above: 92, below: 124 };
+/** Design y where the goals, moves and score panels end. */
+const HUD_END = 402;
+/** Design y of a 9 x 9 board's middle. */
+const BOARD_MID = 956;
+/** Room kept clear round the board's frame. */
+const BOARD_GAP = 14;
+/** The biggest cell: small boards don't get giant pieces. */
+const MAX_CELL = 150;
+
+/** Where a level's board goes on this screen, and how far the top bar and boosters move to make room for it. */
+export interface BoardPlace {
+  /** Cell size in game units. Even, so pieces sit on whole units and stay sharp. */
+  cell: number;
+  /** Top-left corner of the board's first cell. */
+  x: number;
+  y: number;
+  /** Offset of the top bar and panels, like `layout.top`. */
+  topY: number;
+  /** Centre of the booster buttons. */
+  boosterY: number;
+}
+
+/**
+ * Fits a board to the screen. The width decides the cell size (fewer columns, bigger pieces) unless a tall
+ * board would not fit: then the top bar and boosters first move towards the edges of the screen, and only
+ * after that do the cells shrink. `net` leaves room for the goal net under the board.
+ */
+export function placeBoard(rows: number, cols: number, net: boolean, L: typeof layout = layout): BoardPlace {
+  const frame = BOARD_PAD + BOARD_GAP;
+  const under = net ? NET_H + BOARD_PAD - 4 + BOARD_GAP : frame;
+  const minTop = L.safeTop - 12;
+  const maxBooster = L.H - L.safeBottom - 24 - BOOSTER.below;
+  // Nine columns leave a view of the stadium at the sides; narrower boards use more of the width.
+  const byWidth = (cols >= 9 ? 972 : 1016) / cols;
+  const byHeight = (maxBooster - BOOSTER.above - under - (minTop + HUD_END + frame)) / rows;
+  const cell = 2 * Math.floor(Math.min(byWidth, byHeight, MAX_CELL) / 2);
+  const h = rows * cell;
+
+  let topY = L.top;
+  let boosterY = BOOSTER.y + L.bottom;
+  const short = h - (boosterY - BOOSTER.above - under - (topY + HUD_END + frame));
+  if (short > 0) {
+    const up = Math.max(0, topY - minTop);
+    const down = Math.max(0, maxBooster - boosterY);
+    const share = Math.min(1, short / Math.max(1, up + down));
+    topY = Math.round(topY - up * share);
+    boosterY = Math.round(boosterY + down * share);
+  }
+  const highest = topY + HUD_END + frame;
+  const lowest = boosterY - BOOSTER.above - under - h;
+  const y = Math.round(Math.max(highest, Math.min(lowest, BOARD_MID + L.mid - h / 2)));
+  return { cell, x: (GAME_W - cols * cell) / 2, y, topY, boosterY };
 }
 
 /**

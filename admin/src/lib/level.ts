@@ -2,7 +2,7 @@
  * Level editing helpers with no DOM: painting the board, new levels, goals and the play-test link.
  * The board rules come from the game's own board.ts, so the editor and the game always agree.
  */
-import { BOARD_SIZE, SHAPES, boardOf, countItems, placeItem, removeItemsAt, withShape } from '@game/content/board';
+import { SHAPES, boardOf, countItems, placeItem, removeItemsAt, shapeSize, withShape } from '@game/content/board';
 import type { BoardDef, Goal, LevelDef, ObstacleType, Pos } from '@game/core/types';
 
 export type Tool = { kind: 'cells' } | { kind: 'erase' } | { kind: 'item'; type: ObstacleType; hp: number };
@@ -54,8 +54,7 @@ export function newLevel(shapeKey: keyof typeof SHAPES | string = 'full'): Omit<
   return {
     name: 'New level',
     intro: '',
-    rows: BOARD_SIZE,
-    cols: BOARD_SIZE,
+    ...shapeSize(preset.shape),
     colors: 5,
     moves: 25,
     times: { average: 60, top10: 22, record: 14 },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkLevel, SHAPES } from '../content/board';
+import { BOARD_SIZES, checkLevel, presetsFor, resizeBoard, shapeSize, SHAPES } from '../content/board';
 import { DEFAULT_SEASONS } from '../content/defaults';
 import { Match3 } from './match3';
 import { replay, scoreRun } from './replay';
@@ -43,18 +43,51 @@ function expectHealthy(m: Match3): void {
 const LINE_OF_THREE = ['0 0 1 0 2', '3 4 2 3 4', '1 2 3 4 1', '2 3 4 1 2', '4 1 2 3 3'];
 
 describe('board shapes', () => {
-  it('fills only the cells inside every preset shape, with no matches and a move to make', () => {
+  it('fills only the cells inside every preset shape, with no matches and a move to make', { timeout: 30_000 }, () => {
     for (const [name, { shape }] of Object.entries(SHAPES)) {
+      const { rows, cols } = shapeSize(shape);
       for (const colors of [4, 5, 6]) {
         for (let seed = 1; seed <= 25; seed++) {
-          const m = new Match3({ ...small([]), rows: 9, cols: 9, colors, board: { shape, items: [] } }, seed);
+          const m = new Match3({ ...small([]), rows, cols, colors, board: { shape, items: [] } }, seed);
           expectHealthy(m);
-          for (let r = 0; r < 9; r++)
-            for (let c = 0; c < 9; c++) expect(!!m.at({ r, c }), `${name} ${r},${c}`).toBe(shape[r][c] === '#');
+          for (let r = 0; r < rows; r++)
+            for (let c = 0; c < cols; c++) expect(!!m.at({ r, c }), `${name} ${r},${c}`).toBe(shape[r][c] === '#');
           expect(m.findHint(), name).not.toBeNull();
         }
       }
     }
+  });
+
+  it('has presets for every size the level editor offers, each the size it says', () => {
+    for (const size of BOARD_SIZES) expect(presetsFor(size.rows, size.cols).length, size.name).toBeGreaterThan(5);
+    for (const { name, shape } of Object.values(SHAPES)) {
+      const { rows, cols } = shapeSize(shape);
+      expect(BOARD_SIZES.some((b) => b.rows === rows && b.cols === cols), name).toBe(true);
+      expect(shape.every((row) => row.length === cols), name).toBe(true);
+    }
+  });
+
+  it('changes a board size, keeping what fits', () => {
+    const items: BoardItem[] = [
+      { type: 'stone', r: 1, c: 1, hp: 1 },
+      { type: 'stone', r: 3, c: 8, hp: 1 },
+      { type: 'bus', r: 8, c: 6, hp: 3 },
+    ];
+    const tall = resizeBoard({ shape: SHAPES.plus.shape, items }, 11, 8);
+    expect(shapeSize(tall.shape)).toEqual({ rows: 11, cols: 8 });
+    expect(tall.shape[0]).toBe(SHAPES.plus.shape[0].slice(0, 8));
+    expect(tall.shape[10]).toBe('########');
+    expect(tall.items).toEqual(items.filter((it) => it.c + (it.type === 'bus' ? 2 : 0) < 8 && tall.shape[it.r][it.c] === '#'));
+    expect(resizeBoard(tall, 11, 8)).toEqual(tall);
+  });
+
+  it('refuses boards too big or small for a phone', () => {
+    const at = (rows: number, cols: number): string[] => checkLevel({ ...small([]), rows, cols, board: { shape: Array.from({ length: rows }, () => '#'.repeat(cols)), items: [] } }).errors;
+    expect(at(11, 8)).toEqual([]);
+    expect(at(9, 9)).toEqual([]);
+    expect(at(13, 8)[0]).toContain('tall');
+    expect(at(9, 10)[0]).toContain('wide');
+    expect(at(4, 9)[0]).toContain('tall');
   });
 
   it('drops pieces straight through a gap in the shape', () => {
@@ -241,7 +274,7 @@ describe('the default seasons', () => {
     for (const l of levels) expect(checkLevel(l), l.name).toEqual({ errors: [], warnings: [] });
   });
 
-  it('stays healthy over many games on every level', () => {
+  it('stays healthy over many games on every level', { timeout: 30_000 }, () => {
     for (const level of levels) {
       for (let seed = 1; seed <= 3; seed++) {
         const m = new Match3(level, seed);

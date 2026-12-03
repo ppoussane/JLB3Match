@@ -41,7 +41,11 @@ export interface PlayerDef {
   number: number;
   position: Position;
   face: PlayerFace;
-  /** URL of an uploaded photo, face near the top middle. When set, it replaces the drawn player (tiles zoom in on the face). */
+  /**
+   * URL of an uploaded picture, which replaces the drawn player. Best is a cut-out: a PNG or WebP with a
+   * transparent background, shown on the tile's colour. An ordinary photo needs the face near the top middle
+   * and covers the colour. Tiles zoom in on the head either way (see art/cutout.ts).
+   */
   photo?: string | null;
 }
 

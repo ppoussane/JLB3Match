@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { BOARD_PAD, CELL, TILE_TEX } from '../config';
+import { ART_CELL, BOARD_PAD, NET_H, TILE_TEX } from '../config';
 import type { LevelDef } from '../core/types';
 import type { PlayerDef, StadiumDef, TeamDef } from '../content/types';
 import { BUS_WIDTH } from '../core/match3';
@@ -19,7 +19,7 @@ import {
 } from './canvas';
 import { FONT_DISPLAY } from './fonts';
 import { drawBus, drawDefenderHead, drawFrozen, drawIce, drawObstacleIcon, drawStone, stoneLook } from './obstacles';
-import { layout } from '../ui/layout';
+import { type BoardPlace, layout } from '../ui/layout';
 import { drawBadge, drawTile } from './portrait';
 import { drawCrest, drawStadium } from './scenery';
 
@@ -39,8 +39,8 @@ export const bgKey = (stadium: StadiumDef, team: TeamDef): string => `bg-${stadi
 export const crestKey = (team: TeamDef): string => `crest-${team.id}`;
 export const faceKey = (team: TeamDef): string => `face-${team.id}`;
 export const photoKey = (url: string): string => `img:${url}`;
-export const stoneKey = (hp: number, maxHp: number): string => `stone-${stoneLook(hp, maxHp)}`;
-export const busKey = (maxHp: number, hp: number): string => `bus-${maxHp}-${hp}`;
+/** The copy of a tile-sized texture drawn for boards with this cell size (see ensureBoardArt). */
+export const boardKey = (key: string, cell: number): string => `${key}@${cell}`;
 
 /** Uploaded images (player photos, crests, stadium photos) already loaded by loadImages(). */
 function image(scene: Phaser.Scene, url: string | null | undefined): CanvasImageSource | null {
@@ -59,15 +59,51 @@ export function loadImages(scene: Phaser.Scene, urls: (string | null | undefined
   });
 }
 
-/** Tiles for a line-up: each tile type's colour and shape with its player's head or photo. */
+/** The size in pixels of tile art for a cell size. Even, so it sits on whole pixels when centred. */
+const artSize = (cell: number): number => 2 * Math.ceil((TILE_TEX * cell) / ART_CELL / 2);
+
+/** A canvas for tile art at a cell size, drawn on as if it were TILE_TEX wide (or `units`, for bigger art). */
+function artCanvas(cell: number, units = TILE_TEX): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const k = cell / ART_CELL;
+  const size = 2 * Math.ceil((units * k) / 2);
+  const { canvas, ctx } = makeCanvas(size, size);
+  ctx.translate(size / 2, size / 2);
+  ctx.scale(k, k);
+  ctx.translate(-units / 2, -units / 2);
+  return { canvas, ctx };
+}
+
+function tileTexture(scene: Phaser.Scene, lineup: Lineup, i: number, cell: number): HTMLCanvasElement {
+  const { canvas, ctx } = artCanvas(cell);
+  const player = lineup.players[i];
+  drawTile(ctx, TILE_TEX / 2, TILE_TEX / 2 - 2, 50, PIECES[i], player.face, lineup.team, image(scene, player.photo));
+  return canvas;
+}
+
+/** Tiles for a line-up: each tile type's colour and shape with its player's head or picture. */
 export function ensureLineupTextures(scene: Phaser.Scene, lineup: Lineup): void {
-  lineup.players.forEach((player, i) => {
+  lineup.players.forEach((_, i) => {
     const key = tileKey(lineup, i);
-    if (scene.textures.exists(key) || !PIECES[i]) return;
-    const { canvas, ctx } = makeCanvas(TILE_TEX, TILE_TEX);
-    drawTile(ctx, TILE_TEX / 2, TILE_TEX / 2 - 2, 50, PIECES[i], player.face, lineup.team, image(scene, player.photo));
-    put(scene, key, canvas);
+    if (!scene.textures.exists(key) && PIECES[i]) put(scene, key, tileTexture(scene, lineup, i, ART_CELL));
   });
+}
+
+/** Everything that sits on the board, drawn at exactly the size it is shown, so it is sharp at any cell size. */
+function ensureBoardArt(scene: Phaser.Scene, lineup: Lineup, cell: number): void {
+  const make = (key: string, draw: () => HTMLCanvasElement): void => {
+    const k = boardKey(key, cell);
+    if (!scene.textures.exists(k)) put(scene, k, draw());
+  };
+  lineup.players.forEach((_, i) => PIECES[i] && make(tileKey(lineup, i), () => tileTexture(scene, lineup, i, cell)));
+  make('ball', () => drawBallTexture(WHITE_BALL, false, cell));
+  make('golden', () => drawBallTexture(GOLD_BALL, true, cell));
+  make('ov-line', () => drawLineOverlay(cell));
+  make('ov-bomb', () => drawBombOverlay(cell));
+  make('sel', () => drawSelection(cell));
+  for (const hp of [1, 2]) {
+    make(`ice-${hp}`, () => drawIce(cell, hp));
+    make(`frozen-${hp}`, () => drawFrozen(artSize(cell), hp));
+  }
 }
 
 /** A team's crest (its uploaded badge when it has one) and its captain's face, for menus. */
@@ -126,26 +162,25 @@ export function ensureStadiumTexture(scene: Phaser.Scene, stadium: StadiumDef, t
 }
 
 /**
- * The two board layers for a level (see art/board.ts): 'board-base' (grass in the season's pitch colour,
- * under the pieces) and 'board-over' (the background with a hole per cell and the frame, over the pieces).
+ * Textures for a level's board: its two layers (see art/board.ts), 'board-base' (grass in the season's pitch
+ * colour, under the pieces) and 'board-over' (the background with a hole per cell and the frame, over them),
+ * the goal net, and the pieces and obstacles at the level's cell size.
  */
-export function buildBoardTextures(scene: Phaser.Scene, level: LevelDef, x: number, y: number, background: string, grass: string): void {
+export function buildBoardTextures(scene: Phaser.Scene, level: LevelDef, lineup: Lineup, at: BoardPlace, background: string, grass: string): void {
+  const { x, y, cell } = at;
   const shape = level.board?.shape ?? Array.from({ length: level.rows }, () => '#'.repeat(level.cols));
-  put(scene, 'board-base', drawPitch(level.rows, level.cols, CELL, grass));
+  put(scene, 'board-base', drawPitch(level.rows, level.cols, cell, grass));
   const bg = scene.textures.get(background).getSourceImage() as CanvasImageSource;
-  const height = Math.min(layout.H, Math.ceil(y + level.rows * CELL + BOARD_PAD + 34));
-  put(scene, 'board-over', drawBoardOverlay({ shape, cell: CELL, x, y, width: layout.W, height, background: bg, pad: BOARD_PAD, grass }));
+  const height = Math.min(layout.H, Math.ceil(y + level.rows * cell + BOARD_PAD + 34));
+  put(scene, 'board-over', drawBoardOverlay({ shape, cell, x, y, width: layout.W, height, background: bg, pad: BOARD_PAD, grass }));
+  put(scene, 'goalnet', drawGoalNet(level.cols * cell + 40, NET_H));
+  ensureBoardArt(scene, lineup, cell);
 }
 
-/** Stone and bus pictures for the hits they have left, drawn on first use. */
-export function ensureBlockTexture(scene: Phaser.Scene, type: 'stone' | 'bus', hp: number, maxHp: number): string {
-  if (type === 'stone') {
-    const key = stoneKey(hp, maxHp);
-    if (!scene.textures.exists(key)) put(scene, key, drawStone(TILE_TEX, stoneLook(hp, maxHp)));
-    return key;
-  }
-  const key = busKey(maxHp, hp);
-  if (!scene.textures.exists(key)) put(scene, key, drawBus(CELL, BUS_WIDTH, maxHp, hp));
+/** Stone and bus pictures for the hits they have left at a cell size, drawn on first use. */
+export function ensureBlockTexture(scene: Phaser.Scene, type: 'stone' | 'bus', hp: number, maxHp: number, cell: number): string {
+  const key = boardKey(type === 'stone' ? `stone-${stoneLook(hp, maxHp)}` : `bus-${maxHp}-${hp}`, cell);
+  if (!scene.textures.exists(key)) put(scene, key, type === 'stone' ? drawStone(artSize(cell), stoneLook(hp, maxHp)) : drawBus(cell, BUS_WIDTH, maxHp, hp));
   return key;
 }
 
@@ -153,14 +188,7 @@ export function ensureBlockTexture(scene: Phaser.Scene, type: 'stone' | 'bus', h
 export function buildCommonTextures(scene: Phaser.Scene): void {
   put(scene, 'ball', drawBallTexture(WHITE_BALL, false));
   put(scene, 'golden', drawBallTexture(GOLD_BALL, true));
-  put(scene, 'ov-line', drawLineOverlay());
-  put(scene, 'ov-bomb', drawBombOverlay());
   put(scene, 'sel', drawSelection());
-  put(scene, 'goalnet', drawGoalNet(9 * CELL + 40, 120));
-  put(scene, 'ice-1', drawIce(CELL, 1));
-  put(scene, 'ice-2', drawIce(CELL, 2));
-  put(scene, 'frozen-1', drawFrozen(TILE_TEX, 1));
-  put(scene, 'frozen-2', drawFrozen(TILE_TEX, 2));
   for (const type of ['ice', 'frozen', 'stone', 'bus'] as const) put(scene, `ic-${type}`, drawObstacleIcon(type, 96));
   put(scene, 'p-head', drawDefenderHead(56));
   drawParticles(scene);
@@ -170,8 +198,8 @@ export function buildCommonTextures(scene: Phaser.Scene): void {
 
 // ------------------------------------------------------------------ pieces
 
-function drawBallTexture(style: typeof WHITE_BALL, golden: boolean): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(TILE_TEX, TILE_TEX);
+function drawBallTexture(style: typeof WHITE_BALL, golden: boolean, cell = ART_CELL): HTMLCanvasElement {
+  const { canvas, ctx } = artCanvas(cell);
   const c = TILE_TEX / 2;
   if (golden) {
     const glow = ctx.createRadialGradient(c, c, 20, c, c, 64);
@@ -200,8 +228,8 @@ function drawBallTexture(style: typeof WHITE_BALL, golden: boolean): HTMLCanvasE
   return canvas;
 }
 
-function drawLineOverlay(): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(TILE_TEX, TILE_TEX);
+function drawLineOverlay(cell: number): HTMLCanvasElement {
+  const { canvas, ctx } = artCanvas(cell);
   const c = TILE_TEX / 2;
   // translucent band across the middle
   const band = ctx.createLinearGradient(0, c - 12, 0, c + 12);
@@ -231,8 +259,8 @@ function drawLineOverlay(): HTMLCanvasElement {
   return canvas;
 }
 
-function drawBombOverlay(): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(TILE_TEX, TILE_TEX);
+function drawBombOverlay(cell: number): HTMLCanvasElement {
+  const { canvas, ctx } = artCanvas(cell);
   const c = TILE_TEX / 2;
   ctx.shadowColor = 'rgba(255,255,255,1)';
   ctx.shadowBlur = 10;
@@ -257,9 +285,9 @@ function drawBombOverlay(): HTMLCanvasElement {
   return canvas;
 }
 
-function drawSelection(): HTMLCanvasElement {
+function drawSelection(cell = ART_CELL): HTMLCanvasElement {
   const size = 150;
-  const { canvas, ctx } = makeCanvas(size, size);
+  const { canvas, ctx } = artCanvas(cell, size);
   ctx.shadowColor = 'rgba(255,255,255,1)';
   ctx.shadowBlur = 16;
   roundRectPath(ctx, 14, 14, size - 28, size - 28, 30);
@@ -370,6 +398,72 @@ function drawParticles(scene: Phaser.Scene): void {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 256, 256);
     put(scene, 'p-glow', canvas);
+  }
+  {
+    // A splinter: light on one side, so it glints as it turns.
+    const { canvas, ctx } = makeCanvas(26, 26);
+    ctx.beginPath();
+    ctx.moveTo(4, 15);
+    ctx.lineTo(12, 2);
+    ctx.lineTo(23, 10);
+    ctx.lineTo(17, 24);
+    ctx.closePath();
+    ctx.fillStyle = '#dfe3ea';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(12, 2);
+    ctx.lineTo(23, 10);
+    ctx.lineTo(13, 14);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    put(scene, 'p-shard', canvas);
+  }
+  {
+    // A puff of smoke or dust.
+    const { canvas, ctx } = makeCanvas(96, 96);
+    const g = ctx.createRadialGradient(44, 40, 4, 48, 48, 47);
+    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.6, 'rgba(255,255,255,0.6)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 96, 96);
+    put(scene, 'p-puff', canvas);
+  }
+  {
+    // The tail of a shot: bright at the right end, where the ball is.
+    const { canvas, ctx } = makeCanvas(256, 64);
+    const g = ctx.createLinearGradient(0, 0, 256, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.7, 'rgba(255,255,255,0.55)');
+    g.addColorStop(1, 'rgba(255,255,255,1)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, 32);
+    ctx.quadraticCurveTo(150, 8, 228, 4);
+    ctx.arc(226, 32, 28, -Math.PI / 2, Math.PI / 2);
+    ctx.quadraticCurveTo(150, 56, 0, 32);
+    ctx.fill();
+    put(scene, 'p-comet', canvas);
+  }
+  {
+    // Light rays from the middle.
+    const { canvas, ctx } = makeCanvas(384, 384);
+    const g = ctx.createRadialGradient(192, 192, 10, 192, 192, 190);
+    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.4)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * TAU;
+      const w = i % 2 ? 0.07 : 0.14;
+      ctx.beginPath();
+      ctx.moveTo(192, 192);
+      ctx.arc(192, 192, 190, a - w, a + w);
+      ctx.closePath();
+      ctx.fill();
+    }
+    put(scene, 'p-rays', canvas);
   }
 }
 
