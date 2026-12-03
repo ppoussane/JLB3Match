@@ -142,7 +142,7 @@ export function PlayerForm({ teamId, kit, player, onSaved, onClose }: { teamId: 
             Random face
           </Button>
         </fieldset>
-        <Field label="Picture" hint="Best is a PNG with a transparent background: the tile's colour shows behind the player, and the tiles zoom in on the head. A photo with its own background also works (face near the top middle), but it covers the colour.">
+        <Field label="Picture" hint="Shown on the tile's colour when its background is transparent or plain (a plain one is taken out by itself). With a busy background it becomes a smaller photo with the colour round it. The tiles above show the result.">
           <ImageField value={photo} onChange={setPhoto} label="picture" square />
         </Field>
         <div className="modal-actions">

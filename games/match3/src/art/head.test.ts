@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findCutout } from './cutout';
+import { findCutout } from './head';
 
 const W = 100;
 const H = 120;

@@ -1,7 +1,7 @@
 import type { PieceStyle, Shape } from '../data/pieces';
 import type { Kit, PlayerFace } from '../content/types';
 import { TAU, darken, lighten, makeCanvas, regularPoints, roundRectPath, roundedPoly, starPoints } from './canvas';
-import { type Cutout, cutoutOf, imageSize } from './cutout';
+import { type PlayerPicture, imageSize, playerIn } from './cutout';
 
 /** Adds the frame shape for a tile type to a new path. R is roughly the frame radius. */
 export function shapePath(ctx: CanvasRenderingContext2D, shape: Shape, cx: number, cy: number, R: number): void {
@@ -141,11 +141,11 @@ export function drawBadge(
       ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
     },
     (inner) => {
-      const cut = photo ? cutoutOf(photo) : null;
-      if (photo && cut) {
+      const pic = photo ? playerIn(photo) : null;
+      if (pic) {
         // With shoulders the head sits higher and smaller, so the shirt fills the bottom of the badge.
-        const at = cut.bust ? { h: 1.08, dy: -0.12 } : { h: 1.4, dy: 0.02 };
-        drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => placeCutout(c, photo, cut, x, y + r * at.dy, r * at.h, r * 1.46));
+        const at = pic.bust ? { h: 1.08, dy: -0.12 } : { h: 1.4, dy: 0.02 };
+        drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => placePicture(c, pic, x, y + r * at.dy, r * at.h, r * 1.46));
       } else if (photo) drawPhoto(ctx, photo, cx, cy, inner, false);
       else drawPortrait(ctx, cx, cy + R * 0.04, R / 50, player, team);
     },
@@ -194,11 +194,11 @@ export function drawTile(
       ctx.fillStyle = bg;
       ctx.fillRect(cx - R * 1.3, cy - R * 1.3, R * 2.6, R * 2.6);
     },
-    (inner) => {
+    () => {
       const fit = HEAD_FIT[piece.shape];
-      const cut = photo ? cutoutOf(photo) : null;
-      if (photo && cut) drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => placeCutout(c, photo, cut, x, y + r * (fit.dy - 0.02), r * 1.42 * fit.scale, r * 1.46 * fit.scale));
-      else if (photo) drawPhoto(ctx, photo, cx, cy, inner, true);
+      const pic = photo ? playerIn(photo) : null;
+      if (pic) drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => placePicture(c, pic, x, y + r * (fit.dy - 0.02), r * 1.42 * fit.scale, r * 1.46 * fit.scale));
+      else if (photo) drawPhotoInset(ctx, photo, cx, cy, R, piece);
       else drawOutlined(ctx, cx, cy, R, piece, (c, x, y, r) => drawHead(c, x, y + r * fit.dy, (r / 36) * fit.scale, player, team));
     },
   );
@@ -245,12 +245,30 @@ function drawOutlined(
   ctx.restore();
 }
 
-/** Draws a cut-out picture so its head is `tall` high (or `wide` wide, whichever is smaller), centred on (x, y). */
-function placeCutout(ctx: CanvasRenderingContext2D, photo: CanvasImageSource, cut: Cutout, x: number, y: number, tall: number, wide: number): void {
-  const { w, h } = imageSize(photo);
-  const k = Math.min(tall / cut.head.h, wide / cut.head.w);
+/** Draws a player's picture so the head is `tall` high (or `wide` wide, whichever is smaller), centred on (x, y). */
+function placePicture(ctx: CanvasRenderingContext2D, pic: PlayerPicture, x: number, y: number, tall: number, wide: number): void {
+  const { image, w, h, head } = pic;
+  const k = Math.min(tall / head.h, wide / head.w);
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(photo, x - (cut.head.x + cut.head.w / 2) * k, y - (cut.head.y + cut.head.h / 2) * k, w * k, h * k);
+  ctx.drawImage(image, x - (head.x + head.w / 2) * k, y - (head.y + head.h / 2) * k, w * k, h * k);
+}
+
+/**
+ * An ordinary photo on a tile: in a smaller copy of the tile's shape, so a wide band of the tile's colour
+ * stays round it whatever is in the photo.
+ */
+function drawPhotoInset(ctx: CanvasRenderingContext2D, photo: CanvasImageSource, cx: number, cy: number, R: number, piece: PieceStyle): void {
+  const r = R * 0.68;
+  ctx.save();
+  shapePath(ctx, piece.shape, cx, cy, r);
+  ctx.clip();
+  drawPhoto(ctx, photo, cx, cy, r, true);
+  ctx.restore();
+  shapePath(ctx, piece.shape, cx, cy, r);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = piece.dark;
+  ctx.lineWidth = R * 0.06;
+  ctx.stroke();
 }
 
 /**
