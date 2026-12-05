@@ -32,6 +32,37 @@ export interface Config {
    * the game full screen without a browser address bar.
    */
   android: { packageName: string; sha256: string[] } | null;
+  /** SMTP for sign-in code emails (SMTP_HOST...); null: the codes are written to the log instead. */
+  mail: MailConfig | null;
+  /** SMS_PROVIDER: who sends sign-in codes by text message ('log': nobody yet, they go to the log). */
+  smsProvider: string;
+  /** SMS_DAILY_LIMIT: text messages sent per day at most. */
+  smsDailyLimit: number;
+  /** Checking coin purchases with the app stores (see stores.ts); a store without keys is off. */
+  stores: StoresConfig;
+}
+
+export interface MailConfig {
+  host: string;
+  port: number;
+  /** TLS from the start (port 465); otherwise STARTTLS when the server offers it. */
+  secure: boolean;
+  user: string | null;
+  pass: string | null;
+  /** The From address, e.g. "Road Atlas <no-reply@example.com>". */
+  from: string;
+}
+
+export interface StoresConfig {
+  /**
+   * Cafe Bazaar: the app's package name and its Pishkhan API secret, made in Pishkhan under the app's
+   * "API پیشخان بازار" page (BAZAAR_PACKAGE, BAZAAR_API_SECRET).
+   */
+  bazaar: { packageName: string; apiSecret: string } | null;
+  /** Myket: the app's package name and its access token from the developer panel's in-app products page (MYKET_PACKAGE, MYKET_ACCESS_TOKEN). */
+  myket: { packageName: string; accessToken: string } | null;
+  /** RACE_TEST_PURCHASES: accept made-up purchases from the 'test' store. For development only. */
+  test: boolean;
 }
 
 /** The repository root: this file is at server/src (tests) or bundled into server/dist (production). */
@@ -120,6 +151,40 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     adminDir: dir(env.ADMIN_DIR, path.join(REPO_ROOT, 'admin', 'dist')),
     migrationsDir: path.join(REPO_ROOT, 'server', 'migrations'),
     android: parseAndroid(env.ANDROID_PACKAGE, env.ANDROID_SHA256),
+    mail: parseMail(env),
+    smsProvider: text(env.SMS_PROVIDER)?.toLowerCase() ?? 'log',
+    smsDailyLimit: intIn(env.SMS_DAILY_LIMIT, 'SMS_DAILY_LIMIT', 500, 0, 1_000_000),
+    stores: parseStores(env),
+  };
+}
+
+const PACKAGE_RE = /^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/;
+
+/** SMTP_HOST, SMTP_PORT (587), SMTP_SECURE (true for 465), SMTP_USER, SMTP_PASS, SMTP_FROM. */
+export function parseMail(env: NodeJS.ProcessEnv): MailConfig | null {
+  const host = text(env.SMTP_HOST);
+  if (!host) return null;
+  const port = intIn(env.SMTP_PORT, 'SMTP_PORT', 587, 1, 65535);
+  const user = text(env.SMTP_USER);
+  const from = text(env.SMTP_FROM) ?? user;
+  if (!from) throw new ConfigError('SMTP_FROM must be set (the address sign-in codes come from), e.g. Road Atlas <no-reply@example.com>.');
+  return { host, port, secure: env.SMTP_SECURE === undefined || env.SMTP_SECURE.trim() === '' ? port === 465 : flag(env.SMTP_SECURE, 'SMTP_SECURE'), user, pass: env.SMTP_PASS ?? null, from };
+}
+
+export function parseStores(env: NodeJS.ProcessEnv): StoresConfig {
+  const pkg = (name: string): string | null => {
+    const v = text(env[name]);
+    if (v && !PACKAGE_RE.test(v)) throw new ConfigError(`${name} must be a package name like com.example.roadatlas (got "${v}").`);
+    return v;
+  };
+  const bazaarPackage = pkg('BAZAAR_PACKAGE');
+  const bazaarSecret = text(env.BAZAAR_API_SECRET);
+  const myketPackage = pkg('MYKET_PACKAGE');
+  const myketToken = text(env.MYKET_ACCESS_TOKEN);
+  return {
+    bazaar: bazaarPackage && bazaarSecret ? { packageName: bazaarPackage, apiSecret: bazaarSecret } : null,
+    myket: myketPackage && myketToken ? { packageName: myketPackage, accessToken: myketToken } : null,
+    test: flag(env.RACE_TEST_PURCHASES, 'RACE_TEST_PURCHASES'),
   };
 }
 

@@ -1,0 +1,106 @@
+/** Road Atlas levels made by players (race_levels): reading them for a viewer, and their rules on the server. */
+import { cleanSettings, DEFAULT_SETTINGS, userLevelId, userLevelNumber } from '@race/game/userLevels';
+import type { RaceLevelInfo, RaceLevelSort, RaceLevelStatus } from '@race/net/types';
+import type { Queryable } from './db';
+import { json } from './model';
+
+/** Levels a player may have (not counting removed ones), and make per day. */
+export const MAX_LEVELS_PER_PLAYER = 30;
+export const MAX_LEVELS_PER_DAY = 5;
+/** "Top" sorts by average stars pulled towards 3 by this many imaginary votes, so one 5-star vote isn't the top. */
+export const PRIOR_VOTES = 3;
+export const PRIOR_STARS = 3;
+
+export interface LevelRow {
+  id: number;
+  creator_id: number;
+  username: string;
+  creator_banned: number;
+  name: string;
+  settings: unknown;
+  price: number;
+  status: RaceLevelStatus;
+  plays: number;
+  unlocks: number;
+  rating_sum: number;
+  rating_count: number;
+  earned: number;
+  created_at: Date;
+  /** For the viewer: 1 when they bought it, and their stars. */
+  unlocked: number | null;
+  my_stars: number | null;
+}
+
+const COLUMNS = `l.id, l.creator_id, u.username, u.banned AS creator_banned, l.name, l.settings, l.price, l.status, l.plays, l.unlocks,
+  l.rating_sum, l.rating_count, l.earned, l.created_at, k.user_id IS NOT NULL AS unlocked, r.stars AS my_stars`;
+const FROM = `FROM race_levels l
+  JOIN users u ON u.id = l.creator_id
+  LEFT JOIN race_level_unlocks k ON k.level_id = l.id AND k.user_id = ?
+  LEFT JOIN race_level_ratings r ON r.level_id = l.id AND r.user_id = ?`;
+
+const WHERE: Record<RaceLevelSort | 'bought', string> = {
+  top: "l.status = 'published' AND u.banned = 0",
+  new: "l.status = 'published' AND u.banned = 0",
+  mine: "l.creator_id = ? AND l.status <> 'removed'",
+  bought: "k.user_id IS NOT NULL AND l.status <> 'removed' AND u.banned = 0",
+};
+const ORDER: Record<RaceLevelSort | 'bought', string> = {
+  top: `(l.rating_sum + ${PRIOR_VOTES * PRIOR_STARS}) / (l.rating_count + ${PRIOR_VOTES}) DESC, l.rating_count DESC, l.plays DESC, l.id DESC`,
+  new: 'l.id DESC',
+  mine: 'l.id DESC',
+  bought: 'l.id DESC',
+};
+
+export type ListSort = RaceLevelSort | 'bought';
+
+/** A page of levels for a viewer (null: a guest), and how many there are in all. */
+export async function listLevels(q: Queryable, sort: ListSort, viewerId: number | null, limit: number, offset: number): Promise<{ rows: LevelRow[]; total: number }> {
+  const viewer = viewerId ?? 0;
+  const where = WHERE[sort];
+  const extra = sort === 'mine' ? [viewer] : [];
+  const rows = await q.rows<LevelRow>(`SELECT ${COLUMNS} ${FROM} WHERE ${where} ORDER BY ${ORDER[sort]} LIMIT ? OFFSET ?`, [viewer, viewer, ...extra, limit, offset]);
+  const count = await q.one<{ n: number }>(`SELECT COUNT(*) AS n ${FROM} WHERE ${where}`, [viewer, viewer, ...extra]);
+  return { rows, total: Number(count?.n ?? 0) };
+}
+
+/** One level as the viewer sees it (removed ones too: callers decide), or undefined. */
+export function findLevel(q: Queryable, id: number, viewerId: number | null, lock = false): Promise<LevelRow | undefined> {
+  const viewer = viewerId ?? 0;
+  return q.one<LevelRow>(`SELECT ${COLUMNS} ${FROM} WHERE l.id = ?${lock ? ' FOR UPDATE' : ''}`, [viewer, viewer, id]);
+}
+
+/** A level id from the game ("u12") or a route (12), or null. */
+export function levelNumber(raw: unknown): number | null {
+  const s = String(raw ?? '');
+  const n = /^\d+$/.test(s) ? Number(s) : userLevelNumber(s);
+  return n !== null && Number.isSafeInteger(n) && n > 0 && n < 2 ** 32 ? n : null;
+}
+
+/** Whether the viewer may drive it: its creator, or a buyer, while an admin hasn't removed it. */
+export const canDrive = (row: LevelRow, viewerId: number | null): boolean =>
+  row.status !== 'removed' && !row.creator_banned && viewerId !== null && (row.creator_id === viewerId || !!row.unlocked);
+
+/** Average stars, to one decimal. */
+export const averageStars = (sum: number, count: number): number => (count > 0 ? Math.round((sum / count) * 10) / 10 : 0);
+
+export function levelInfo(r: LevelRow, viewerId: number | null): RaceLevelInfo {
+  const mine = viewerId !== null && r.creator_id === viewerId;
+  const count = Number(r.rating_count);
+  return {
+    id: userLevelId(r.id),
+    name: r.name,
+    creator: { id: r.creator_id, username: r.username },
+    settings: cleanSettings(json(r.settings)) ?? DEFAULT_SETTINGS,
+    price: Number(r.price),
+    status: r.status,
+    rating: averageStars(Number(r.rating_sum), count),
+    ratings: count,
+    plays: Number(r.plays),
+    unlocks: Number(r.unlocks),
+    createdAt: new Date(r.created_at).toISOString(),
+    mine,
+    unlocked: mine || !!Number(r.unlocked),
+    myRating: r.my_stars === null || r.my_stars === undefined ? null : Number(r.my_stars),
+    earned: mine ? Number(r.earned) : 0,
+  };
+}

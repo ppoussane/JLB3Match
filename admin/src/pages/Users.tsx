@@ -56,7 +56,7 @@ export function Users() {
         <input
           type="search"
           className="search"
-          placeholder="Search by username or id"
+          placeholder="Search by username, email, phone or id"
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -92,6 +92,7 @@ export function Users() {
                     <td className="nowrap">
                       <strong>{u.username}</strong> <span className="muted">#{u.id}</span>
                       {u.banned && <span className="pill pill-banned">Banned</span>}
+                      {(u.email || u.phone) && <div className="muted small">{u.email ?? u.phone}</div>}
                     </td>
                     <td className="nowrap">
                       <span className="team-cell">

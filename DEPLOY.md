@@ -133,6 +133,8 @@ The server applies new database migrations (`server/migrations`) when it starts.
 
 The update that added Road Atlas brings migration `002_race.sql`: it makes the club optional for accounts (Road Atlas sign-ups pick one later in Matchday) and adds Road Atlas's tables for saves, runs and best distances. Existing accounts and Matchday data stay as they are.
 
+The update that added players' levels, coin packs and sign-in codes brings migration `004_race_levels_coins_codes.sql`: an optional email and phone for accounts, the sign-in codes, players' levels with their ratings and buyers, and the coins bought in the app. Nothing existing changes. To send the codes and to sell coins, add to `.env` (see `.env.example`): `SMTP_*` for email, `SMS_PROVIDER` once an SMS vendor is chosen, and `BAZAAR_PACKAGE` with `BAZAAR_API_SECRET` and `MYKET_PACKAGE` with `MYKET_ACCESS_TOKEN` for the two stores. Until then, codes go to the server's log and the stores are off.
+
 ## Without Docker
 
 Needs Node.js 24 and MySQL 8.4.

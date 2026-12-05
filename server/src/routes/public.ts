@@ -13,7 +13,7 @@ import { createSession, deleteSession, userAuth, userInfo } from '../auth';
 import { HttpError, invalid, isDuplicateKey } from '../errors';
 import { parseKind, parseLimit, playerStanding, seasonLeaderboard } from '../leaderboard';
 import { json, toLevel } from '../model';
-import { RateLimiter, rateLimit } from '../ratelimit';
+import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { inWindow, mergeBest, verifyRun } from '../runs';
 import { bearerToken, fakeVerify, hashPassword, newSeed, verifyPassword } from '../security';
 import { int, obj, parseFinish, parseLogin, parseRegister, routeId } from '../validate';
@@ -51,7 +51,7 @@ export function publicRoutes(deps: Deps): Router {
   const r = Router();
   const signedIn = userAuth(db, true, now, (e) => log.error('last_seen_at update failed', e));
   const maybeSignedIn = userAuth(db, false, now, (e) => log.error('last_seen_at update failed', e));
-  const byIp = (prefix: string) => (req: { ip?: string }) => `${prefix}:${req.ip ?? '?'}`;
+  const byIp = (prefix: string) => (req: { ip?: string }) => `${prefix}:${clientKey(req.ip)}`;
   const byUser = (req: { user?: { id: number }; ip?: string }) => `runs:${req.user?.id ?? req.ip}`;
 
   /** A club players can pick: one the game shows (enough players). */

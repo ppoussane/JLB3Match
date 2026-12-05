@@ -1662,3 +1662,7 @@ a.row-title:hover {
   box-shadow: 0 0 0 3px var(--navy), 0 10px 26px rgba(11, 22, 48, 0.25);
   background: var(--navy);
 }
+
+.small {
+  font-size: 0.8rem;
+}

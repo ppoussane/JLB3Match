@@ -53,9 +53,11 @@ Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's 
 ## One account for every game
 
 - **Sign up in either game.** Matchday asks for a club at sign-up. Road Atlas doesn't: its accounts pick a club the first time they play Matchday.
+- **Sign in with a code.** Besides a username and password, an account can sign in, or be made, with a one-time code sent by email or SMS (`POST /api/auth/code`, then `/api/auth/verify`). Codes go out through SMTP and the SMS vendor set in `.env` (see `.env.example`; the vendor is chosen later); until then the server writes them to its log. So far Road Atlas's sign-in offers the codes; Matchday still shows the username and password form.
 - **Signed in once, signed in everywhere.** Both games are on the same site, so they share the sign-in: signing in or out in one does the same in the other (the key `games.session` in the browser's storage). A player who signed in to Matchday before this existed is signed in to Road Atlas automatically.
 - **Road Atlas progress follows the account.** Coins, cars, upgrades and unlocked levels are saved on the device and sent to the server a moment later (or when the connection is back). If two devices both changed something, both are kept: every car, level and upgrade bought on either, and each device's coins earned minus spent. A guest's progress joins the account on signing in, and the device then starts a new guest game when signing out.
 - **Road Atlas leaderboards** count runs driven while signed in. The server times each run from its start lights, and refuses a distance the car couldn't have driven in that time.
+- **Road Atlas players' levels and coins.** Players make levels, sell them for coins (the maker gets half) and rate them; buying coins goes through Cafe Bazaar or Myket in the Android app. The server counts these coins itself, so the save it sends back is the one to keep.
 
 ## Matchday: what's in it
 
@@ -91,7 +93,8 @@ Sign in at `/admin/` with the first admin from `.env` (add more admins and chang
 - **Level editor:** pick a board size, paint the board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
 - **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded pictures, previewed as the game draws them.
 - **Stadiums:** name, city, capacity, colours, sky and an optional photo, with a live preview.
-- **Users and tables:** find players, ban or unban them, and see each season's tables. The dashboard shows plays and win rates per level.
+- **Users and tables:** find players (by username, email or phone), ban or unban them, and see each season's tables. The dashboard shows plays and win rates per level.
+- **Road Atlas:** players' levels (search, filter by status, remove a level or put it back) and the coins bought through Cafe Bazaar and Myket, with totals per store.
 
 ## Code map
 
@@ -110,13 +113,13 @@ Sign in at `/admin/` with the first admin from `.env` (add more admins and chang
 
 `games/race/src`: see [games/race/README.md](games/race/README.md). Its `net/` folder holds the account code: `types.ts` (the API contract, shared with the server), `progress.ts` (cleaning and merging saves, shared with the server, with tests), `session.ts` (the shared sign-in), `sync.ts` (cloud saves), `runs.ts` (leaderboard runs) and `api.ts`.
 
-`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run and the Title Race, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
+`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/codes.ts` and `messaging.ts` (sign-in codes by email and SMS), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/race-levels.ts` and `userlevels.ts` (players' levels), `routes/race-store.ts` and `stores.ts` (coins bought through Cafe Bazaar and Myket), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run and the Title Race, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
 
 In the game's dev server, `window.__game` exposes the running level for testing in the browser console.
 
 ## Not built yet
 
-- Coins and boosters live on the device, so the server accepts boosters in a run's history as they are. They move to the server with the shop. The same goes for Road Atlas: the server cleans up a saved game (only real cars, levels and upgrades, numbers in range) but takes its coins as they are.
-- Road Atlas: continuing a run later from where it was left, and the admin panel's car and level editors.
+- Coins and boosters live on the device, so the server accepts boosters in a run's history as they are. They move to the server with the shop. Road Atlas is part way there: the server counts the coins of players' levels and of coins bought in the app itself, but cleans up the rest of a saved game (only real cars, levels, upgrades and paint, numbers in range) and takes its coins as they are.
+- Road Atlas: continuing a run later from where it was left, the admin panel's car editor, the Android app's billing plugin (see "Coins for money" in its README) and the SMS vendor. Matchday's sign-in form doesn't offer the email and SMS codes yet.
 - Real art and audio. The players and clubs are fictional, because real ones need licences.
 - App packaging with Capacitor

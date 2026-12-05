@@ -8,10 +8,53 @@ export interface MemUser {
   id: number;
   username: string;
   password_hash: string;
+  email?: string | null;
+  phone?: string | null;
   team_id: number | null;
   banned: number;
   created_at: Date;
   last_seen_at: Date | null;
+}
+
+export interface MemCode {
+  id: number;
+  channel: string;
+  destination: string;
+  code_hash: string;
+  challenge_hash: string;
+  attempts: number;
+  created_at: Date;
+  expires_at: Date;
+  used_at: Date | null;
+}
+
+export interface MemLevel {
+  id: number;
+  creator_id: number;
+  name: string;
+  settings: string;
+  price: number;
+  status: 'published' | 'hidden' | 'removed';
+  plays: number;
+  unlocks: number;
+  rating_sum: number;
+  rating_count: number;
+  earned: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface MemPurchase {
+  id: number;
+  /** null: the account was deleted (ON DELETE SET NULL). */
+  user_id: number | null;
+  store: string;
+  product_id: string;
+  token_hash: string;
+  purchase_token: string;
+  order_id: string | null;
+  coins: number;
+  created_at: Date;
 }
 
 interface MemSession {
@@ -62,6 +105,54 @@ export function memoryDb() {
   const saves =new Map<number, { progress: string; revision: number; updated_at: Date }>();
   const runs: MemRun[] = [];
   const bests: MemBest[] = [];
+  const codes: MemCode[] = [];
+  const levels: MemLevel[] = [];
+  const ratings: { level_id: number; user_id: number; stars: number; updated_at: Date }[] = [];
+  const unlocks: { level_id: number; user_id: number; price: number; created_at: Date }[] = [];
+  const purchases: MemPurchase[] = [];
+  const wallet: { user_id: number; delta: number; kind: string; ref: string; created_at: Date }[] = [];
+  const levelById = (id: unknown) => levels.find((l) => l.id === id);
+  /** A race_levels row joined with its creator and the viewer's purchase and stars, as userlevels.ts selects it. */
+  const levelRow = (l: MemLevel, viewer: number) => {
+    const u = userById(l.creator_id)!;
+    return {
+      ...l,
+      username: u.username,
+      creator_banned: u.banned,
+      unlocked: unlocks.some((k) => k.level_id === l.id && k.user_id === viewer) ? 1 : 0,
+      my_stars: ratings.find((r) => r.level_id === l.id && r.user_id === viewer)?.stars ?? null,
+    };
+  };
+  /** The levels a list query asks for (WHERE and ORDER BY from userlevels.ts), for the viewer in params[0]. */
+  const levelList = (sql: string, params: unknown[]) => {
+    const viewer = p(params, 0) as number;
+    let rows = levels.map((l) => levelRow(l, viewer));
+    if (sql.includes('l.creator_id = ?')) rows = rows.filter((l) => l.creator_id === p(params, 2) && l.status !== 'removed');
+    else if (sql.includes('k.user_id IS NOT NULL AND')) rows = rows.filter((l) => l.unlocked && l.status !== 'removed' && !l.creator_banned);
+    else rows = rows.filter((l) => l.status === 'published' && !l.creator_banned);
+    const score = (l: MemLevel) => (l.rating_sum + 9) / (l.rating_count + 3);
+    if (sql.includes('ORDER BY (l.rating_sum')) rows.sort((a, b) => score(b) - score(a) || b.rating_count - a.rating_count || b.plays - a.plays || b.id - a.id);
+    else rows.sort((a, b) => b.id - a.id);
+    return rows;
+  };
+  /** The levels an admin list query asks for (routes/admin-race.ts): status, then a search, newest first. */
+  const adminLevels = (sql: string, params: unknown[]) => {
+    let i = 0;
+    let rows = levels.map((l) => ({ ...l, username: userById(l.creator_id)!.username, creator_banned: userById(l.creator_id)!.banned }));
+    if (sql.includes('l.status = ?')) {
+      const status = p(params, i++);
+      rows = rows.filter((l) => l.status === status);
+    }
+    if (sql.includes('LIKE ?')) {
+      const text = String(p(params, i)).slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase();
+      i += 2;
+      const id = sql.includes('l.id = ?') ? p(params, i++) : null;
+      rows = rows.filter((l) => l.name.toLowerCase().includes(text) || l.username.toLowerCase().includes(text) || l.id === id);
+    }
+    return { rows: rows.sort((a, b) => b.id - a.id), used: i };
+  };
+  const purchaseRow = (x: MemPurchase) => ({ ...x, username: x.user_id === null ? null : (userById(x.user_id)?.username ?? null) });
+  const changed = (n: number) => ({ insertId: 0, affectedRows: n });
   const userById = (id: unknown) => users.find((u) => u.id === id);
   const boardRow = (b: MemBest) => ({ user_id: b.user_id, username: userById(b.user_id)!.username, distance: b.distance, car_id: b.car_id });
   const visible = (b: MemBest) => userById(b.user_id)?.banned === 0;
@@ -132,6 +223,200 @@ export function memoryDb() {
       const s = sessions.find((x) => x.token_hash === p(params, 0) && x.kind === 'admin' && x.expires_at > (p(params, 1) as Date));
       const a = s && admins.find((x) => x.id === s.subject_id);
       return a ? [{ id: a.id, username: a.username }] : [];
+    })
+    // ---- sign-in codes (routes/codes.ts)
+    .on(/^SELECT created_at FROM auth_codes WHERE channel = \? AND destination = \? AND created_at > \? ORDER BY created_at DESC$/, (params) =>
+      codes
+        .filter((c) => c.channel === p(params, 0) && c.destination === p(params, 1) && c.created_at > (p(params, 2) as Date))
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
+        .map((c) => ({ created_at: c.created_at })),
+    )
+    .on(/^INSERT INTO auth_codes \(channel, destination, code_hash, challenge_hash, created_at, expires_at\)/, (params) => {
+      const code: MemCode = {
+        id: codes.length + 1,
+        channel: p(params, 0) as string,
+        destination: p(params, 1) as string,
+        code_hash: p(params, 2) as string,
+        challenge_hash: p(params, 3) as string,
+        attempts: 0,
+        created_at: p(params, 4) as Date,
+        expires_at: p(params, 5) as Date,
+        used_at: null,
+      };
+      codes.push(code);
+      return { insertId: code.id, affectedRows: 1 };
+    })
+    .on(/^DELETE FROM auth_codes WHERE id = \?$/, (params) => {
+      const i = codes.findIndex((c) => c.id === p(params, 0));
+      if (i >= 0) codes.splice(i, 1);
+      return changed(i >= 0 ? 1 : 0);
+    })
+    .on(/^SELECT id, code_hash, attempts, expires_at, used_at FROM auth_codes WHERE challenge_hash = \? AND channel = \? AND destination = \?$/, (params) =>
+      codes.filter((c) => c.challenge_hash === p(params, 0) && c.channel === p(params, 1) && c.destination === p(params, 2)).map((c) => ({ ...c })),
+    )
+    .on(/^UPDATE auth_codes SET attempts = attempts \+ 1 WHERE id = \? AND attempts < \? AND used_at IS NULL$/, (params) => {
+      const c = codes.find((x) => x.id === p(params, 0) && x.attempts < (p(params, 1) as number) && x.used_at === null);
+      if (c) c.attempts++;
+      return changed(c ? 1 : 0);
+    })
+    .on(/^UPDATE auth_codes SET attempts = attempts - 1 WHERE id = \? AND attempts > 0$/, (params) => {
+      const c = codes.find((x) => x.id === p(params, 0) && x.attempts > 0);
+      if (c) c.attempts--;
+      return changed(c ? 1 : 0);
+    })
+    .on(/^UPDATE auth_codes SET used_at = \? WHERE id = \? AND used_at IS NULL$/, (params) => {
+      const c = codes.find((x) => x.id === p(params, 1) && x.used_at === null);
+      if (c) c.used_at = p(params, 0) as Date;
+      return changed(c ? 1 : 0);
+    })
+    .on(/^SELECT id, username, team_id, banned, created_at FROM users WHERE (email|phone) = \?$/, (params) => {
+      const column = db.calls[db.calls.length - 1].sql.includes('WHERE email') ? 'email' : 'phone';
+      return users.filter((u) => u[column] === p(params, 0)).map((u) => ({ ...u }));
+    })
+    .on(/^INSERT INTO users \(username, password_hash, email, phone, team_id, created_at, last_seen_at\) VALUES \(\?, '', \?, \?, NULL, \?, \?\)$/, (params) => {
+      const username = p(params, 0) as string;
+      const email = p(params, 1) as string | null;
+      const phone = p(params, 2) as string | null;
+      if (users.some((u) => u.username.toLowerCase() === username.toLowerCase() || (email && u.email === email) || (phone && u.phone === phone))) throw duplicate();
+      const user: MemUser = { id: users.length + 1, username, password_hash: '', email, phone, team_id: null, banned: 0, created_at: p(params, 3) as Date, last_seen_at: p(params, 4) as Date };
+      users.push(user);
+      return { insertId: user.id, affectedRows: 1 };
+    })
+    // ---- Road Atlas in the admin panel (routes/admin-race.ts); before the players' queries, which look alike
+    .on(/^SELECT l\.id, .* l\.updated_at FROM race_levels l JOIN users u ON u\.id = l\.creator_id WHERE l\.id = \?$/, (params) =>
+      adminLevels('', []).rows.filter((l) => l.id === p(params, 0)),
+    )
+    .on(/^SELECT l\.id, .* l\.updated_at FROM race_levels l JOIN users u ON u\.id = l\.creator_id( WHERE .*)? ORDER BY l\.id DESC LIMIT \? OFFSET \?$/, (params) => {
+      const sql = db.calls[db.calls.length - 1].sql;
+      const { rows, used } = adminLevels(sql, params);
+      return rows.slice(p(params, used + 1) as number, (p(params, used + 1) as number) + (p(params, used) as number));
+    })
+    .on(/^SELECT COUNT\(\*\) AS n FROM race_levels l JOIN users u ON u\.id = l\.creator_id(?!.*LEFT JOIN)( WHERE .*)?$/, (params) => [
+      { n: adminLevels(db.calls[db.calls.length - 1].sql, params).rows.length },
+    ])
+    .on(/^SELECT p\.id, p\.user_id, u\.username, .* FROM coin_purchases p LEFT JOIN users u ON u\.id = p\.user_id( WHERE p\.store = \?)? ORDER BY p\.id DESC LIMIT \? OFFSET \?$/, (params) => {
+      const byStore = db.calls[db.calls.length - 1].sql.includes('p.store = ?');
+      const k = byStore ? 1 : 0;
+      return purchases
+        .filter((x) => !byStore || x.store === p(params, 0))
+        .sort((a, b) => b.id - a.id)
+        .slice(p(params, k + 1) as number, (p(params, k + 1) as number) + (p(params, k) as number))
+        .map(purchaseRow);
+    })
+    .on(/^SELECT COUNT\(\*\) AS n FROM coin_purchases p( WHERE p\.store = \?)?$/, (params) => [
+      { n: purchases.filter((x) => params.length === 0 || x.store === p(params, 0)).length },
+    ])
+    .on(/^SELECT p\.store, COUNT\(\*\) AS n, SUM\(p\.coins\) AS coins FROM coin_purchases p GROUP BY p\.store$/, () => {
+      const stores = [...new Set(purchases.map((x) => x.store))];
+      return stores.map((store) => ({ store, n: purchases.filter((x) => x.store === store).length, coins: purchases.filter((x) => x.store === store).reduce((t, x) => t + x.coins, 0) }));
+    })
+    // ---- Road Atlas players' levels (userlevels.ts, routes/race-levels.ts)
+    .on(/^SELECT l\.id, .* FROM race_levels l JOIN users u ON u\.id = l\.creator_id LEFT JOIN race_level_unlocks k .* WHERE l\.id = \?( FOR UPDATE)?$/, (params) => {
+      const l = levelById(p(params, 2));
+      return l ? [levelRow(l, p(params, 0) as number)] : [];
+    })
+    .on(/^SELECT l\.id, .* FROM race_levels l JOIN users u ON u\.id = l\.creator_id .* ORDER BY .* LIMIT \? OFFSET \?$/, (params) => {
+      const sql = db.calls[db.calls.length - 1].sql;
+      const limit = p(params, params.length - 2) as number;
+      const offset = p(params, params.length - 1) as number;
+      return levelList(sql, params).slice(offset, offset + limit);
+    })
+    .on(/^SELECT COUNT\(\*\) AS n FROM race_levels l JOIN users u ON u\.id = l\.creator_id/, (params) => [{ n: levelList(db.calls[db.calls.length - 1].sql, params).length }])
+    .on(/^SELECT COUNT\(\*\) AS total, SUM\(created_at > \?\) AS today FROM race_levels WHERE creator_id = \? AND status <> 'removed'$/, (params) => {
+      const mine = levels.filter((l) => l.creator_id === p(params, 1) && l.status !== 'removed');
+      return [{ total: mine.length, today: mine.filter((l) => l.created_at > (p(params, 0) as Date)).length }];
+    })
+    .on(/^INSERT INTO race_levels \(creator_id, name, settings, price, status, created_at, updated_at\) VALUES \(\?, \?, \?, \?, 'published', \?, \?\)$/, (params) => {
+      const level: MemLevel = {
+        id: levels.length + 1,
+        creator_id: p(params, 0) as number,
+        name: p(params, 1) as string,
+        settings: p(params, 2) as string,
+        price: p(params, 3) as number,
+        status: 'published',
+        plays: 0,
+        unlocks: 0,
+        rating_sum: 0,
+        rating_count: 0,
+        earned: 0,
+        created_at: p(params, 4) as Date,
+        updated_at: p(params, 5) as Date,
+      };
+      levels.push(level);
+      return { insertId: level.id, affectedRows: 1 };
+    })
+    .on(/^UPDATE race_levels SET name = \?, price = \?, status = \?, updated_at = \? WHERE id = \?$/, (params) => {
+      const l = levelById(p(params, 4));
+      if (l) Object.assign(l, { name: p(params, 0), price: p(params, 1), status: p(params, 2), updated_at: p(params, 3) });
+      return changed(l ? 1 : 0);
+    })
+    .on(/^UPDATE race_levels SET status = \?, updated_at = \? WHERE id = \?$/, (params) => {
+      const l = levelById(p(params, 2));
+      if (l) Object.assign(l, { status: p(params, 0), updated_at: p(params, 1) });
+      return changed(l ? 1 : 0);
+    })
+    .on(/^UPDATE race_levels SET plays = plays \+ 1 WHERE id = \?$/, (params) => {
+      const l = levelById(p(params, 0));
+      if (l) l.plays++;
+      return changed(l ? 1 : 0);
+    })
+    .on(/^UPDATE race_levels SET unlocks = unlocks \+ 1, earned = earned \+ \? WHERE id = \?$/, (params) => {
+      const l = levelById(p(params, 1));
+      if (l) Object.assign(l, { unlocks: l.unlocks + 1, earned: l.earned + (p(params, 0) as number) });
+      return changed(l ? 1 : 0);
+    })
+    .on(/^UPDATE race_levels SET rating_sum = rating_sum \+ \?(, rating_count = rating_count \+ 1)? WHERE id = \?$/, (params) => {
+      const l = levelById(p(params, 1));
+      if (l) {
+        l.rating_sum += p(params, 0) as number;
+        if (db.calls[db.calls.length - 1].sql.includes('rating_count')) l.rating_count++;
+      }
+      return changed(l ? 1 : 0);
+    })
+    .on(/^INSERT INTO race_level_unlocks \(level_id, user_id, price, created_at\)/, (params) => {
+      if (unlocks.some((k) => k.level_id === p(params, 0) && k.user_id === p(params, 1))) throw duplicate();
+      unlocks.push({ level_id: p(params, 0) as number, user_id: p(params, 1) as number, price: p(params, 2) as number, created_at: p(params, 3) as Date });
+      return changed(1);
+    })
+    .on(/^SELECT stars FROM race_level_ratings WHERE level_id = \? AND user_id = \? FOR UPDATE$/, (params) =>
+      ratings.filter((r) => r.level_id === p(params, 0) && r.user_id === p(params, 1)).map((r) => ({ stars: r.stars })),
+    )
+    .on(/^UPDATE race_level_ratings SET stars = \?, updated_at = \? WHERE level_id = \? AND user_id = \?$/, (params) => {
+      const r = ratings.find((x) => x.level_id === p(params, 2) && x.user_id === p(params, 3));
+      if (r) Object.assign(r, { stars: p(params, 0), updated_at: p(params, 1) });
+      return changed(r ? 1 : 0);
+    })
+    .on(/^INSERT INTO race_level_ratings \(level_id, user_id, stars, updated_at\)/, (params) => {
+      if (ratings.some((r) => r.level_id === p(params, 0) && r.user_id === p(params, 1))) throw duplicate();
+      ratings.push({ level_id: p(params, 0) as number, user_id: p(params, 1) as number, stars: p(params, 2) as number, updated_at: p(params, 3) as Date });
+      return changed(1);
+    })
+    .on(/^SELECT id FROM race_runs WHERE user_id = \? AND level_id = \? AND status = 'finished' LIMIT 1$/, (params) =>
+      runs.filter((r) => r.user_id === p(params, 0) && r.level_id === p(params, 1) && r.status === 'finished').slice(0, 1).map((r) => ({ id: r.id })),
+    )
+    // ---- coins (wallet.ts, routes/race-store.ts)
+    .on(/^INSERT INTO race_wallet_log \(user_id, delta, kind, ref, created_at\)/, (params) => {
+      wallet.push({ user_id: p(params, 0) as number, delta: p(params, 1) as number, kind: p(params, 2) as string, ref: p(params, 3) as string, created_at: p(params, 4) as Date });
+      return changed(1);
+    })
+    .on(/^SELECT user_id FROM coin_purchases WHERE store = \? AND token_hash = \?$/, (params) =>
+      purchases.filter((x) => x.store === p(params, 0) && x.token_hash === p(params, 1)).map((x) => ({ user_id: x.user_id })),
+    )
+    .on(/^INSERT INTO coin_purchases \(user_id, store, product_id, token_hash, purchase_token, order_id, coins, created_at\)/, (params) => {
+      if (purchases.some((x) => x.store === p(params, 1) && x.token_hash === p(params, 3))) throw duplicate();
+      const row: MemPurchase = {
+        id: purchases.length + 1,
+        user_id: p(params, 0) as number,
+        store: p(params, 1) as string,
+        product_id: p(params, 2) as string,
+        token_hash: p(params, 3) as string,
+        purchase_token: p(params, 4) as string,
+        order_id: p(params, 5) as string | null,
+        coins: p(params, 6) as number,
+        created_at: p(params, 7) as Date,
+      };
+      purchases.push(row);
+      return { insertId: row.id, affectedRows: 1 };
     })
     .on(/^SELECT level_id, best_score, stars, best_seconds FROM level_bests WHERE user_id = \?/, [])
     // ---- Road Atlas saves
@@ -218,5 +503,5 @@ export function memoryDb() {
       bests.filter((b) => b.user_id === p(params, 0) && b.level_id === p(params, 1)).map(boardRow),
     );
 
-  return { db, users, sessions, admins, saves, runs, bests };
+  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet };
 }

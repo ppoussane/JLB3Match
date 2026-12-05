@@ -3,6 +3,7 @@
  * Accounts are the platform's (routes/public.ts), so a Matchday account works here too.
  */
 import { Router } from 'express';
+import { isUserLevelId, userLevelNumber } from '@race/game/userLevels';
 import { cleanProgress, MAX_DISTANCE } from '@race/net/progress';
 import type { RaceEndReason, RacePerks, RaceRunResult, RaceRunStarted, RaceSaveResponse } from '@race/net/types';
 import type { Deps } from '../app';
@@ -14,7 +15,10 @@ import { parseLimit } from '../leaderboard';
 import { json } from '../model';
 import { ADMIN_TEST_COINS, maxRunDistance, raceBoard, raceCar, raceLevel, raceRank } from '../race';
 import { RateLimiter, rateLimit } from '../ratelimit';
+import { canDrive, findLevel } from '../userlevels';
 import { int, obj, routeId, str } from '../validate';
+import { raceLevelRoutes } from './race-levels';
+import { raceStoreRoutes } from './race-store';
 
 export const raceLimits = {
   saves: new RateLimiter(60, 60 * 1000),
@@ -68,6 +72,9 @@ export function raceRoutes(deps: Deps): Router {
     res.json({ testCoins: admin ? ADMIN_TEST_COINS : 0 } satisfies RacePerks);
   });
 
+  r.use('/levels', raceLevelRoutes(deps));
+  r.use(raceStoreRoutes(deps));
+
   r.get('/save', signedIn, async (req, res) => {
     res.json(saveResponse(await readSave(db, req.user!.id)));
   });
@@ -105,8 +112,15 @@ export function raceRoutes(deps: Deps): Router {
     const body = obj(req.body);
     const levelId = str(body.levelId, 'levelId', { min: 1, max: 40 });
     const carId = str(body.carId, 'carId', { min: 1, max: 40 });
-    if (!raceLevel(levelId)) throw new HttpError(404, 'level_not_found', "That level isn't available.");
     const car = raceCar(carId);
+    if (isUserLevelId(levelId)) {
+      // A player's level: its creator and the players who bought it may drive it.
+      const level = await findLevel(db, userLevelNumber(levelId)!, u.id);
+      if (!level || !canDrive(level, u.id)) throw new HttpError(404, 'level_not_found', "That level isn't available.");
+      if (car) await db.run('UPDATE race_levels SET plays = plays + 1 WHERE id = ?', [level.id]);
+    } else if (!raceLevel(levelId)) {
+      throw new HttpError(404, 'level_not_found', "That level isn't available.");
+    }
     if (!car) throw invalid('Pick one of the cars in the game.');
     const { insertId } = await db.run("INSERT INTO race_runs (user_id, level_id, car_id, started_at, status) VALUES (?, ?, ?, ?, 'started')", [
       u.id,
@@ -184,7 +198,12 @@ export function raceRoutes(deps: Deps): Router {
 
   r.get('/leaderboard/:levelId', maybeSignedIn, async (req, res) => {
     const levelId = String(req.params.levelId);
-    if (!raceLevel(levelId)) throw new HttpError(404, 'level_not_found', 'Level not found.');
+    if (isUserLevelId(levelId)) {
+      const level = await findLevel(db, userLevelNumber(levelId)!, null);
+      if (!level || level.status === 'removed' || level.creator_banned) throw new HttpError(404, 'level_not_found', 'Level not found.');
+    } else if (!raceLevel(levelId)) {
+      throw new HttpError(404, 'level_not_found', 'Level not found.');
+    }
     res.json(await raceBoard(db, levelId, parseLimit(req.query.limit), req.user?.id ?? null));
   });
 

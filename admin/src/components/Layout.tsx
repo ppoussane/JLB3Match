@@ -10,6 +10,7 @@ const NAV: { to: string; label: string; icon: string; match: string[] }[] = [
   { to: 'stadiums', label: 'Stadiums', icon: '⌂', match: ['stadiums'] },
   { to: 'users', label: 'Players', icon: '☺', match: ['users'] },
   { to: 'leaderboards', label: 'Leaderboards', icon: '★', match: ['leaderboards'] },
+  { to: 'race', label: 'Road Atlas', icon: '⛰', match: ['race'] },
   { to: 'admins', label: 'Admins', icon: '⚿', match: ['admins'] },
 ];
 

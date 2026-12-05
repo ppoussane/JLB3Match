@@ -42,9 +42,17 @@
  * POST   /users/:id/ban | /unban              -> { user }
  * DELETE /users/:id                           -> { ok }
  * POST   /uploads (raw image body)            -> { url }
+ *
+ * Road Atlas:
+ * GET    /race/levels?status=&search=&offset=&limit= -> AdminRaceLevelsResponse   (players' levels, newest first)
+ * PUT    /race/levels/:id {status}            -> { level: AdminRaceLevel }   (removed: gone for everyone)
+ * GET    /race/purchases?store=&offset=&limit= -> AdminPurchasesResponse      (coins bought, newest first)
  */
 import type { LeaderboardResponse, PlayerDef, SeasonDef, StadiumDef, Status, TeamDef } from '@game/content/types';
 import type { LevelDef, SpeedTimes } from '@game/core/types';
+import type { UserLevelSettings } from '@race/game/userLevels';
+import type { CoinStore } from '@race/net/store';
+import type { RaceLevelStatus } from '@race/net/types';
 
 export type { LeaderboardResponse };
 
@@ -125,6 +133,9 @@ export interface AdminSeason extends Omit<SeasonDef, 'levels'> {
 export interface AdminUser {
   id: number;
   username: string;
+  /** How they sign in with a code (accounts made with a password have neither). */
+  email: string | null;
+  phone: string | null;
   /** null: no club yet (an account made in Road Atlas). */
   teamId: number | null;
   banned: boolean;
@@ -154,4 +165,51 @@ export interface AdminApiError {
   error: string;
   message: string;
   errors?: string[];
+}
+
+/** A Road Atlas level made by a player. */
+export interface AdminRaceLevel {
+  /** race_levels.id: the game calls it "u" + id (gameId). */
+  id: number;
+  gameId: string;
+  name: string;
+  creator: { id: number; username: string; banned: boolean };
+  settings: UserLevelSettings;
+  /** Coins to open it. */
+  price: number;
+  /** published: listed; hidden: by its creator (buyers keep it); removed: by an admin (gone for everyone). */
+  status: RaceLevelStatus;
+  plays: number;
+  unlocks: number;
+  /** Average stars, and how many players rated it. */
+  rating: number;
+  ratings: number;
+  /** Coins its creator got from its sales. */
+  earned: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminRaceLevelsResponse {
+  levels: AdminRaceLevel[];
+  total: number;
+}
+
+/** Coins bought in a store, after the store confirmed the purchase. */
+export interface AdminPurchase {
+  id: number;
+  /** null: the account was deleted since. */
+  user: { id: number; username: string } | null;
+  store: CoinStore;
+  productId: string;
+  coins: number;
+  orderId: string | null;
+  createdAt: string;
+}
+
+export interface AdminPurchasesResponse {
+  purchases: AdminPurchase[];
+  total: number;
+  /** All purchases so far, per store. */
+  stores: { store: CoinStore; purchases: number; coins: number }[];
 }

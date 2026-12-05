@@ -9,6 +9,8 @@ type Handler = (params: unknown[]) => Row[] | RunResult | Promise<Row[] | RunRes
 export class FakeDb implements Db {
   readonly calls: { sql: string; params: unknown[] }[] = [];
   private readonly handlers: [RegExp, Handler][] = [];
+  /** Milliseconds each query waits first, like real I/O, so that requests sent at once interleave (0: none). */
+  ioDelay = 0;
 
   on(pattern: RegExp, handler: Handler | Row[] | RunResult): this {
     this.handlers.push([pattern, typeof handler === 'function' ? handler : () => handler]);
@@ -16,6 +18,7 @@ export class FakeDb implements Db {
   }
 
   private async answer(sql: string, params: unknown[]): Promise<Row[] | RunResult> {
+    if (this.ioDelay > 0) await new Promise((resolve) => setTimeout(resolve, this.ioDelay));
     const flat = sql.replace(/\s+/g, ' ').trim();
     this.calls.push({ sql: flat, params });
     const h = this.handlers.find(([re]) => re.test(flat));

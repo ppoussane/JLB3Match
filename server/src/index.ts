@@ -12,7 +12,10 @@ import { consoleLogger as log } from './log';
 import { migrate } from './migrate';
 import { adminLimits } from './routes/admin';
 import { limits } from './routes/public';
+import { codeLimits } from './routes/codes';
 import { raceLimits, STALE_RUN_MS } from './routes/race';
+import { levelLimits } from './routes/race-levels';
+import { storeLimits } from './routes/race-store';
 import { applyBuiltinUpdates, ensureAdmin, seedIfEmpty } from './seed';
 
 const CONTENT_REFRESH_MS = 3 * 60 * 1000;
@@ -60,7 +63,9 @@ async function main(): Promise<void> {
       db.run("DELETE FROM race_runs WHERE status = 'started' AND started_at < ? LIMIT 10000", [new Date(Date.now() - STALE_RUN_MS)]).catch((e) =>
         log.error('Road Atlas run cleanup failed', e),
       );
-      for (const l of [...Object.values(limits), ...Object.values(adminLimits), ...Object.values(raceLimits)]) l.sweep();
+      db.run('DELETE FROM auth_codes WHERE expires_at < ? LIMIT 10000', [new Date(Date.now() - 24 * 3600 * 1000)]).catch((e) => log.error('Sign-in code cleanup failed', e));
+      const limiters = [limits, adminLimits, raceLimits, codeLimits, levelLimits, storeLimits].flatMap((group) => Object.values(group));
+      for (const l of limiters) l.sweep();
     }, CLEANUP_MS),
   ];
   for (const t of timers) t.unref();

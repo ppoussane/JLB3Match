@@ -12,6 +12,8 @@ export default defineConfig({
       '@game': here('../games/match3/src'),
       // Types only (the admin API contract).
       '@server': here('../server/src'),
+      // Road Atlas's shared rules (players' level settings, coin packs).
+      '@race': here('../games/race/src'),
     },
   },
   oxc: { jsx: { runtime: 'automatic', importSource: 'react' } },

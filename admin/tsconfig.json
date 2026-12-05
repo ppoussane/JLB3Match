@@ -16,7 +16,8 @@
     "types": ["vite/client"],
     "paths": {
       "@game/*": ["../games/match3/src/*"],
-      "@server/*": ["../server/src/*"]
+      "@server/*": ["../server/src/*"],
+      "@race/*": ["../games/race/src/*"]
     }
   },
   "include": ["src", "test"]

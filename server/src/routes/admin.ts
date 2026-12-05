@@ -3,15 +3,17 @@ import express, { Router } from 'express';
 import type { Deps } from '../app';
 import type { AdminInfo, AdminUser, DashboardResponse, LevelStats, UsersResponse } from '../admin-api';
 import { adminAuth, createSession, deleteSession } from '../auth';
+import { normalizePhone } from '../contact';
 import { HttpError, invalid, isDuplicateKey, notFound } from '../errors';
 import { clearAdminCookie, setAdminCookie } from '../gate';
 import { parseKind, parseLimit, seasonLeaderboard } from '../leaderboard';
 import { iso } from '../model';
-import { RateLimiter, rateLimit } from '../ratelimit';
+import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { fakeVerify, hashPassword, hashToken, verifyPassword } from '../security';
 import { IMAGE_TYPES, MAX_UPLOAD_BYTES, saveImage, sniffImage } from '../uploads';
 import { idOf, obj, parseAdminCreate, parseLogin, str } from '../validate';
 import { adminContentRoutes } from './admin-content';
+import { adminRaceRoutes } from './admin-race';
 
 export const adminLimits = { login: new RateLimiter(10, 10 * 60 * 1000) };
 
@@ -37,7 +39,7 @@ export function adminRoutes(deps: Deps): Router {
   const { db, config, content, now } = deps;
   const r = Router();
 
-  r.post('/login', rateLimit(adminLimits.login, (req) => `admin-login:${req.ip ?? '?'}`), async (req, res) => {
+  r.post('/login', rateLimit(adminLimits.login, (req) => `admin-login:${clientKey(req.ip)}`), async (req, res) => {
     const body = parseLogin(req.body);
     const a = await db.one<AdminRow>('SELECT id, username, password_hash, created_at, last_login_at FROM admins WHERE username = ?', [body.username]);
     const ok = a ? await verifyPassword(body.password, a.password_hash) : await fakeVerify(body.password);
@@ -150,16 +152,24 @@ export function adminRoutes(deps: Deps): Router {
     let where = '';
     const params: unknown[] = [];
     if (search) {
-      where = 'WHERE u.username LIKE ?';
-      params.push(`%${search.replace(/[\\%_]/g, '\\$&')}%`);
+      // Usernames, and the email addresses and phone numbers players sign in with.
+      const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+      where = 'WHERE u.username LIKE ? OR u.email LIKE ? OR u.phone LIKE ?';
+      params.push(like, like, like);
+      // Phones are kept as +98912...: find 0912... (and Persian digits) too.
+      const phone = normalizePhone(search);
+      if (phone) {
+        where += ' OR u.phone = ?';
+        params.push(phone);
+      }
       if (/^\d{1,10}$/.test(search)) {
         where += ' OR u.id = ?';
         params.push(Number(search));
       }
     }
     const [rows, total] = await Promise.all([
-      db.rows<{ id: number; username: string; team_id: number | null; banned: number; created_at: Date; last_seen_at: Date | null; runs: number; wins: number }>(
-        `SELECT u.id, u.username, u.team_id, u.banned, u.created_at, u.last_seen_at,
+      db.rows<UserRow>(
+        `SELECT u.id, u.username, u.email, u.phone, u.team_id, u.banned, u.created_at, u.last_seen_at,
                 (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
                 (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
            FROM users u ${where}
@@ -174,8 +184,8 @@ export function adminRoutes(deps: Deps): Router {
   });
 
   const loadUser = async (id: number): Promise<AdminUser> => {
-    const u = await db.one<{ id: number; username: string; team_id: number | null; banned: number; created_at: Date; last_seen_at: Date | null; runs: number; wins: number }>(
-      `SELECT u.id, u.username, u.team_id, u.banned, u.created_at, u.last_seen_at,
+    const u = await db.one<UserRow>(
+      `SELECT u.id, u.username, u.email, u.phone, u.team_id, u.banned, u.created_at, u.last_seen_at,
               (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
               (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
          FROM users u WHERE u.id = ?`,
@@ -229,14 +239,30 @@ export function adminRoutes(deps: Deps): Router {
     res.status(201).json({ url: await saveImage(config.uploadDir, data, declared) });
   });
 
+  r.use('/race', adminRaceRoutes(deps));
   r.use(adminContentRoutes(deps));
   return r;
 }
 
-function adminUser(u: { id: number; username: string; team_id: number | null; banned: number; created_at: Date; last_seen_at: Date | null; runs: number; wins: number }): AdminUser {
+interface UserRow {
+  id: number;
+  username: string;
+  email: string | null;
+  phone: string | null;
+  team_id: number | null;
+  banned: number;
+  created_at: Date;
+  last_seen_at: Date | null;
+  runs: number;
+  wins: number;
+}
+
+function adminUser(u: UserRow): AdminUser {
   return {
     id: u.id,
     username: u.username,
+    email: u.email ?? null,
+    phone: u.phone ?? null,
     teamId: u.team_id,
     banned: !!Number(u.banned),
     createdAt: iso(u.created_at)!,

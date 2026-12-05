@@ -13,6 +13,7 @@ import { Seasons } from './pages/Seasons';
 import { Stadiums } from './pages/Stadiums';
 import { TeamPage } from './pages/TeamPage';
 import { Teams } from './pages/Teams';
+import { RaceAdmin } from './pages/RaceAdmin';
 import { Users } from './pages/Users';
 import { nextPage, usePath } from './router';
 
@@ -33,6 +34,8 @@ function Page({ path, me }: { path: string; me: AdminInfo }) {
       return <Users />;
     case 'leaderboards':
       return <Leaderboards />;
+    case 'race':
+      return <RaceAdmin />;
     case 'admins':
       return <Admins me={me} />;
     default:

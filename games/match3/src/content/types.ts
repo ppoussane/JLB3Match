@@ -136,6 +136,9 @@ export type Status = 'draft' | 'published';
 // GET  /api/content                        -> Content
 // POST /api/auth/register  RegisterRequest -> AuthResponse     (409 username_taken, 400 invalid)
 // POST /api/auth/login     LoginRequest    -> AuthResponse     (401 bad_credentials, 403 banned)
+// POST /api/auth/code      CodeRequest     -> CodeSent         (sends a one-time code by email or SMS; 429 rate_limited)
+// POST /api/auth/verify    VerifyRequest   -> AuthResponse     (signs in, or signs up with `username`: 201; 401 bad_code /
+//                                                              code_expired, 409 username_required / username_taken)
 // POST /api/auth/logout                    -> { ok: true }
 // GET  /api/me                             -> MeResponse
 // PUT  /api/me             { teamId }      -> { user: UserInfo }
@@ -162,6 +165,35 @@ export interface RegisterRequest {
 export interface LoginRequest {
   username: string;
   password: string;
+}
+
+/** Signing up and in without a password: a code sent to an email address or a phone (SMS). */
+export type CodeChannel = 'email' | 'sms';
+
+export interface CodeRequest {
+  channel: CodeChannel;
+  /** An email address, or an Iranian mobile number for SMS (09121234567, +989121234567; Persian digits are fine). */
+  to: string;
+}
+
+export interface CodeSent {
+  /** The address or number as the server keeps it (lower case; phones as +98912...). */
+  to: string;
+  /** Sent back with the code to verify it: only the device that asked for the code has it. */
+  challenge: string;
+  /** Seconds the code works for, and before another one can be sent. */
+  expiresIn: number;
+  resendIn: number;
+}
+
+export interface VerifyRequest {
+  channel: CodeChannel;
+  to: string;
+  code: string;
+  /** CodeSent's challenge for this code. */
+  challenge: string;
+  /** For a new account: answered with 409 username_required when it's missing (the code still works). */
+  username?: string;
 }
 
 export interface UserInfo {
