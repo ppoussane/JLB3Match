@@ -32,8 +32,11 @@ export interface Config {
    * the game full screen without a browser address bar.
    */
   android: { packageName: string; sha256: string[] } | null;
-  /** SMTP for sign-in code emails (SMTP_HOST...); null: the codes are written to the log instead. */
-  mail: MailConfig | null;
+  /**
+   * "Continue with Google": an OAuth client of the type "Web application" from Google Cloud's console
+   * (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET); null: the games don't offer it.
+   */
+  google: GoogleConfig | null;
   /** SMS_PROVIDER: who sends sign-in codes by text message ('log': nobody yet, they go to the log). */
   smsProvider: string;
   /** SMS_DAILY_LIMIT: text messages sent per day at most. */
@@ -42,15 +45,11 @@ export interface Config {
   stores: StoresConfig;
 }
 
-export interface MailConfig {
-  host: string;
-  port: number;
-  /** TLS from the start (port 465); otherwise STARTTLS when the server offers it. */
-  secure: boolean;
-  user: string | null;
-  pass: string | null;
-  /** The From address, e.g. "Road Atlas <no-reply@example.com>". */
-  from: string;
+export interface GoogleConfig {
+  /** Like 1234-abc.apps.googleusercontent.com. The games get it too (GET /api/auth/options). */
+  clientId: string;
+  /** Only the server has it: it exchanges the sign-in popup's codes with Google. */
+  clientSecret: string;
 }
 
 export interface StoresConfig {
@@ -151,7 +150,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     adminDir: dir(env.ADMIN_DIR, path.join(REPO_ROOT, 'admin', 'dist')),
     migrationsDir: path.join(REPO_ROOT, 'server', 'migrations'),
     android: parseAndroid(env.ANDROID_PACKAGE, env.ANDROID_SHA256),
-    mail: parseMail(env),
+    google: parseGoogle(env),
     smsProvider: text(env.SMS_PROVIDER)?.toLowerCase() ?? 'log',
     smsDailyLimit: intIn(env.SMS_DAILY_LIMIT, 'SMS_DAILY_LIMIT', 500, 0, 1_000_000),
     stores: parseStores(env),
@@ -160,15 +159,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
 const PACKAGE_RE = /^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/;
 
-/** SMTP_HOST, SMTP_PORT (587), SMTP_SECURE (true for 465), SMTP_USER, SMTP_PASS, SMTP_FROM. */
-export function parseMail(env: NodeJS.ProcessEnv): MailConfig | null {
-  const host = text(env.SMTP_HOST);
-  if (!host) return null;
-  const port = intIn(env.SMTP_PORT, 'SMTP_PORT', 587, 1, 65535);
-  const user = text(env.SMTP_USER);
-  const from = text(env.SMTP_FROM) ?? user;
-  if (!from) throw new ConfigError('SMTP_FROM must be set (the address sign-in codes come from), e.g. Road Atlas <no-reply@example.com>.');
-  return { host, port, secure: env.SMTP_SECURE === undefined || env.SMTP_SECURE.trim() === '' ? port === 465 : flag(env.SMTP_SECURE, 'SMTP_SECURE'), user, pass: env.SMTP_PASS ?? null, from };
+/** GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET: both, or neither. */
+export function parseGoogle(env: NodeJS.ProcessEnv): GoogleConfig | null {
+  const clientId = text(env.GOOGLE_CLIENT_ID);
+  const clientSecret = text(env.GOOGLE_CLIENT_SECRET);
+  if (!clientId && !clientSecret) return null;
+  if (!clientId || !clientSecret) throw new ConfigError('Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (from the same OAuth client), or neither.');
+  // The two are easy to swap when pasting them in.
+  if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId)) throw new ConfigError('GOOGLE_CLIENT_ID must look like 1234-abc.apps.googleusercontent.com.');
+  return { clientId, clientSecret };
 }
 
 export function parseStores(env: NodeJS.ProcessEnv): StoresConfig {

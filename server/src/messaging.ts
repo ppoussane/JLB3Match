@@ -1,9 +1,8 @@
 /**
- * Sending sign-in codes: by email over SMTP (nodemailer) and by SMS through a provider. Until SMTP or an SMS
- * provider is set up (see .env.example), codes are written to the server's log instead, which is enough while
- * the games are admin-only. The SMS provider will be chosen later: add it to SMS_PROVIDERS below.
+ * Sending sign-in codes by text message, through an SMS provider. Until one is set up (see .env.example), codes
+ * are written to the server's log instead, which is enough while the games are admin-only. The provider will be
+ * chosen later: add it to SMS_PROVIDERS below. (Players without an Iranian number sign in with Google.)
  */
-import nodemailer from 'nodemailer';
 import type { CodeChannel } from '@game/content/types';
 import { ConfigError, type Config } from './config';
 import { masked } from './contact';
@@ -31,55 +30,23 @@ export const SMS_PROVIDERS: Record<string, ((env: NodeJS.ProcessEnv, log: Logger
 
 const SITE = 'Road Atlas & Matchday';
 
-export const codeText = (code: string, minutes: number): { subject: string; text: string; sms: string } => ({
-  subject: `${code} is your sign-in code`,
-  text:
-    `Your sign-in code for ${SITE} is ${code}\n` +
-    `It works for ${minutes} minutes. If you didn't ask for it, ignore this email.\n\n` +
-    `کد ورود شما: ${code}\nاین کد تا ${minutes} دقیقه معتبر است. اگر شما درخواست نکرده‌اید، این ایمیل را نادیده بگیرید.`,
-  sms: `${SITE}: ${code}\nکد ورود: ${code}`,
-});
+/** The text message with a code (it works for CODE_MINUTES; the games say so). */
+export const codeText = (code: string): string => `${SITE}: ${code}\nکد ورود: ${code}`;
 
 export function createMessenger(config: Config, log: Logger, env: NodeJS.ProcessEnv = process.env): Messenger {
-  const mail = config.mail;
-  const transport = mail
-    ? nodemailer.createTransport({
-        host: mail.host,
-        port: mail.port,
-        secure: mail.secure,
-        auth: mail.user ? { user: mail.user, pass: mail.pass ?? '' } : undefined,
-        connectionTimeout: 10_000,
-        greetingTimeout: 10_000,
-        socketTimeout: 15_000,
-      })
-    : null;
   const smsFactory = SMS_PROVIDERS[config.smsProvider];
   // A misspelt name mustn't quietly log codes while players are told they were texted.
   if (!smsFactory) throw new ConfigError(`SMS_PROVIDER "${config.smsProvider}" is unknown: use one of ${Object.keys(SMS_PROVIDERS).join(', ')}.`);
   const sms = smsFactory(env, log);
 
   return {
-    delivers: (channel) => (channel === 'email' ? transport !== null : config.smsProvider !== 'log'),
-    async sendCode(channel, to, code, minutes) {
-      const msg = codeText(code, minutes);
-      if (channel === 'sms') {
-        try {
-          await sms(to, msg.sms, code);
-        } catch (e) {
-          log.error(`Couldn't send an SMS to ${masked(to)}`, e);
-          throw new MessagingError("Couldn't send the text message. Try again in a moment.");
-        }
-        return;
-      }
-      if (!transport || !mail) {
-        log.info(`Email to ${to} (not sent: SMTP isn't set up): ${msg.subject}`);
-        return;
-      }
+    delivers: () => config.smsProvider !== 'log',
+    async sendCode(_channel, to, code) {
       try {
-        await transport.sendMail({ from: mail.from, to, subject: msg.subject, text: msg.text });
+        await sms(to, codeText(code), code);
       } catch (e) {
-        log.error(`Couldn't send an email to ${masked(to)}`, e);
-        throw new MessagingError("Couldn't send the email. Try again in a moment.");
+        log.error(`Couldn't send an SMS to ${masked(to)}`, e);
+        throw new MessagingError("Couldn't send the text message. Try again in a moment.");
       }
     },
   };

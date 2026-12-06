@@ -8,15 +8,13 @@ import type { Request } from 'express';
 
 const FA: Readonly<Record<string, string>> = {
   // Sign-in codes (routes/codes.ts)
-  'Enter a valid email address.': 'یک ایمیل درست وارد کن.',
   'Enter a valid mobile number, like 0912 345 6789.': 'یک شماره موبایل درست وارد کن، مثل ۰۹۱۲ ۳۴۵ ۶۷۸۹.',
-  'Codes by text message go to Iranian mobile numbers only. Use your email address instead.':
-    'کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود. به‌جایش با ایمیلت وارد شو.',
-  'Too many codes for this address. Try again in an hour.': 'برای این شماره یا ایمیل کد زیادی خواسته شده. یک ساعت دیگر دوباره امتحان کن.',
-  'Too many codes for this address today. Try again tomorrow.': 'امروز برای این شماره یا ایمیل کد زیادی خواسته شده. فردا دوباره امتحان کن.',
-  "Text messages can't be sent right now. Try email, or try again tomorrow.": 'فعلاً امکان فرستادن پیامک نیست. با ایمیل وارد شو یا فردا دوباره امتحان کن.',
+  'Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.':
+    'کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود. به‌جایش با Google وارد شو.',
+  'Too many codes for this number. Try again in an hour.': 'برای این شماره کد زیادی خواسته شده. یک ساعت دیگر دوباره امتحان کن.',
+  'Too many codes for this number today. Try again tomorrow.': 'امروز برای این شماره کد زیادی خواسته شده. فردا دوباره امتحان کن.',
+  "Text messages can't be sent right now. Sign in with Google, or try again tomorrow.": 'فعلاً امکان فرستادن پیامک نیست. با Google وارد شو یا فردا دوباره امتحان کن.',
   "Couldn't send the text message. Try again in a moment.": 'پیامک فرستاده نشد. کمی بعد دوباره امتحان کن.',
-  "Couldn't send the email. Try again in a moment.": 'ایمیل فرستاده نشد. کمی بعد دوباره امتحان کن.',
   'Enter the 6-digit code.': 'کد ۶ رقمی را وارد کن.',
   'That code was already used. Ask for a new one.': 'این کد قبلاً استفاده شده. یک کد تازه بخواه.',
   'That code has expired. Ask for a new one.': 'این کد منقضی شده. یک کد تازه بخواه.',
@@ -27,7 +25,16 @@ const FA: Readonly<Record<string, string>> = {
   'That username is taken. Try another one.': 'این نام کاربری قبلاً گرفته شده. یکی دیگر امتحان کن.',
   'That username was just taken. Ask for a new code and pick another one.': 'این نام کاربری همین الان گرفته شد. یک کد تازه بخواه و نام دیگری انتخاب کن.',
 
+  // Google (google.ts, routes/google.ts)
+  "Signing in with Google isn't available yet.": 'ورود با Google هنوز فعال نشده.',
+  "Google didn't confirm the sign-in. Try again.": 'Google ورودت را تأیید نکرد. دوباره امتحان کن.',
+  "Couldn't reach Google. Try again in a moment.": 'به Google وصل نشدیم. کمی بعد دوباره امتحان کن.',
+  'Your Google account has no verified email address.': 'حساب Google تو ایمیل تأییدشده ندارد.',
+  'That Google sign-in has expired. Sign in with Google again.': 'مهلت ورود با Google تمام شد. دوباره با Google وارد شو.',
+  "That Google account's email address belongs to another account.": 'ایمیل این حساب Google مال حساب دیگری است.',
+
   // Accounts (routes/public.ts, auth.ts, gate.ts)
+  'Sign-ups with a password have closed: use your mobile number or Google.': 'ثبت‌نام با رمز عبور بسته شده؛ با شماره موبایل یا Google وارد شو.',
   'This account has been suspended.': 'این حساب مسدود شده است.',
   'Wrong username or password.': 'نام کاربری یا رمز عبور اشتباه است.',
   'Sign in first.': 'اول وارد حسابت شو.',
@@ -80,7 +87,6 @@ const PATTERNS: readonly [RegExp, (...parts: string[]) => string][] = [
   // validate.ts's checks of the sign-in form
   [/^Username is required\.$/, () => 'نام کاربری را وارد کن.'],
   [/^Password is required\.$/, () => 'رمز عبور را وارد کن.'],
-  [/^Password must be at least (\d+) characters\.$/, (n) => `رمز عبور باید دست‌کم ${persianNumbers(n)} حرف باشد.`],
   [/^A code was just sent\. You can ask for another one in (\d+) s\.$/, (s) => `همین الان یک کد فرستادیم. تا ${persianNumbers(s)} ثانیه‌ی دیگر می‌توانی کد تازه بخواهی.`],
   [/^Too many requests\. Try again in (\d+) s\.$/, (s) => `درخواست‌ها زیاد شد. تا ${persianNumbers(s)} ثانیه‌ی دیگر دوباره امتحان کن.`],
   [/^The price must be one of: ([\d, ]+) coins\.$/, (list) => `قیمت باید یکی از این‌ها باشد: ${persianNumbers(list)} سکه.`],

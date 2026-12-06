@@ -13,7 +13,7 @@ import { silentLogger } from '../src/log';
 import { definitionOf } from '../src/model';
 import { limits } from '../src/routes/public';
 import { verifyRun } from '../src/runs';
-import { hashToken, newToken } from '../src/security';
+import { hashPassword, hashToken, newToken } from '../src/security';
 import { FakeDb } from './fakedb';
 import { easyLevel, playLevel, rowsFrom } from './helpers';
 
@@ -114,29 +114,28 @@ describe('plumbing', () => {
 });
 
 describe('accounts', () => {
-  it('registers a player on a club in the game', async () => {
-    db.on(/^INSERT INTO users/, { insertId: 42, affectedRows: 1 }).on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 });
-    const res = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1', teamId: 3 });
-    expect(res.status).toBe(201);
+  it('signs in to an account made with a password, and keeps only a hash of the session token', async () => {
+    db.on(/FROM users WHERE username = \?/, [{ id: 42, username: 'Kim_9', password_hash: await hashPassword('secret1'), team_id: 3, banned: 0, created_at: NOW }])
+      .on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 })
+      .on(/^UPDATE users SET last_seen_at/, { insertId: 0, affectedRows: 1 });
+    const res = await call('POST', '/api/auth/login', { username: 'kim_9', password: 'secret1' });
+    expect(res.status).toBe(200);
     const body = (await res.json()) as AuthResponse;
     expect(body.user).toEqual({ id: 42, username: 'Kim_9', teamId: 3, createdAt: NOW.toISOString() });
     expect(body.token).toMatch(/^[\w-]{43}$/);
-    // Only the token's hash is stored.
     const session = db.sqlMatching(/^INSERT INTO sessions/)[0];
     expect(session.params[0]).toBe(hashToken(body.token));
     expect(session.params.slice(1, 3)).toEqual(['user', 42]);
     expect((session.params[4] as Date).getTime() - NOW.getTime()).toBe(90 * 864e5);
-    const stored = db.sqlMatching(/^INSERT INTO users/)[0].params;
-    expect(stored[1]).toMatch(/^scrypt\$/);
   });
 
-  it('refuses unknown clubs and taken usernames', async () => {
-    const bad = await call('POST', '/api/auth/register', { username: 'kim', password: 'secret1', teamId: 99 });
-    expect(bad.status).toBe(400);
-    db.on(/^INSERT INTO users/, () => Promise.reject(Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY', errno: 1062 })));
-    const taken = await call('POST', '/api/auth/register', { username: 'kim', password: 'secret1', teamId: 1 });
-    expect(taken.status).toBe(409);
-    expect((await read(taken)).error).toBe('username_taken');
+  it('makes no new accounts with a password, and says so in the game\'s language', async () => {
+    const res = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1', teamId: 3 });
+    expect(res.status).toBe(410);
+    expect(await read(res)).toEqual({ error: 'signup_closed', message: 'Sign-ups with a password have closed: use your mobile number or Google.' });
+    const fa = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1' }, { 'accept-language': 'fa' });
+    expect((await read(fa)).message).toBe('ثبت‌نام با رمز عبور بسته شده؛ با شماره موبایل یا Google وارد شو.');
+    expect(db.sqlMatching(/^INSERT INTO users/)).toHaveLength(0);
   });
 
   it('refuses wrong passwords and banned players', async () => {

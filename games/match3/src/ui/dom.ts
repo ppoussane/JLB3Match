@@ -34,9 +34,14 @@ export function addFormStyles(): void {
 .md-form[dir=rtl] input.md-ltr:not(.md-code){text-align:right}
 .md-form input:disabled{opacity:.6}
 .md-form .md-msg{margin:2px 2px 4px;font-size:15px;font-weight:600;color:#cfe0ff;text-align:center;line-height:1.5}
-.md-form .md-msg b{color:#fff;unicode-bidi:isolate}
+.md-form .md-msg b{color:#fff;unicode-bidi:isolate;overflow-wrap:anywhere}
 .md-form .md-center{text-align:center;margin-top:10px}
 .md-form .md-links{display:flex;flex-direction:column;align-items:center;margin-top:6px}
+.md-form .md-or{display:flex;align-items:center;gap:10px;margin:10px 2px 0;font-size:13px;font-weight:600;color:#8ea3c9}
+.md-form .md-or::before,.md-form .md-or::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.18)}
+.md-form button.md-google{display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 8px;padding:9px 12px;
+  border:1px solid #747775;font:20px ${FONT_DISPLAY};color:#1f1f1f;background:#fff;box-shadow:0 4px 0 #aab6cc;text-shadow:none}
+.md-form button.md-google svg{flex:none;width:20px;height:20px}
 .md-form button.md-link{display:inline-block;width:auto;margin:4px auto 0;padding:4px 6px;border:0;border-radius:6px;
   font:600 15px ${FONT_BODY};letter-spacing:0;color:#9fc3ff;background:none;box-shadow:none;text-shadow:none;text-decoration:underline}
 .md-form > button.md-link{display:block;margin:10px auto 0}

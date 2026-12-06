@@ -106,14 +106,8 @@ export function idOf(params: Record<string, string | undefined>, what: string, k
 export const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 
 /** `teamId` is optional: accounts made in Road Atlas pick a club later, in Matchday. */
-export function parseRegister(body: unknown): { username: string; password: string; teamId: number | null } {
-  const b = obj(body);
-  return {
-    username: str(b.username, 'Username', { pattern: USERNAME_RE, hint: 'Usernames are 3 to 20 letters, digits or underscores.' }),
-    password: str(b.password, 'Password', { min: 6, max: 200, trim: false }),
-    teamId: b.teamId === undefined || b.teamId === null ? null : int(b.teamId, 'Team', 1, 2 ** 31 - 1),
-  };
-}
+/** A new account's username (unique, ignoring case; the database checks that). */
+export const parseUsername = (v: unknown): string => str(v, 'Username', { pattern: USERNAME_RE, hint: 'Usernames are 3 to 20 letters, digits or underscores.' });
 
 export function parseLogin(body: unknown): { username: string; password: string } {
   const b = obj(body);

@@ -135,6 +135,8 @@ The update that added Road Atlas brings migration `002_race.sql`: it makes the c
 
 The update that added players' levels, coin packs and sign-in codes brings migration `004_race_levels_coins_codes.sql`: an optional email and phone for accounts, the sign-in codes, players' levels with their ratings and buyers, and the coins bought in the app. Nothing existing changes. To send the codes and to sell coins, add to `.env` (see `.env.example`): `SMTP_*` for email, `SMS_PROVIDER` once an SMS vendor is chosen, and `BAZAAR_PACKAGE` with `BAZAAR_API_SECRET` and `MYKET_PACKAGE` with `MYKET_ACCESS_TOKEN` for the two stores. Until then, codes go to the server's log and the stores are off.
 
+The update that added Google sign-in brings migration `005_google_sign_in.sql`: the Google account an account signs in with. Nothing existing changes. Email codes and password sign-ups are gone (the `SMTP_*` settings are no longer read). To offer "Continue with Google", add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to `.env` (see `.env.example`) and restart the server.
+
 ## Without Docker
 
 Needs Node.js 24 and MySQL 8.4.

@@ -7,10 +7,12 @@ import type { Db } from './db';
 import { HttpError } from './errors';
 import { localized } from './i18n';
 import { adminOnly } from './gate';
+import { createGoogleAuth, type GoogleAuth } from './google';
 import type { Logger } from './log';
 import { createMessenger, type Messenger } from './messaging';
 import { adminRoutes } from './routes/admin';
 import { codeRoutes } from './routes/codes';
+import { googleRoutes } from './routes/google';
 import { publicRoutes } from './routes/public';
 import { raceRoutes } from './routes/race';
 
@@ -20,8 +22,10 @@ export interface Deps {
   content: ContentCache;
   log: Logger;
   now: () => Date;
-  /** Sends sign-in codes (default: from the config's SMTP and SMS settings). */
+  /** Sends sign-in codes (default: from the config's SMS settings). */
   messenger?: Messenger;
+  /** Exchanges Google sign-in codes (default: from the config's GOOGLE_CLIENT_ID and SECRET; null: no Google sign-in). */
+  google?: GoogleAuth | null;
 }
 
 /** Lets the listed origins (e.g. a Capacitor app) call the API. Tokens go in a header, so no cookies are involved. */
@@ -115,7 +119,8 @@ export function createApp(deps: Deps): express.Express {
   app.use('/api', express.json({ limit: '512kb' }));
   app.use('/api/admin', adminRoutes(deps));
   app.use('/api/race', raceRoutes(deps));
-  app.use('/api/auth', codeRoutes({ ...deps, messenger: deps.messenger ?? createMessenger(config, log) }));
+  const google = deps.google !== undefined ? deps.google : config.google && createGoogleAuth(config.google, log, deps.now);
+  app.use('/api/auth', codeRoutes({ ...deps, messenger: deps.messenger ?? createMessenger(config, log) }), googleRoutes({ ...deps, google }));
   app.use('/api', publicRoutes(deps));
   app.use('/api', (req, _res, next) => next(new HttpError(404, 'not_found', `No API endpoint ${req.method} ${req.originalUrl}.`)));
 

@@ -134,11 +134,17 @@ export type Status = 'draft' | 'published';
 //
 // GET  /api/health                         -> { ok: true }
 // GET  /api/content                        -> Content
-// POST /api/auth/register  RegisterRequest -> AuthResponse     (409 username_taken, 400 invalid)
-// POST /api/auth/login     LoginRequest    -> AuthResponse     (401 bad_credentials, 403 banned)
-// POST /api/auth/code      CodeRequest     -> CodeSent         (sends a one-time code by email or SMS; 429 rate_limited)
+// GET  /api/auth/options                   -> AuthOptions      (the ways to sign in this server offers)
+// POST /api/auth/code      CodeRequest     -> CodeSent         (texts a one-time code; 429 rate_limited)
 // POST /api/auth/verify    VerifyRequest   -> AuthResponse     (signs in, or signs up with `username`: 201; 401 bad_code /
 //                                                              code_expired, 409 username_required / username_taken)
+// POST /api/auth/google    GoogleSignIn    -> AuthResponse     (signs in with Google, or signs up: 201; 409 username_required:
+//                                                              GoogleUsernameRequired, 409 username_taken / email_taken,
+//                                                              401 google_rejected / google_expired, 403 google_unverified /
+//                                                              banned, 400 invalid, 429 rate_limited, 502 google_unreachable,
+//                                                              503 google_unavailable)
+// POST /api/auth/login     LoginRequest    -> AuthResponse     (accounts made with a password before codes; 401 bad_credentials)
+// POST /api/auth/register                  -> 410 signup_closed (new accounts come from a texted code or Google)
 // POST /api/auth/logout                    -> { ok: true }
 // GET  /api/me                             -> MeResponse
 // PUT  /api/me             { teamId }      -> { user: UserInfo }
@@ -153,31 +159,28 @@ export interface ApiError {
   message: string;
 }
 
-export interface RegisterRequest {
-  /** 3 to 20 letters, digits or underscores. Unique, ignoring case. */
-  username: string;
-  /** At least 6 characters. */
-  password: string;
-  /** The player's club. Optional: accounts made in another game of the series (Road Atlas) pick one later. */
-  teamId?: number;
-}
-
 export interface LoginRequest {
   username: string;
   password: string;
 }
 
-/** Signing up and in without a password: a code sent to an email address or a phone (SMS). */
-export type CodeChannel = 'email' | 'sms';
+/** Which ways to sign in the server offers (GET /api/auth/options). Texted codes are always there. */
+export interface AuthOptions {
+  /** The OAuth client id for "Continue with Google" (Google Identity Services), or null while it isn't set up. */
+  googleClientId: string | null;
+}
+
+/** Signing up and in without a password: a code texted to an Iranian mobile number. */
+export type CodeChannel = 'sms';
 
 export interface CodeRequest {
   channel: CodeChannel;
-  /** An email address, or an Iranian mobile number for SMS (09121234567, +989121234567; Persian digits are fine). */
+  /** An Iranian mobile number (09121234567, +989121234567; Persian digits are fine). */
   to: string;
 }
 
 export interface CodeSent {
-  /** The address or number as the server keeps it (lower case; phones as +98912...). */
+  /** The number as the server keeps it (+98912...). */
   to: string;
   /** Sent back with the code to verify it: only the device that asked for the code has it. */
   challenge: string;
@@ -194,6 +197,22 @@ export interface VerifyRequest {
   challenge: string;
   /** For a new account: answered with 409 username_required when it's missing (the code still works). */
   username?: string;
+}
+
+/**
+ * Signing in with Google: first the `code` from Google's sign-in popup (Google Identity Services' code client,
+ * which the server exchanges with Google). A Google account with no account here yet gets 409
+ * username_required with a ticket; the player then picks a username and sends `{ ticket, username }`.
+ */
+export type GoogleSignIn = { code: string } | { ticket: string; username: string };
+
+/** The 409 username_required answer to a new Google account. */
+export interface GoogleUsernameRequired extends ApiError {
+  error: 'username_required';
+  /** Sent back with the username, within 10 minutes (a taken name can be changed and sent again). */
+  ticket: string;
+  /** The Google account's email address, to show the player. */
+  email: string;
 }
 
 export interface UserInfo {

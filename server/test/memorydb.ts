@@ -10,6 +10,7 @@ export interface MemUser {
   password_hash: string;
   email?: string | null;
   phone?: string | null;
+  google_id?: string | null;
   team_id: number | null;
   banned: number;
   created_at: Date;
@@ -159,21 +160,6 @@ export function memoryDb() {
 
   db.on(/^SELECT 1 AS ok$/, [{ ok: 1 }])
     // ---- accounts
-    .on(/^INSERT INTO users \(username, password_hash, team_id, created_at, last_seen_at\)/, (params) => {
-      const username = p(params, 0) as string;
-      if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) throw duplicate();
-      const user: MemUser = {
-        id: users.length + 1,
-        username,
-        password_hash: p(params, 1) as string,
-        team_id: p(params, 2) as number | null,
-        banned: 0,
-        created_at: p(params, 3) as Date,
-        last_seen_at: p(params, 4) as Date,
-      };
-      users.push(user);
-      return { insertId: user.id, affectedRows: 1 };
-    })
     .on(/^SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = \?$/, (params) =>
       users.filter((u) => u.username.toLowerCase() === String(p(params, 0)).toLowerCase()).map((u) => ({ ...u })),
     )
@@ -269,16 +255,36 @@ export function memoryDb() {
       if (c) c.used_at = p(params, 0) as Date;
       return changed(c ? 1 : 0);
     })
-    .on(/^SELECT id, username, team_id, banned, created_at FROM users WHERE (email|phone) = \?$/, (params) => {
-      const column = db.calls[db.calls.length - 1].sql.includes('WHERE email') ? 'email' : 'phone';
-      return users.filter((u) => u[column] === p(params, 0)).map((u) => ({ ...u }));
+    .on(/^SELECT id, username, team_id, banned, created_at(, google_id)? FROM users WHERE (phone|email|google_id) = \?$/, (params) => {
+      const column = /WHERE (\w+)/.exec(db.calls[db.calls.length - 1].sql)![1] as 'phone' | 'email' | 'google_id';
+      return users.filter((u) => u[column] === p(params, 0)).map((u) => ({ ...u, google_id: u.google_id ?? null }));
     })
-    .on(/^INSERT INTO users \(username, password_hash, email, phone, team_id, created_at, last_seen_at\) VALUES \(\?, '', \?, \?, NULL, \?, \?\)$/, (params) => {
-      const username = p(params, 0) as string;
-      const email = p(params, 1) as string | null;
-      const phone = p(params, 2) as string | null;
-      if (users.some((u) => u.username.toLowerCase() === username.toLowerCase() || (email && u.email === email) || (phone && u.phone === phone))) throw duplicate();
-      const user: MemUser = { id: users.length + 1, username, password_hash: '', email, phone, team_id: null, banned: 0, created_at: p(params, 3) as Date, last_seen_at: p(params, 4) as Date };
+    .on(/^UPDATE users SET google_id = \? WHERE id = \? AND google_id IS NULL$/, (params) => {
+      const u = users.find((x) => x.id === p(params, 1) && !x.google_id);
+      if (u && users.some((x) => x.google_id === p(params, 0))) throw duplicate();
+      if (u) u.google_id = p(params, 0) as string;
+      return changed(u ? 1 : 0);
+    })
+    // Accounts made with a texted code, and with Google.
+    .on(/^INSERT INTO users \(username, password_hash, (phone|email, google_id), team_id, created_at, last_seen_at\) VALUES \(\?, '', \?,( \?,)? NULL, \?, \?\)$/, (params) => {
+      const google = db.calls[db.calls.length - 1].sql.includes('google_id');
+      const [username, phone, email, googleId] = google ? [p(params, 0), null, p(params, 1), p(params, 2)] : [p(params, 0), p(params, 1), null, null];
+      const [created, seen] = params.slice(-2) as Date[];
+      const name = String(username);
+      if (users.some((u) => u.username.toLowerCase() === name.toLowerCase() || (email && u.email === email) || (phone && u.phone === phone) || (googleId && u.google_id === googleId)))
+        throw duplicate();
+      const user: MemUser = {
+        id: users.length + 1,
+        username: name,
+        password_hash: '',
+        email: email as string | null,
+        phone: phone as string | null,
+        google_id: googleId as string | null,
+        team_id: null,
+        banned: 0,
+        created_at: created,
+        last_seen_at: seen,
+      };
       users.push(user);
       return { insertId: user.id, affectedRows: 1 };
     })

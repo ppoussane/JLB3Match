@@ -25,13 +25,11 @@ export const FA: Record<string, string> = {
   'New accounts play for {club}': 'حساب تازه برای {club} بازی می‌کند',
   'Pick a different club ›': 'انتخاب باشگاه دیگر ›',
 
-  // Signing in (ui/signin.ts)
+  // Signing in (ui/signin.ts, state/google.ts)
   'Something went wrong. Try again.': 'مشکلی پیش آمد. دوباره امتحان کن.',
   'Username': 'نام کاربری',
   'Password': 'رمز عبور',
   'Mobile number': 'شماره موبایل',
-  'Email address': 'ایمیل',
-  'We emailed a code to {to}': 'یک کد به ایمیل {to} فرستادیم',
   'We texted a code to {to}': 'یک کد با پیامک به {to} فرستادیم',
   'Change': 'تغییر',
   '6-digit code': 'کد ۶ رقمی',
@@ -46,9 +44,13 @@ export const FA: Record<string, string> = {
   'Send a new code': 'ارسال دوباره‌ی کد',
   'New here? The code makes your account. No password to remember.': 'تازه آمده‌ای؟ با همین کد حسابت ساخته می‌شود و رمزی لازم نیست.',
   'Sign in with your mobile number': 'ورود با شماره موبایل',
-  'No Iranian mobile number? Use your email': 'شماره موبایل ایرانی نداری؟ با ایمیل وارد شو',
   'Made your account with a password? Sign in with it': 'حسابت را با رمز عبور ساخته‌ای؟ با همان وارد شو',
-  'Enter your email address, like name@example.com.': 'ایمیلت را درست وارد کن، مثل name@example.com',
+  'or': 'یا',
+  'Continue with Google': 'ادامه با Google',
+  'New account with Google: {email}': 'حساب تازه با Google: {email}',
+  "Couldn't load Google sign-in. Check your connection and try again.": 'ورود با Google بارگیری نشد. اتصالت را بررسی کن و دوباره امتحان کن.',
+  "Your browser blocked Google's window. Allow pop-ups for this site and try again.":
+    'مرورگر جلوی پنجره‌ی Google را گرفت. باز شدن پنجره‌ها را برای این سایت مجاز کن و دوباره امتحان کن.',
   'Enter your mobile number, like 0912 345 6789.': 'شماره موبایلت را درست وارد کن، مثل ۰۹۱۲ ۳۴۵ ۶۷۸۹.',
   'Enter the 6-digit code.': 'کد ۶ رقمی را وارد کن.',
   'Usernames are 3 to 20 English letters, digits or underscores.': 'نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد.',

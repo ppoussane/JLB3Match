@@ -1,9 +1,11 @@
 import type {
   ApiError,
+  AuthOptions,
   AuthResponse,
   CodeChannel,
   CodeSent,
   Content,
+  GoogleSignIn,
   LeaderboardKind,
   LeaderboardResponse,
   MeResponse,
@@ -26,6 +28,8 @@ export class ApiFailure extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** The rest of the error body (e.g. the ticket for a new Google account's username). */
+    readonly body: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -56,8 +60,8 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs =
       throw new ApiFailure(res.status, 'bad_response', t('The server sent something unexpected.'));
     }
     if (!res.ok) {
-      const err = (data ?? {}) as Partial<ApiError>;
-      throw new ApiFailure(res.status, err.error ?? 'error', err.message ?? t('Request failed ({status}).', { status: res.status }));
+      const err = (data ?? {}) as Partial<ApiError> & Record<string, unknown>;
+      throw new ApiFailure(res.status, err.error ?? 'error', err.message ?? t('Request failed ({status}).', { status: res.status }), err);
     }
     return data as T;
   } catch (e) {
@@ -73,13 +77,16 @@ export const api = {
     token = t;
   },
   content: (): Promise<Content> => call<Content>('GET', '/content', undefined, 4000),
-  register: (username: string, password: string, teamId: number): Promise<AuthResponse> =>
-    call<AuthResponse>('POST', '/auth/register', { username, password, teamId }),
+  /** Accounts made with a password before sign-in codes (new accounts come from a texted code or Google). */
   login: (username: string, password: string): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/login', { username, password }),
-  /** Texts or emails a sign-in code (see content/types.ts). */
+  /** The ways to sign in the server offers besides texted codes (Google, when it has a client id for it). */
+  authOptions: (): Promise<AuthOptions> => call<AuthOptions>('GET', '/auth/options', undefined, 6000),
+  /** Texts a sign-in code (see content/types.ts). */
   sendCode: (channel: CodeChannel, to: string): Promise<CodeSent> => call<CodeSent>('POST', '/auth/code', { channel, to }, 15000),
   /** Signs in with the code, or signs up with `username` (a 201 then). */
   verifyCode: (req: VerifyRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/verify', req),
+  /** Signs in with Google's code, or signs up with the ticket and a username (a 201 then). The server asks Google first, which can take a while. */
+  googleSignIn: (req: GoogleSignIn): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/google', req, 20000),
   logout: (): Promise<unknown> => call('POST', '/auth/logout'),
   me: (): Promise<MeResponse> => call<MeResponse>('GET', '/me'),
   setTeam: (teamId: number): Promise<{ user: UserInfo }> => call<{ user: UserInfo }>('PUT', '/me', { teamId }),

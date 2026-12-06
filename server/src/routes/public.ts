@@ -10,16 +10,15 @@ import type {
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { Deps } from '../app';
 import { createSession, deleteSession, userAuth, userInfo } from '../auth';
-import { HttpError, invalid, isDuplicateKey } from '../errors';
+import { HttpError, invalid } from '../errors';
 import { parseKind, parseLimit, playerStanding, seasonLeaderboard } from '../leaderboard';
 import { json, toLevel } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { inWindow, mergeBest, verifyRun } from '../runs';
-import { bearerToken, fakeVerify, hashPassword, newSeed, verifyPassword } from '../security';
-import { int, obj, parseFinish, parseLogin, parseRegister, routeId } from '../validate';
+import { bearerToken, fakeVerify, newSeed, verifyPassword } from '../security';
+import { int, obj, parseFinish, parseLogin, routeId } from '../validate';
 
 export const limits = {
-  register: new RateLimiter(10, 60 * 60 * 1000),
   login: new RateLimiter(20, 10 * 60 * 1000),
   runs: new RateLimiter(120, 60 * 1000),
 };
@@ -76,30 +75,13 @@ export function publicRoutes(deps: Deps): Router {
     res.json(c);
   });
 
-  r.post('/auth/register', rateLimit(limits.register, byIp('register')), async (req, res) => {
-    const body = parseRegister(req.body);
-    if (body.teamId !== null) await checkTeam(body.teamId);
-    const hash = await hashPassword(body.password);
-    const t = now();
-    let id: number;
-    try {
-      ({ insertId: id } = await db.run('INSERT INTO users (username, password_hash, team_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)', [
-        body.username,
-        hash,
-        body.teamId,
-        t,
-        t,
-      ]));
-    } catch (e) {
-      if (isDuplicateKey(e)) throw new HttpError(409, 'username_taken', 'That username is taken. Try another one.');
-      if ((e as { errno?: number }).errno === 1452) throw invalid('Pick one of the clubs in the game.');
-      throw e;
-    }
-    const token = await createSession(db, 'user', id, t);
-    const out: AuthResponse = { token, user: { id, username: body.username, teamId: body.teamId, createdAt: t.toISOString() } };
-    res.status(201).json(out);
+  // New accounts come from a texted code or Google (routes/codes.ts and google.ts). Games from before that,
+  // still in a browser's cache, hear why their sign-up form fails.
+  r.post('/auth/register', () => {
+    throw new HttpError(410, 'signup_closed', 'Sign-ups with a password have closed: use your mobile number or Google.');
   });
 
+  /** Accounts made with a password, before codes: they still sign in with it. */
   r.post('/auth/login', rateLimit(limits.login, byIp('login')), async (req, res) => {
     const body = parseLogin(req.body);
     const user = await db.one<UserRow>('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = ?', [body.username]);

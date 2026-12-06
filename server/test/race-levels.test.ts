@@ -1,6 +1,6 @@
 /**
- * The newer account and Road Atlas features end to end, on in-memory tables: signing in with a code sent by
- * email or SMS, levels made by players (rating, buying with coins, driving them), and coins bought in the stores.
+ * The newer account and Road Atlas features end to end, on in-memory tables: signing in with a texted code,
+ * levels made by players (rating, buying with coins, driving them), and coins bought in the stores.
  */
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -90,8 +90,16 @@ async function call<T = Record<string, unknown>>(method: string, url: string, bo
   return { status: res.status, body: (await res.json()) as T };
 }
 
+let phones = 0;
+
+/** Makes an account with a code texted to a number of its own, and returns its token. Its code stays out of `sent`. */
 async function signUp(username: string): Promise<string> {
-  const res = await call<AuthResponse>('POST', '/api/auth/register', { username, password: 'secret1' });
+  const to = `+98912${7000000 + ++phones}`;
+  const asked = await askCode('sms', to);
+  expect(asked.status).toBe(200);
+  // Sign-ups may run at once: take this number's code.
+  const [{ code }] = sent.splice(sent.findIndex((m) => m.to === to), 1);
+  const res = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'sms', to, code, challenge: asked.body.challenge, username });
   expect(res.status).toBe(201);
   return res.body.token;
 }
@@ -126,40 +134,40 @@ async function askCode(channel: CodeChannel, to: string) {
 }
 
 describe('signing in with a code', () => {
-  it('make an account from an email code, then sign in to it again', async () => {
-    const asked = await askCode('email', '  Rider@Example.COM ');
+  it('make an account from a texted code, then sign in to it again', async () => {
+    const asked = await askCode('sms', '  0912 000 1111 ');
     expect(asked.status).toBe(200);
-    expect(asked.body).toEqual({ to: 'rider@example.com', challenge: expect.stringMatching(/^[\w-]{24}$/), expiresIn: 600, resendIn: 60 });
+    expect(asked.body).toEqual({ to: '+989120001111', challenge: expect.stringMatching(/^[\w-]{24}$/), expiresIn: 600, resendIn: 60 });
     const challenge = asked.body.challenge;
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ channel: 'email', to: 'rider@example.com' });
+    expect(sent[0]).toMatchObject({ channel: 'sms', to: '+989120001111' });
     expect(mem.codes[0].code_hash).not.toContain(sent[0].code);
     expect(mem.codes[0].challenge_hash).not.toContain(challenge);
 
-    // A new address needs a username; the code stays good meanwhile, however many tries that takes.
-    const noName = await call('POST', '/api/auth/verify', { channel: 'email', to: 'rider@example.com', code: sent[0].code, challenge });
+    // A new number needs a username; the code stays good meanwhile, however many tries that takes.
+    const noName = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120001111', code: sent[0].code, challenge });
     expect(noName.status).toBe(409);
     expect(noName.body.error).toBe('username_required');
     await signUp('taken_name');
     for (let i = 0; i < 5; i++) {
-      const taken = await call('POST', '/api/auth/verify', { channel: 'email', to: 'rider@example.com', code: sent[0].code, challenge, username: 'Taken_Name' });
+      const taken = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120001111', code: sent[0].code, challenge, username: 'Taken_Name' });
       expect(taken.body.error).toBe('username_taken');
     }
-    const made = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'email', to: 'RIDER@example.com', code: sent[0].code, challenge, username: 'mail_rider' });
+    const made = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'sms', to: '09120001111', code: sent[0].code, challenge, username: 'text_rider' });
     expect(made.status).toBe(201);
-    expect(made.body.user).toMatchObject({ username: 'mail_rider', teamId: null });
-    expect(mem.users.find((u) => u.username === 'mail_rider')).toMatchObject({ email: 'rider@example.com', phone: null });
+    expect(made.body.user).toMatchObject({ username: 'text_rider', teamId: null });
+    expect(mem.users.find((u) => u.username === 'text_rider')).toMatchObject({ phone: '+989120001111', email: null });
     expect((await call('GET', '/api/me', undefined, made.body.token)).status).toBe(200);
 
     // A code works once.
-    const reused = await call('POST', '/api/auth/verify', { channel: 'email', to: 'rider@example.com', code: sent[0].code, challenge });
+    const reused = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120001111', code: sent[0].code, challenge });
     expect(reused.body.error).toBe('code_expired');
 
-    // The same address signs in to the same account, without a username.
+    // The same number signs in to the same account, without a username.
     later(61);
-    const next = await askCode('email', 'rider@example.com');
+    const next = await askCode('sms', '+989120001111');
     expect(next.body.challenge).not.toBe(challenge);
-    const again = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'email', to: 'rider@example.com', code: sent[1].code, challenge: next.body.challenge });
+    const again = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'sms', to: '+989120001111', code: sent[1].code, challenge: next.body.challenge });
     expect(again.status).toBe(200);
     expect(again.body.user.id).toBe(made.body.user.id);
   });
@@ -183,8 +191,8 @@ describe('signing in with a code', () => {
     const in2 = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'sms', to: '00989123456789', code: sent[1].code, challenge: back.body.challenge });
     expect(in2.body.user.id).toBe(made.body.user.id);
     expect((await askCode('sms', '0212345678')).status).toBe(400);
-    expect((await askCode('email', 'not-an-address')).status).toBe(400);
-    // Texts abroad cost more and invite SMS fraud: those players sign in by email.
+    expect((await askCode('sms', 'not-a-number')).status).toBe(400);
+    // Texts abroad cost more and invite SMS fraud: those players sign in with Google.
     const abroad = await askCode('sms', '+44 7700 900123');
     expect(abroad.status).toBe(400);
     expect(abroad.body.message).toMatch(/Iranian mobile numbers only/);
@@ -208,38 +216,38 @@ describe('signing in with a code', () => {
       headers: { 'content-type': 'application/json', 'accept-language': 'fa' },
       body: JSON.stringify({ channel: 'sms', to: '+447700900123' }),
     }).then((res) => res.json() as Promise<{ message: string }>);
-    expect(abroad.message).toBe('کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود. به‌جایش با ایمیلت وارد شو.');
+    expect(abroad.message).toBe('کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود. به‌جایش با Google وارد شو.');
   });
 
   it('wait between codes, and stop guessing after a few wrong tries', async () => {
-    const asked = await askCode('email', 'guess@example.com');
+    const asked = await askCode('sms', '+989120002222');
     const challenge = asked.body.challenge;
-    const soon = await askCode('email', 'guess@example.com');
+    const soon = await askCode('sms', '+989120002222');
     expect(soon.status).toBe(429);
     expect(soon.body.retryAfter).toBe(60);
 
     const wrong = sent[0].code === '000000' ? '111111' : '000000';
     for (let i = 0; i < 5; i++) {
-      const res = await call('POST', '/api/auth/verify', { channel: 'email', to: 'guess@example.com', code: wrong, challenge, username: 'guesser' });
+      const res = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120002222', code: wrong, challenge, username: 'guesser' });
       expect(res.body.error).toBe('bad_code');
     }
-    const locked = await call('POST', '/api/auth/verify', { channel: 'email', to: 'guess@example.com', code: sent[0].code, challenge, username: 'guesser' });
+    const locked = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120002222', code: sent[0].code, challenge, username: 'guesser' });
     expect(locked.body.error).toBe('code_expired');
 
     // A new code works, until it expires.
     later(61);
-    const fresh = await askCode('email', 'guess@example.com');
+    const fresh = await askCode('sms', '+989120002222');
     later(11 * 60);
-    const late = await call('POST', '/api/auth/verify', { channel: 'email', to: 'guess@example.com', code: sent[1].code, challenge: fresh.body.challenge, username: 'guesser' });
+    const late = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120002222', code: sent[1].code, challenge: fresh.body.challenge, username: 'guesser' });
     expect(late.body.error).toBe('code_expired');
   });
 
   it('count tries sent all at once against the limit', async () => {
     mem.db.ioDelay = 5;
-    const { body } = await askCode('email', 'rush@example.com');
+    const { body } = await askCode('sms', '+989120003333');
     const wrong = sent[0].code === '000000' ? '111111' : '000000';
     const tries = await Promise.all(
-      Array.from({ length: 12 }, () => call('POST', '/api/auth/verify', { channel: 'email', to: 'rush@example.com', code: wrong, challenge: body.challenge, username: 'rusher' })),
+      Array.from({ length: 12 }, () => call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120003333', code: wrong, challenge: body.challenge, username: 'rusher' })),
     );
     expect(tries.filter((t) => t.body.error === 'bad_code')).toHaveLength(5);
     expect(tries.filter((t) => t.body.error === 'code_expired')).toHaveLength(7);
@@ -247,46 +255,46 @@ describe('signing in with a code', () => {
   });
 
   it("need the code's challenge, so nobody else can use up the tries of a code sent to you", async () => {
-    // Someone asks for a code for your address and guesses: those tries count against their code only.
-    const theirs = await askCode('email', 'victim@example.com');
+    // Someone asks for a code for your number and guesses: those tries count against their code only.
+    const theirs = await askCode('sms', '+989120004444');
     const wrong = (code: string) => (code === '000000' ? '111111' : '000000');
     for (let i = 0; i < 6; i++) {
-      await call('POST', '/api/auth/verify', { channel: 'email', to: 'victim@example.com', code: wrong(sent[0].code), challenge: theirs.body.challenge, username: 'thief' });
+      await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120004444', code: wrong(sent[0].code), challenge: theirs.body.challenge, username: 'thief' });
     }
     later(61);
-    const mine = await askCode('email', 'victim@example.com');
+    const mine = await askCode('sms', '+989120004444');
     for (let i = 0; i < 6; i++) {
-      await call('POST', '/api/auth/verify', { channel: 'email', to: 'victim@example.com', code: wrong(sent[1].code), challenge: theirs.body.challenge, username: 'thief' });
+      await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120004444', code: wrong(sent[1].code), challenge: theirs.body.challenge, username: 'thief' });
     }
     // The right code with another challenge, or none, doesn't sign in.
-    const borrowed = await call('POST', '/api/auth/verify', { channel: 'email', to: 'victim@example.com', code: sent[1].code, challenge: theirs.body.challenge, username: 'thief' });
+    const borrowed = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120004444', code: sent[1].code, challenge: theirs.body.challenge, username: 'thief' });
     expect(borrowed.body.error).toBe('code_expired');
-    const bare = await call('POST', '/api/auth/verify', { channel: 'email', to: 'victim@example.com', code: sent[1].code, username: 'thief' });
+    const bare = await call('POST', '/api/auth/verify', { channel: 'sms', to: '+989120004444', code: sent[1].code, username: 'thief' });
     expect(bare.status).toBe(400);
-    const made = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'email', to: 'victim@example.com', code: sent[1].code, challenge: mine.body.challenge, username: 'victim' });
+    const made = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'sms', to: '+989120004444', code: sent[1].code, challenge: mine.body.challenge, username: 'victim' });
     expect(made.status).toBe(201);
   });
 
-  it('send one code when two requests for an address come at once, and ten a day at most', async () => {
+  it('send one code when two requests for a number come at once, and ten a day at most', async () => {
     mem.db.ioDelay = 5;
-    const both = await Promise.all([askCode('email', 'twice@example.com'), askCode('email', 'twice@example.com')]);
+    const both = await Promise.all([askCode('sms', '+989120005555'), askCode('sms', '+989120005555')]);
     expect(both.map((r) => r.status).sort()).toEqual([200, 429]);
     expect(sent).toHaveLength(1);
 
-    // (The limit per network runs on real time: this is about the address's own limits.)
+    // (The limit per network runs on real time: this is about the number's own limits.)
     for (let i = 1; i < 10; i++) {
       later(i % 5 === 0 ? 3600 : 61);
       codeLimits.send.clear();
-      expect((await askCode('email', 'twice@example.com')).status).toBe(200);
+      expect((await askCode('sms', '+989120005555')).status).toBe(200);
     }
     later(3600);
     codeLimits.send.clear();
-    const more = await askCode('email', 'twice@example.com');
+    const more = await askCode('sms', '+989120005555');
     expect(more.status).toBe(429);
     expect(more.body.message).toMatch(/today/);
     later(24 * 3600);
     codeLimits.send.clear();
-    expect((await askCode('email', 'twice@example.com')).status).toBe(200);
+    expect((await askCode('sms', '+989120005555')).status).toBe(200);
   });
 
   it("refuse to start with an SMS provider it doesn't know, rather than quietly log the codes", async () => {
@@ -300,17 +308,17 @@ describe('signing in with a code', () => {
     const failing = messenger.sendCode;
     const { MessagingError } = await import('../src/messaging');
     messenger.sendCode = async () => {
-      throw new MessagingError('The mail server is down.');
+      throw new MessagingError('The SMS provider is down.');
     };
     try {
-      const res = await call('POST', '/api/auth/code', { channel: 'email', to: 'down@example.com' });
+      const res = await call('POST', '/api/auth/code', { channel: 'sms', to: '+989120006666' });
       expect(res.status).toBe(503);
       expect(res.body.error).toBe('send_failed');
       expect(mem.codes).toHaveLength(0);
     } finally {
       messenger.sendCode = failing;
     }
-    expect((await call('POST', '/api/auth/code', { channel: 'email', to: 'down@example.com' })).status).toBe(200);
+    expect((await call('POST', '/api/auth/code', { channel: 'sms', to: '+989120006666' })).status).toBe(200);
   });
 });
 

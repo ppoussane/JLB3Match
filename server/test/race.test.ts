@@ -2,16 +2,19 @@
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
-import type { AuthResponse } from '@game/content/types';
+import type { AuthResponse, CodeSent, MeResponse } from '@game/content/types';
 import { freshProgress } from '@race/net/progress';
 import type { RaceBoard, RaceRunResult, RaceRunStarted, RaceSaveConflict, RaceSaveResponse } from '@race/net/types';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { ContentCache } from '../src/content';
 import { silentLogger } from '../src/log';
+import type { Messenger } from '../src/messaging';
 import { maxRunDistance } from '../src/race';
+import { codeLimits } from '../src/routes/codes';
 import { limits } from '../src/routes/public';
 import { raceLimits } from '../src/routes/race';
+import { hashPassword } from '../src/security';
 import { memoryDb } from './memorydb';
 
 const config = loadConfig({ GAME_DIR: '/nonexistent', RACE_DIR: '/nonexistent', ADMIN_DIR: '/nonexistent', UPLOAD_DIR: '/tmp/race-test-uploads' });
@@ -19,6 +22,14 @@ let mem = memoryDb();
 let clock = new Date('2026-11-29T12:00:00.000Z');
 let base = '';
 let close: () => Promise<void>;
+/** The last code the server "texted". */
+let lastCode = '';
+const messenger: Messenger = {
+  async sendCode(_channel, _to, code) {
+    lastCode = code;
+  },
+  delivers: () => true,
+};
 
 beforeAll(async () => {
   const content = new ContentCache(async () => rowsFromDefaults());
@@ -29,7 +40,7 @@ beforeAll(async () => {
       return typeof v === 'function' ? v.bind(mem.db) : v;
     },
   });
-  const app = createApp({ db, config, content, log: silentLogger, now: () => clock });
+  const app = createApp({ db, config, content, log: silentLogger, now: () => clock, messenger });
   const server = app.listen(0);
   await new Promise<void>((r) => server.once('listening', () => r()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -41,7 +52,7 @@ afterAll(() => close());
 beforeEach(() => {
   mem = memoryDb();
   clock = new Date('2026-11-29T12:00:00.000Z');
-  for (const l of [...Object.values(limits), ...Object.values(raceLimits)]) l.clear();
+  for (const l of [...Object.values(limits), ...Object.values(raceLimits), ...Object.values(codeLimits)]) l.clear();
 });
 
 async function rowsFromDefaults() {
@@ -62,9 +73,14 @@ async function call<T = Record<string, unknown>>(method: string, url: string, bo
   return { status: res.status, body: (await res.json()) as T };
 }
 
-/** Signs up a player from Road Atlas (no club) and returns their token. */
+let phones = 0;
+
+/** Signs up a player from Road Atlas (no club), with a code texted to a number of their own, and returns their token. */
 async function signUp(username: string): Promise<string> {
-  const res = await call<AuthResponse>('POST', '/api/auth/register', { username, password: 'secret1' });
+  const to = `+98912${7000000 + ++phones}`;
+  const asked = await call<CodeSent>('POST', '/api/auth/code', { channel: 'sms', to });
+  expect(asked.status).toBe(200);
+  const res = await call<AuthResponse>('POST', '/api/auth/verify', { channel: 'sms', to, code: lastCode, challenge: asked.body.challenge, username });
   expect(res.status).toBe(201);
   return res.body.token;
 }
@@ -78,14 +94,22 @@ async function drive(token: string, levelId: string, distance: number, seconds =
 }
 
 describe('accounts made in Road Atlas', () => {
-  it('sign up without a club, and sign in again', async () => {
-    const res = await call<AuthResponse>('POST', '/api/auth/register', { username: 'Rider_1', password: 'secret1' });
-    expect(res.status).toBe(201);
-    expect(res.body.user).toMatchObject({ username: 'Rider_1', teamId: null });
+  it('sign up without a club', async () => {
+    const token = await signUp('Rider_1');
+    const me = await call<MeResponse>('GET', '/api/me', undefined, token);
+    expect(me.body.user).toMatchObject({ username: 'Rider_1', teamId: null });
     expect(mem.users[0].team_id).toBeNull();
-    const login = await call<AuthResponse>('POST', '/api/auth/login', { username: 'rider_1', password: 'secret1' });
+  });
+
+  it('sign in to accounts made with a password before codes, but make no new ones', async () => {
+    mem.users.push({ id: 1, username: 'Old_Rider', password_hash: await hashPassword('secret1'), team_id: null, banned: 0, created_at: clock, last_seen_at: null });
+    const login = await call<AuthResponse>('POST', '/api/auth/login', { username: 'old_rider', password: 'secret1' });
     expect(login.status).toBe(200);
-    expect(login.body.user.teamId).toBeNull();
+    expect(login.body.user).toMatchObject({ id: 1, username: 'Old_Rider', teamId: null });
+    const closed = await call('POST', '/api/auth/register', { username: 'New_Rider', password: 'secret1' });
+    expect(closed.status).toBe(410);
+    expect(closed.body.error).toBe('signup_closed');
+    expect(mem.users).toHaveLength(1);
   });
 
   it('pick a club in Matchday before playing its levels', async () => {
