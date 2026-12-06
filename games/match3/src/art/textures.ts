@@ -17,6 +17,7 @@ import {
   roundedPoly,
   starPath,
 } from './canvas';
+import { digits } from '../i18n';
 import { FONT_DISPLAY } from './fonts';
 import { drawBus, drawDefenderHead, drawFrozen, drawIce, drawObstacleIcon, drawStone, stoneLook } from './obstacles';
 import { type BoardPlace, layout } from '../ui/layout';
@@ -810,7 +811,7 @@ function drawBoot(ctx: CanvasRenderingContext2D, s: number, plus: boolean): void
     ctx.font = `${Math.round(s * 0.21)}px ${FONT_DISPLAY}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('+5', bx, by + s * 0.012);
+    ctx.fillText(digits('+5'), bx, by + s * 0.012);
   }
 }
 

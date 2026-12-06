@@ -3,6 +3,7 @@ import { type Lineup, tileKey } from '../art/textures';
 import { sfx } from '../audio/sfx';
 import { FONT_BODY, textStyle } from '../config';
 import type { Goal, Hit, LevelDef, RemovedTile, SpeedTimes } from '../core/types';
+import { digits, num, t } from '../i18n';
 import { formatTime, panel } from '../ui/ui';
 import type { Effects } from './Effects';
 
@@ -77,7 +78,7 @@ export class Hud {
     this.dial = { ...DIAL, y: DIAL.y + dy };
 
     panel(scene, 36, 150 + dy, 372, 250).setDepth(depth);
-    scene.add.text(222, 184 + dy, 'GOALS', label(30)).setOrigin(0.5).setDepth(depth);
+    scene.add.text(222, 184 + dy, t('GOALS'), label(30)).setOrigin(0.5).setDepth(depth);
     const n = level.goals.length;
     level.goals.forEach((g, i) => {
       const x = 36 + (372 / n) * (i + 0.5);
@@ -105,14 +106,14 @@ export class Hud {
     face.strokeCircle(d.x, d.y, d.r);
     this.ring = scene.add.graphics().setDepth(depth + 1);
     this.movesText = scene.add.text(d.x, d.y - 20, '', textStyle(84)).setOrigin(0.5).setDepth(depth + 2);
-    scene.add.text(d.x, d.y + 38, 'MOVES', label(26)).setOrigin(0.5).setDepth(depth + 2);
+    scene.add.text(d.x, d.y + 38, t('MOVES'), label(26)).setOrigin(0.5).setDepth(depth + 2);
     this.clockPill = scene.add.graphics().setDepth(depth + 3);
     scene.add.image(d.x - 44, d.y + 104, 'ic-clock').setScale(0.34).setDepth(depth + 4);
     this.clockText = scene.add.text(d.x + 16, d.y + 104, '', textStyle(36)).setOrigin(0.5).setDepth(depth + 4);
 
     panel(scene, 672, 150 + dy, 372, 250).setDepth(depth);
-    scene.add.text(858, 184 + dy, 'SCORE', label(30)).setOrigin(0.5).setDepth(depth);
-    this.scoreText = scene.add.text(858, 254 + dy, '0', textStyle(68)).setOrigin(0.5).setDepth(depth + 1);
+    scene.add.text(858, 184 + dy, t('SCORE'), label(30)).setOrigin(0.5).setDepth(depth);
+    this.scoreText = scene.add.text(858, 254 + dy, num(0), textStyle(68)).setOrigin(0.5).setDepth(depth + 1);
     const track = scene.add.graphics().setDepth(depth);
     track.fillStyle(0x060d22, 1);
     track.fillRoundedRect(704, 330 + dy, 308, 22, 11);
@@ -126,8 +127,8 @@ export class Hud {
   }
 
   private goalLabel(i: number, remaining: number): string {
-    if (this.level.goals[i].type === 'score' && remaining >= 1000) return `${(remaining / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-    return String(remaining);
+    if (this.level.goals[i].type === 'score' && remaining >= 1000) return t('{n}k', { n: Math.round(remaining / 100) / 10 });
+    return num(remaining);
   }
 
   /** Redraws the moves dial. Returns true when a move has just taken the player into their last five. */
@@ -147,7 +148,7 @@ export class Hud {
     const dropped = left < this.lastMoves;
     const changed = left !== this.lastMoves && this.lastMoves !== Infinity;
     this.lastMoves = left;
-    this.movesText.setText(String(left)).setColor(low ? '#ff6b6b' : '#ffffff');
+    this.movesText.setText(num(left)).setColor(low ? '#ff6b6b' : '#ffffff');
     if (changed) this.scene.tweens.add({ targets: this.movesText, scale: { from: low ? 1.4 : 1.22, to: 1 }, duration: 300, ease: 'Back.Out' });
     return low && left > 0 && dropped;
   }
@@ -168,7 +169,7 @@ export class Hud {
     const s = Math.floor(seconds);
     if (s !== this.lastSecond) {
       this.lastSecond = s;
-      this.clockText.setText(formatTime(s));
+      this.clockText.setText(digits(formatTime(s)));
     }
     const tier = seconds < times.record ? 3 : seconds < times.top10 ? 2 : seconds < times.average ? 1 : 0;
     if (tier === this.clockTier) return;
@@ -203,7 +204,7 @@ export class Hud {
   }
 
   private renderScore(): void {
-    this.scoreText.setText(this.shownScore.toLocaleString('en-US'));
+    this.scoreText.setText(num(this.shownScore));
     const frac = Math.min(1, this.shownScore / this.level.stars[2]);
     this.starFill.clear();
     if (frac > 0) {

@@ -2,6 +2,9 @@ import '@fontsource/lilita-one';
 import '@fontsource/fredoka/400.css';
 import '@fontsource/fredoka/600.css';
 import Phaser from 'phaser';
+import { lang } from './i18n';
+import { loadPersianFonts } from './i18n/fonts';
+import { setUpPersianText } from './i18n/phaser';
 import { AccountScene } from './scenes/AccountScene';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
@@ -15,8 +18,15 @@ import { layout, measureLayout } from './ui/layout';
 
 async function start(): Promise<void> {
   // Text and canvas-drawn art use these fonts, so wait for them before drawing anything.
+  document.documentElement.lang = lang;
+  setUpPersianText();
   try {
-    await Promise.all([document.fonts.load('64px "Lilita One"'), document.fonts.load('600 32px "Fredoka"'), document.fonts.load('400 32px "Fredoka"')]);
+    await Promise.all([
+      document.fonts.load('64px "Lilita One"'),
+      document.fonts.load('600 32px "Fredoka"'),
+      document.fonts.load('400 32px "Fredoka"'),
+      loadPersianFonts(),
+    ]);
   } catch {
     // fall back to system fonts
   }

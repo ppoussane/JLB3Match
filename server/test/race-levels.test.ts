@@ -191,6 +191,26 @@ describe('signing in with a code', () => {
     expect(sent).toHaveLength(2);
   });
 
+  it('answer in Persian when the game asks in Persian, and in English otherwise', async () => {
+    const ask = (lang: string) =>
+      fetch(`${base}/api/auth/code`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'accept-language': lang },
+        body: JSON.stringify({ channel: 'sms', to: '09121234567' }),
+      }).then(async (res) => ({ status: res.status, body: (await res.json()) as { message?: string } }));
+    expect((await ask('fa')).status).toBe(200);
+    const fa = await ask('fa');
+    expect(fa.status).toBe(429);
+    expect(fa.body.message).toBe('همین الان یک کد فرستادیم. تا ۶۰ ثانیه‌ی دیگر می‌توانی کد تازه بخواهی.');
+    expect((await ask('en')).body.message).toBe('A code was just sent. You can ask for another one in 60 s.');
+    const abroad = await fetch(`${base}/api/auth/code`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'accept-language': 'fa' },
+      body: JSON.stringify({ channel: 'sms', to: '+447700900123' }),
+    }).then((res) => res.json() as Promise<{ message: string }>);
+    expect(abroad.message).toBe('کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود. به‌جایش با ایمیلت وارد شو.');
+  });
+
   it('wait between codes, and stop guessing after a few wrong tries', async () => {
     const asked = await askCode('email', 'guess@example.com');
     const challenge = asked.body.challenge;

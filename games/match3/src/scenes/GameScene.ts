@@ -10,6 +10,7 @@ import type { Hit, LevelDef, Pos, RemovedTile, SpeedTimes, Step } from '../core/
 import { BoardView } from '../game/BoardView';
 import { Effects, pieceColor } from '../game/Effects';
 import { Hud, goalIcon } from '../game/Hud';
+import { digits, num, t } from '../i18n';
 import { api } from '../state/api';
 import { content, contentOnline, findLevel, homeStadium, pitchFor, teamById, venueFor } from '../state/content';
 import { type BoosterId, type LevelReward, lineupFor, persist, recordWin, save, signedIn, speedTimesFor } from '../state/save';
@@ -19,16 +20,26 @@ import { Button, delayP, fadeIn, formatTime, goTo, tweenP } from '../ui/ui';
 type State = 'intro' | 'play' | 'busy' | 'end';
 
 const BOOSTERS: { id: BoosterId; icon: string; label: string; name: string; x: number }[] = [
-  { id: 'card', icon: 'ic-card', label: 'Red Card', name: 'Red Card', x: 300 },
-  { id: 'sub', icon: 'ic-sub', label: 'Substitution', name: 'Substitution', x: 540 },
-  { id: 'moves', icon: 'ic-moves-plus', label: '+5 moves', name: 'Extra Moves', x: 780 },
+  { id: 'card', icon: 'ic-card', label: t('Red Card'), name: t('Red Card'), x: 300 },
+  { id: 'sub', icon: 'ic-sub', label: t('Substitution'), name: t('Substitution'), x: 540 },
+  { id: 'moves', icon: 'ic-moves-plus', label: t('+5 moves'), name: t('Extra Moves'), x: 780 },
 ];
 
 /** How each speed reward is announced when a level is won, and its row on the results. */
 const SPEED_TEXT: Record<SpeedTier, { title: string; row: string; color: string; detail: (time: string, times: SpeedTimes) => string }> = {
-  average: { title: 'FASTER THAN AVERAGE!', row: 'Faster than average', color: '#5be37f', detail: (t, x) => `Your time ${t}  ·  average ${formatTime(x.average)}` },
-  top10: { title: 'TOP 10%!', row: 'Top 10% of players', color: '#7fd0ff', detail: () => 'Faster than 90% of players' },
-  record: { title: 'NEW RECORD!', row: 'New record', color: '#ffcf3a', detail: (t, x) => `Your time ${t}  ·  old record ${formatTime(x.record)}` },
+  average: {
+    title: t('FASTER THAN AVERAGE!'),
+    row: t('Faster than average'),
+    color: '#5be37f',
+    detail: (time, x) => t('Your time {time}  ·  average {average}', { time, average: digits(formatTime(x.average)) }),
+  },
+  top10: { title: t('TOP 10%!'), row: t('Top 10% of players'), color: '#7fd0ff', detail: () => t('Faster than 90% of players') },
+  record: {
+    title: t('NEW RECORD!'),
+    row: t('New record'),
+    color: '#ffcf3a',
+    detail: (time, x) => t('Your time {time}  ·  old record {record}', { time, record: digits(formatTime(x.record)) }),
+  },
 };
 
 interface BoosterUi {
@@ -158,7 +169,7 @@ export class GameScene extends Phaser.Scene {
     let seed = (Date.now() ^ Math.imul(this.level.id, 2654435761)) >>> 0;
     this.times = speedTimesFor(this.level);
     if (!this.playtest && signedIn() && contentOnline) {
-      const wait = this.add.text(GAME_W / 2, this.boardMidY(), 'Getting the pitch ready…', textStyle(44)).setOrigin(0.5).setDepth(40);
+      const wait = this.add.text(GAME_W / 2, this.boardMidY(), t('Getting the pitch ready…'), textStyle(44)).setOrigin(0.5).setDepth(40);
       try {
         const run = await api.startRun(this.level.id);
         this.runId = run.runId;
@@ -228,10 +239,10 @@ export class GameScene extends Phaser.Scene {
         sound.icon?.setTexture(save.muted ? 'ic-mute' : 'ic-sound');
       },
     }).setDepth(30);
-    const title = this.playtest ? 'PLAY TEST' : `LEVEL ${this.index + 1}`;
+    const title = this.playtest ? t('PLAY TEST') : t('LEVEL {n}', { n: this.index + 1 });
     this.add.text(GAME_W / 2, 56 + topY, title, textStyle(46, '#ffcf3a')).setOrigin(0.5).setDepth(30);
     this.add
-      .text(GAME_W / 2, 104 + topY, this.level.name, textStyle(34, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }))
+      .text(GAME_W / 2, 104 + topY, t(this.level.name), textStyle(34, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }))
       .setOrigin(0.5)
       .setDepth(30);
   }
@@ -257,7 +268,7 @@ export class GameScene extends Phaser.Scene {
   private refreshBoosters(): void {
     for (const [id, ui] of this.boosterUi) {
       const n = save.boosters[id];
-      ui.badge.setText(n > 0 ? String(n) : '0');
+      ui.badge.setText(num(n));
       ui.badgeBg.setFillStyle(n > 0 ? 0xff4d5a : 0x55607f);
       ui.btn.bg.setTint(this.booster === id ? 0xfff0a0 : 0xffffff);
       ui.btn.setScale(this.booster === id ? 1.08 : 1);
@@ -272,7 +283,7 @@ export class GameScene extends Phaser.Scene {
     await this.introBanner();
     await drop;
     sfx.whistle(1);
-    void this.fx.banner('KICK OFF!', '#ffffff', 130, 280);
+    void this.fx.banner(t('KICK OFF!'), '#ffffff', 130, 280);
     this.state = 'play';
   }
 
@@ -287,10 +298,10 @@ export class GameScene extends Phaser.Scene {
     g.fillRect(-GAME_W / 2, -215, GAME_W, 10);
     g.fillRect(-GAME_W / 2, 215, GAME_W, 10);
     c.add(g);
-    const where = this.playtest ? 'Play test' : `${this.season?.name ?? ''}  ·  Level ${this.index + 1}`;
+    const where = this.playtest ? t('Play test') : t('{season}  ·  Level {n}', { season: this.season ? t(this.season.name) : '', n: this.index + 1 });
     c.add(this.add.text(0, -158, where.toUpperCase(), textStyle(44, '#ffcf3a')).setOrigin(0.5));
-    c.add(this.add.text(0, -90, this.level.name, textStyle(84)).setOrigin(0.5));
-    const sub = [this.level.intro, `at ${this.stadium.name}`].filter(Boolean).join('  ·  ');
+    c.add(this.add.text(0, -90, t(this.level.name), textStyle(84)).setOrigin(0.5));
+    const sub = [this.level.intro && t(this.level.intro), t('at {stadium}', { stadium: this.stadium.name })].filter(Boolean).join('  ·  ');
     c.add(this.add.text(0, -22, sub, textStyle(34, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
     const items = this.level.goals.length;
     const spacing = items >= 4 ? 230 : 260;
@@ -299,10 +310,13 @@ export class GameScene extends Phaser.Scene {
       const x = x0 + i * spacing;
       const [key, scale] = goalIcon(goal, this.lineup, 2);
       c.add(this.add.image(x - 50, 85, key).setScale(scale * 0.9));
-      const n = goal.type === 'score' ? goal.target.toLocaleString('en-US') : `×${goal.count}`;
+      const n = goal.type === 'score' ? num(goal.target) : `×${num(goal.count)}`;
       c.add(this.add.text(x + 10, 85, n, textStyle(goal.type === 'score' ? 40 : 50)).setOrigin(0, 0.5));
     });
-    const rules = `${this.level.moves} moves  ·  beat ${formatTime(this.times.average)} for a speed bonus`;
+    const rules = t(this.level.moves === 1 ? '{n} move  ·  beat {time} for a speed bonus' : '{n} moves  ·  beat {time} for a speed bonus', {
+      n: this.level.moves,
+      time: digits(formatTime(this.times.average)),
+    });
     c.add(this.add.text(0, 172, rules, textStyle(34, '#ffe066', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
 
     await tweenP(this, { targets: c, x: GAME_W / 2, duration: 420, ease: 'Back.Out' });
@@ -327,7 +341,7 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < 10 && this.inFlight > 0; i++) await delayP(this, 60);
     sfx.whistle(3);
     this.view.celebrate();
-    await this.fx.banner('MATCH WON!', '#3ddc6a', 140, 620);
+    await this.fx.banner(t('MATCH WON!'), '#3ddc6a', 140, 620);
     const local = scoreRun(this.engine, this.elapsed, this.times);
     await this.cashInMoves(local.movesLeft);
     await this.showSpeedRewards(local.speed, local.points + local.movesBonus);
@@ -347,7 +361,7 @@ export class GameScene extends Phaser.Scene {
     this.endInteraction();
     // The run is sent when the player leaves the results: they may still play on with Extra Moves and win.
     sfx.whistle(1, true);
-    await this.fx.banner(stuck ? 'NO MOVES LEFT!' : 'OUT OF MOVES!', '#ff6b6b', 112, 620);
+    await this.fx.banner(stuck ? t('NO MOVES LEFT!') : t('OUT OF MOVES!'), '#ff6b6b', 112, 620);
     sfx.lose();
     this.showResults({ win: false, total: this.engine.score, speed: [], movesLeft: 0, movesBonus: 0, stars: 0, reward: null, verified: null, unsent: false, stuck });
   }
@@ -374,7 +388,7 @@ export class GameScene extends Phaser.Scene {
   /** Each of the level's unused moves turns into points: a football is kicked from the moves dial onto the pitch. */
   private async cashInMoves(count: number): Promise<void> {
     if (count <= 0) return;
-    void this.fx.banner(`${count} MOVES LEFT!`, '#ffd43b', 104, 420);
+    void this.fx.banner(t(count === 1 ? '{n} MOVE LEFT!' : '{n} MOVES LEFT!', { n: count }), '#ffd43b', 104, 420);
     const d = this.hud.dial;
     const gap = Phaser.Math.Clamp(1800 / count, 70, 170);
     const cells: Pos[] = [];
@@ -390,7 +404,7 @@ export class GameScene extends Phaser.Scene {
         this.view.knock(p);
         this.fx.burst(x, y, color, 0.9);
         this.fx.glow(x, y, color, 1.3, 320);
-        this.fx.floatText(x, y - 10, `+${UNUSED_MOVE_POINTS.toLocaleString('en-US')}`, 40);
+        this.fx.floatText(x, y - 10, `+${num(UNUSED_MOVE_POINTS)}`, 40);
         sfx.pop(Math.min(i + 1, 11));
       });
       await delayP(this, gap);
@@ -414,9 +428,9 @@ export class GameScene extends Phaser.Scene {
     back.strokeRoundedRect(-447, -187, 894, 334, 42);
     const title = this.add.text(0, -122, '', textStyle(66)).setOrigin(0.5);
     const detail = this.add.text(0, -52, '', textStyle(40, '#ffffff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5);
-    const value = this.add.text(0, 55, '+0', textStyle(120, '#ffe066')).setOrigin(0.5);
+    const value = this.add.text(0, 55, digits('+0'), textStyle(120, '#ffe066')).setOrigin(0.5);
     c.add([back, title, detail, value]);
-    const time = formatTime(this.elapsed);
+    const time = digits(formatTime(this.elapsed));
     let shown = 0;
     for (const [i, r] of rewards.entries()) {
       const text = SPEED_TEXT[r.tier];
@@ -441,7 +455,7 @@ export class GameScene extends Phaser.Scene {
           duration: Math.min(1200, 400 + r.bonus / 4),
           onUpdate: (tw) => {
             const v = Math.round(tw.getValue() ?? shown);
-            value.setText(`+${v.toLocaleString('en-US')}`);
+            value.setText(`+${num(v)}`);
             this.hud.setScore(base + v, 0);
             if (this.time.now - lastTick > 70) {
               lastTick = this.time.now;
@@ -451,7 +465,7 @@ export class GameScene extends Phaser.Scene {
           onComplete: () => resolve(),
         });
       });
-      value.setText(`+${shown.toLocaleString('en-US')}`);
+      value.setText(`+${num(shown)}`);
       this.hud.setScore(base + shown, 0);
       this.fx.sparkle(GAME_W / 2, c.y + 55, 14, 0xffe066);
       sfx.coin();
@@ -481,7 +495,7 @@ export class GameScene extends Phaser.Scene {
     g.lineStyle(6, 0xffffff, 0.15);
     g.strokeRoundedRect(-W / 2 + 3, -H / 2 + 3, W - 6, H - 6, 46);
     c.add(g);
-    const heading = r.win ? 'MATCH WON!' : r.stuck ? 'NO MOVES LEFT!' : 'OUT OF MOVES!';
+    const heading = r.win ? t('MATCH WON!') : r.stuck ? t('NO MOVES LEFT!') : t('OUT OF MOVES!');
     c.add(this.add.text(0, -H / 2 + 86, heading, textStyle(92, r.win ? '#ffcf3a' : '#ffb3b3')).setOrigin(0.5));
 
     let y = -H / 2 + 300;
@@ -508,7 +522,7 @@ export class GameScene extends Phaser.Scene {
       });
       y += 190;
     } else {
-      c.add(this.add.text(0, y - 60, 'So close! Goals left:', textStyle(44, '#ffffff', { font: FONT_BODY, strokeThickness: 0 })).setOrigin(0.5));
+      c.add(this.add.text(0, y - 60, t('So close! Goals left:'), textStyle(44, '#ffffff', { font: FONT_BODY, strokeThickness: 0 })).setOrigin(0.5));
       const left = this.engine.goals.filter((gs) => gs.progress < gs.target);
       const spacing = 230;
       left.forEach((gs, i) => {
@@ -516,7 +530,7 @@ export class GameScene extends Phaser.Scene {
         const [key, scale] = goalIcon(gs.goal, this.lineup, 2);
         c.add(this.add.image(x - 45, y + 50, key).setScale(scale * 0.9));
         const remaining = gs.target - gs.progress;
-        c.add(this.add.text(x + 15, y + 50, remaining.toLocaleString('en-US'), textStyle(48)).setOrigin(0, 0.5));
+        c.add(this.add.text(x + 15, y + 50, num(remaining), textStyle(48)).setOrigin(0, 0.5));
       });
       y += 170;
     }
@@ -538,19 +552,19 @@ export class GameScene extends Phaser.Scene {
       y += size + 34;
       return right;
     };
-    row('Match points', this.engine.score.toLocaleString('en-US'));
-    if (r.movesBonus > 0) row(`Moves left ×${r.movesLeft}`, `+${r.movesBonus.toLocaleString('en-US')}`, 46, '#9be7ff');
-    if (r.win) row('Your time', formatTime(this.elapsed));
+    row(t('Match points'), num(this.engine.score));
+    if (r.movesBonus > 0) row(t('Moves left ×{n}', { n: r.movesLeft }), `+${num(r.movesBonus)}`, 46, '#9be7ff');
+    if (r.win) row(t('Your time'), digits(formatTime(this.elapsed)));
     for (const s of r.speed) {
       const text = SPEED_TEXT[s.tier];
-      row(text.row, `+${s.bonus.toLocaleString('en-US')}`, 46, text.color, s.tier === 'record' ? text.color : undefined);
+      row(text.row, `+${num(s.bonus)}`, 46, text.color, s.tier === 'record' ? text.color : undefined);
     }
     const line = this.add.graphics();
     line.fillStyle(0xffffff, 0.15);
     line.fillRect(-W / 2 + 80, y - 30, W - 160, 4);
     c.add(line);
     y += 10;
-    const total = row('Total', r.total.toLocaleString('en-US'), 60, '#ffe066');
+    const total = row(t('Total'), num(r.total), 60, '#ffe066');
     if (r.win && r.total > 0)
       this.tweens.addCounter({
         from: 0,
@@ -558,32 +572,36 @@ export class GameScene extends Phaser.Scene {
         delay: 300 + rows * 90,
         duration: 700,
         ease: 'Cubic.Out',
-        onUpdate: (tw) => total.setText(Math.round(tw.getValue() ?? r.total).toLocaleString('en-US')),
+        onUpdate: (tw) => total.setText(num(Math.round(tw.getValue() ?? r.total))),
         onComplete: () => {
-          total.setText(r.total.toLocaleString('en-US'));
+          total.setText(num(r.total));
           this.tweens.add({ targets: total, scale: { from: 1.25, to: 1 }, duration: 300, ease: 'Back.Out' });
         },
       });
     if (r.reward?.newBest || r.verified?.newBest) {
-      const best = this.add.text(W / 2 - 90, y - 50, 'NEW BEST!', textStyle(32, '#3ddc6a')).setOrigin(1, 0.5);
+      const best = this.add.text(W / 2 - 90, y - 50, t('NEW BEST!'), textStyle(32, '#3ddc6a')).setOrigin(1, 0.5);
       c.add(best);
       this.tweens.add({ targets: best, scale: 1.12, duration: 450, yoyo: true, repeat: -1 });
     }
     if (season) {
-      const text = `${this.season?.name ?? 'Season'}: ${season.points.toLocaleString('en-US')} points  ·  #${season.rank}`;
+      const text = t('{season}: {points} points  ·  #{rank}', {
+        season: this.season ? t(this.season.name) : t('Season'),
+        points: season.points,
+        rank: num(season.rank, { useGrouping: false }),
+      });
       c.add(this.add.text(0, y, text, textStyle(38, '#ffcf3a', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
       y += 60;
     }
     if (r.unsent) {
-      c.add(this.add.text(0, y, "Couldn't reach the server: this one isn't in the season table.", textStyle(30, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
+      c.add(this.add.text(0, y, t("Couldn't reach the server: this one isn't in the season table."), textStyle(30, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
       y += 60;
     }
 
     if (r.reward) {
       y += 30;
-      const items: { icon: string; text: string; x: number }[] = [{ icon: 'ic-coin', text: `+${r.reward.coins}`, x: r.reward.gift ? -220 : 0 }];
+      const items: { icon: string; text: string; x: number }[] = [{ icon: 'ic-coin', text: `+${num(r.reward.coins)}`, x: r.reward.gift ? -220 : 0 }];
       const gift = BOOSTERS.find((b) => b.id === r.reward!.gift);
-      if (gift) items.push({ icon: gift.icon, text: `+1 ${gift.name}`, x: 40 });
+      if (gift) items.push({ icon: gift.icon, text: t('+1 {booster}', { booster: gift.name }), x: 40 });
       items.forEach((it, i) => {
         const x = it.x;
         const icon = this.add.image(x - 60, y, it.icon).setScale(it.icon === 'ic-coin' ? 0.9 : 0.8);
@@ -604,13 +622,13 @@ export class GameScene extends Phaser.Scene {
       goTo(this, 'Game', this.data_);
     };
     if (r.win) {
-      if (next && !this.playtest) buttons.push({ label: 'NEXT', texture: 'btn-green', onClick: () => goTo(this, 'Squad', { levelId: next.id }) });
-      buttons.push({ label: 'REPLAY', texture: 'btn-blue', onClick: again });
+      if (next && !this.playtest) buttons.push({ label: t('NEXT'), texture: 'btn-green', onClick: () => goTo(this, 'Squad', { levelId: next.id }) });
+      buttons.push({ label: t('REPLAY'), texture: 'btn-blue', onClick: again });
     } else {
-      buttons.push({ label: 'RETRY', texture: 'btn-green', onClick: again });
+      buttons.push({ label: t('RETRY'), texture: 'btn-green', onClick: again });
       if (save.boosters.moves > 0 && !r.stuck) {
         buttons.push({
-          label: '+5 MOVES',
+          label: t('+5 MOVES'),
           texture: 'btn-gold',
           onClick: () => {
             shade.destroy();
@@ -621,7 +639,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     buttons.push({
-      label: 'MAP',
+      label: t('MAP'),
       texture: 'btn-navy',
       onClick: () => {
         void this.sendRun();
@@ -650,7 +668,7 @@ export class GameScene extends Phaser.Scene {
     this.refreshBoosters();
     sfx.booster();
     sfx.whistle(1);
-    void this.fx.banner('+5 MOVES', '#3ddc6a', 130, 300);
+    void this.fx.banner(t('+5 MOVES'), '#3ddc6a', 130, 300);
     this.state = 'play';
   }
 
@@ -739,7 +757,7 @@ export class GameScene extends Phaser.Scene {
     if (this.state !== 'play') return;
     if (save.boosters[id] <= 0) {
       sfx.invalid();
-      this.toast('None left. Win levels to earn more!');
+      this.toast(t('None left. Win levels to earn more!'));
       return;
     }
     this.noteActivity();
@@ -757,7 +775,7 @@ export class GameScene extends Phaser.Scene {
     this.boosterHint = undefined;
     if (id) {
       sfx.booster();
-      const msg = id === 'card' ? 'Tap a player, a stone or the bus' : 'Tap two neighbours to swap them';
+      const msg = id === 'card' ? t('Tap a player, a stone or the bus') : t('Tap two neighbours to swap them');
       this.boosterHint = this.add.text(GAME_W / 2, this.place.y - 42, msg, textStyle(40, '#ffe066')).setOrigin(0.5).setDepth(40);
       this.tweens.add({ targets: this.boosterHint, alpha: 0.5, duration: 500, yoyo: true, repeat: -1 });
     }
@@ -771,8 +789,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private async useCard(p: Pos): Promise<void> {
-    const t = this.engine.at(p);
-    if (!this.engine.blockAt(p) && (!t || t.kind === 'ball')) {
+    const tile = this.engine.at(p);
+    if (!this.engine.blockAt(p) && (!tile || tile.kind === 'ball')) {
       sfx.invalid();
       return;
     }
@@ -802,9 +820,9 @@ export class GameScene extends Phaser.Scene {
     this.engine.addMoves(5);
     sfx.booster();
     const d = this.hud.dial;
-    const t = this.add.text(780, this.place.boosterY, '+5', textStyle(72, '#3ddc6a')).setOrigin(0.5).setDepth(60);
-    await tweenP(this, { targets: t, x: d.x, y: d.y, scale: 0.7, duration: 600, ease: 'Cubic.InOut' });
-    t.destroy();
+    const plus = this.add.text(780, this.place.boosterY, digits('+5'), textStyle(72, '#3ddc6a')).setOrigin(0.5).setDepth(60);
+    await tweenP(this, { targets: plus, x: d.x, y: d.y, scale: 0.7, duration: 600, ease: 'Cubic.InOut' });
+    plus.destroy();
     this.showMoves();
     this.fx.ring(d.x, d.y, 0x3ddc6a, 1.5);
     this.fx.sparkle(d.x, d.y, 8, 0x3ddc6a);

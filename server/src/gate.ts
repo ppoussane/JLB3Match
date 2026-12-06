@@ -7,6 +7,7 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { ADMIN_SESSION_MS, findAdminSession } from './auth';
 import type { Queryable } from './db';
+import { localized } from './i18n';
 
 export const ADMIN_COOKIE = 'games_admin';
 
@@ -64,6 +65,6 @@ export function adminOnly(q: Queryable, now: () => Date): RequestHandler {
       res.redirect(302, `/admin/?next=${encodeURIComponent(req.originalUrl)}`);
       return;
     }
-    res.status(401).json({ error: 'admin_only', message: 'The games are not open to everyone yet: sign in to the admin panel first.' });
+    res.status(401).json({ error: 'admin_only', message: localized(req, 'The games are not open to everyone yet: sign in to the admin panel first.') });
   };
 }

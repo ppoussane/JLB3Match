@@ -1,6 +1,8 @@
 import type {
   ApiError,
   AuthResponse,
+  CodeChannel,
+  CodeSent,
   Content,
   LeaderboardKind,
   LeaderboardResponse,
@@ -8,8 +10,10 @@ import type {
   RunFinishResponse,
   RunStartResponse,
   UserInfo,
+  VerifyRequest,
 } from '../content/types';
 import type { HistoryEntry } from '../core/types';
+import { lang, t } from '../i18n';
 
 /**
  * The game server's public API (see content/types.ts). The game is normally served by the same server,
@@ -36,6 +40,8 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs =
     const res = await fetch(`${BASE}/api${path}`, {
       method,
       headers: {
+        // The server answers with messages in the game's language.
+        'Accept-Language': lang,
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
@@ -47,16 +53,16 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs =
     try {
       data = text ? JSON.parse(text) : null;
     } catch {
-      throw new ApiFailure(res.status, 'bad_response', 'The server sent something unexpected.');
+      throw new ApiFailure(res.status, 'bad_response', t('The server sent something unexpected.'));
     }
     if (!res.ok) {
       const err = (data ?? {}) as Partial<ApiError>;
-      throw new ApiFailure(res.status, err.error ?? 'error', err.message ?? `Request failed (${res.status}).`);
+      throw new ApiFailure(res.status, err.error ?? 'error', err.message ?? t('Request failed ({status}).', { status: res.status }));
     }
     return data as T;
   } catch (e) {
     if (e instanceof ApiFailure) throw e;
-    throw new ApiFailure(0, 'offline', "Can't reach the server. Check your connection.");
+    throw new ApiFailure(0, 'offline', t("Can't reach the server. Check your connection."));
   } finally {
     clearTimeout(timer);
   }
@@ -70,6 +76,10 @@ export const api = {
   register: (username: string, password: string, teamId: number): Promise<AuthResponse> =>
     call<AuthResponse>('POST', '/auth/register', { username, password, teamId }),
   login: (username: string, password: string): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/login', { username, password }),
+  /** Texts or emails a sign-in code (see content/types.ts). */
+  sendCode: (channel: CodeChannel, to: string): Promise<CodeSent> => call<CodeSent>('POST', '/auth/code', { channel, to }, 15000),
+  /** Signs in with the code, or signs up with `username` (a 201 then). */
+  verifyCode: (req: VerifyRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/verify', req),
   logout: (): Promise<unknown> => call('POST', '/auth/logout'),
   me: (): Promise<MeResponse> => call<MeResponse>('GET', '/me'),
   setTeam: (teamId: number): Promise<{ user: UserInfo }> => call<{ user: UserInfo }>('PUT', '/me', { teamId }),

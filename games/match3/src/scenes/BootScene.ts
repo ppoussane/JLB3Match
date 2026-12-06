@@ -3,6 +3,7 @@ import { buildCommonTextures, loadImages } from '../art/textures';
 import { sfx } from '../audio/sfx';
 import { GAME_W, textStyle } from '../config';
 import type { LevelDef } from '../core/types';
+import { t } from '../i18n';
 import { content, homeStadium, loadContent, teamById } from '../state/content';
 import { refreshAccount, save } from '../state/save';
 import { layout } from '../ui/layout';
@@ -29,7 +30,7 @@ export class BootScene extends Phaser.Scene {
 
   create(): void {
     sfx.muted = save.muted;
-    this.add.text(GAME_W / 2, layout.H / 2, 'Warming up…', textStyle(56)).setOrigin(0.5);
+    this.add.text(GAME_W / 2, layout.H / 2, t('Warming up…'), textStyle(56)).setOrigin(0.5);
     // Let the loading text render for a frame before the (synchronous) texture work.
     this.time.delayedCall(30, () => void this.boot());
   }

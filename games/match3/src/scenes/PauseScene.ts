@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { sfx } from '../audio/sfx';
 import { GAME_W, textStyle } from '../config';
+import { t } from '../i18n';
 import { persist, save } from '../state/save';
 import { layout } from '../ui/layout';
 import { Button, panel } from '../ui/ui';
@@ -18,12 +19,12 @@ export class PauseScene extends Phaser.Scene {
     const H = 860;
     const top = layout.H / 2 - H / 2;
     panel(this, GAME_W / 2 - W / 2, top, W, H, { radius: 48, alpha: 1 });
-    this.add.text(GAME_W / 2, top + 100, 'PAUSED', textStyle(96, '#ffcf3a')).setOrigin(0.5);
-    this.add.text(GAME_W / 2, top + 180, 'The clock has stopped', textStyle(36, '#9fc3ff', { strokeThickness: 0, shadow: false })).setOrigin(0.5);
+    this.add.text(GAME_W / 2, top + 100, t('PAUSED'), textStyle(96, '#ffcf3a')).setOrigin(0.5);
+    this.add.text(GAME_W / 2, top + 180, t('The clock has stopped'), textStyle(36, '#9fc3ff', { strokeThickness: 0, shadow: false })).setOrigin(0.5);
 
     new Button(this, GAME_W / 2, top + 320, {
       texture: 'btn-green',
-      label: 'RESUME',
+      label: t('RESUME'),
       fontSize: 60,
       onClick: () => {
         this.scene.stop();
@@ -32,7 +33,7 @@ export class PauseScene extends Phaser.Scene {
     });
     new Button(this, GAME_W / 2, top + 480, {
       texture: 'btn-blue',
-      label: 'RESTART',
+      label: t('RESTART'),
       fontSize: 60,
       onClick: () => {
         this.scene.stop('Game');
@@ -41,7 +42,7 @@ export class PauseScene extends Phaser.Scene {
     });
     new Button(this, GAME_W / 2, top + 640, {
       texture: 'btn-navy',
-      label: 'LEVEL MAP',
+      label: t('LEVEL MAP'),
       fontSize: 60,
       onClick: () => {
         this.scene.stop('Game');

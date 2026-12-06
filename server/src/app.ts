@@ -5,6 +5,7 @@ import type { Config } from './config';
 import type { ContentCache } from './content';
 import type { Db } from './db';
 import { HttpError } from './errors';
+import { localized } from './i18n';
 import { adminOnly } from './gate';
 import type { Logger } from './log';
 import { createMessenger, type Messenger } from './messaging';
@@ -68,8 +69,10 @@ function spaFallback(dir: string, prefix: string): RequestHandler {
 export function errorHandler(log: Logger): ErrorRequestHandler {
   return (err, req, res, next) => {
     if (res.headersSent) return next(err);
+    // Messages in the game's language (Accept-Language: fa from the games in Persian).
+    const say = (message: string) => localized(req, message);
     if (err instanceof HttpError) {
-      res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
+      res.status(err.status).json({ error: err.code, message: say(err.message), ...err.extra });
       return;
     }
     const e = err as { type?: string; status?: number; statusCode?: number; message?: string };
@@ -79,12 +82,12 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
     } else if (e.type === 'entity.too.large') {
       res.status(413).json({ error: 'too_large', message: 'The request body is too large.' });
     } else if (status === 404) {
-      res.status(404).json({ error: 'not_found', message: 'Not found.' });
+      res.status(404).json({ error: 'not_found', message: say('Not found.') });
     } else if (typeof status === 'number' && status >= 400 && status < 500) {
       res.status(status).json({ error: 'bad_request', message: e.message ?? 'Bad request.' });
     } else {
       log.error(`${req.method} ${req.originalUrl} failed`, err);
-      res.status(500).json({ error: 'server_error', message: 'Something went wrong on the server. Try again.' });
+      res.status(500).json({ error: 'server_error', message: say('Something went wrong on the server. Try again.') });
     }
   };
 }

@@ -3,6 +3,7 @@
  * the same pictures: ice sheets, frozen players, stones and the team bus.
  */
 import { TAU, darken, lighten, makeCanvas, roundRectPath } from './canvas';
+import { num, t } from '../i18n';
 import { FONT_DISPLAY } from './fonts';
 
 function snowflake(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, width: number): void {
@@ -330,7 +331,7 @@ export function drawBus(cell: number, cells: number, maxHp: number, hp: number):
   ctx.font = `${Math.round(13 * k)}px ${FONT_DISPLAY}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('DEFENCE ONLY', (x0 + x1 - 44 * k) / 2, top + 67 * k);
+  ctx.fillText(t('DEFENCE ONLY'), (x0 + x1 - 44 * k) / 2, top + 67 * k);
   // headlight and wheels
   ctx.fillStyle = '#fff6c2';
   ctx.beginPath();
@@ -358,7 +359,7 @@ export function drawBus(cell: number, cells: number, maxHp: number, hp: number):
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.font = `${Math.round(19 * k)}px ${FONT_DISPLAY}`;
-  ctx.fillText(String(hp), bx, by + 1 * k);
+  ctx.fillText(num(hp), bx, by + 1 * k);
   return canvas;
 }
 

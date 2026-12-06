@@ -1,26 +1,8 @@
 /**
- * A small HTML form floating over the game, for typing a username and password: real inputs give
- * phones their own keyboard, autofill and password managers. Styled to match the game.
+ * HTML forms floating over the game (ui/signin.ts): real inputs give phones their own keyboard, autofill and
+ * texted codes. Styled to match the game.
  */
 import { FONT_BODY, FONT_DISPLAY } from '../art/fonts';
-
-export interface FormField {
-  name: string;
-  label: string;
-  type: 'text' | 'password';
-  autocomplete: string;
-  maxLength?: number;
-  hint?: string;
-}
-
-export interface FormOpts {
-  fields: FormField[];
-  submit: string;
-  /** Vertical centre of the form, as a share of the screen height. */
-  at?: number;
-  /** Returns an error message to show, or null when done. */
-  onSubmit: (values: Record<string, string>) => Promise<string | null>;
-}
 
 export interface FormHandle {
   close(): void;
@@ -28,7 +10,8 @@ export interface FormHandle {
 
 let styled = false;
 
-function addStyles(): void {
+/** The forms' look (shared with ui/signin.ts). */
+export function addFormStyles(): void {
   if (styled) return;
   styled = true;
   const css = document.createElement('style');
@@ -47,58 +30,18 @@ function addStyles(): void {
   box-shadow:0 5px 0 #146b2a;text-shadow:0 2px 0 rgba(0,0,0,.35)}
 .md-form button:disabled{opacity:.6;cursor:default}
 .md-form .md-error{min-height:20px;margin-top:10px;font-size:15px;font-weight:600;color:#ff9b9b;text-align:center}
+.md-form input.md-code{font-size:26px;letter-spacing:.35em;text-align:center}
+.md-form[dir=rtl] input.md-ltr:not(.md-code){text-align:right}
+.md-form input:disabled{opacity:.6}
+.md-form .md-msg{margin:2px 2px 4px;font-size:15px;font-weight:600;color:#cfe0ff;text-align:center;line-height:1.5}
+.md-form .md-msg b{color:#fff;unicode-bidi:isolate}
+.md-form .md-center{text-align:center;margin-top:10px}
+.md-form .md-links{display:flex;flex-direction:column;align-items:center;margin-top:6px}
+.md-form button.md-link{display:inline-block;width:auto;margin:4px auto 0;padding:4px 6px;border:0;border-radius:6px;
+  font:600 15px ${FONT_BODY};letter-spacing:0;color:#9fc3ff;background:none;box-shadow:none;text-shadow:none;text-decoration:underline}
+.md-form > button.md-link{display:block;margin:10px auto 0}
+.md-form .md-msg button.md-link{display:inline;margin:0;padding:0 4px;font-size:14px}
+.md-form button.md-link:disabled{color:#6f84ab;text-decoration:none;opacity:1}
 `;
   document.head.appendChild(css);
-}
-
-export function showForm(opts: FormOpts): FormHandle {
-  addStyles();
-  const form = document.createElement('form');
-  form.className = 'md-form';
-  form.style.top = `${(opts.at ?? 0.5) * 100}%`;
-  form.noValidate = true;
-  const inputs: HTMLInputElement[] = [];
-  for (const f of opts.fields) {
-    const label = document.createElement('label');
-    label.textContent = f.label;
-    label.htmlFor = `md-${f.name}`;
-    const input = document.createElement('input');
-    input.id = `md-${f.name}`;
-    input.name = f.name;
-    input.type = f.type;
-    input.setAttribute('autocomplete', f.autocomplete);
-    input.autocapitalize = 'off';
-    input.spellcheck = false;
-    if (f.maxLength) input.maxLength = f.maxLength;
-    form.append(label, input);
-    if (f.hint) {
-      const hint = document.createElement('small');
-      hint.textContent = f.hint;
-      form.append(hint);
-    }
-    inputs.push(input);
-  }
-  const button = document.createElement('button');
-  button.type = 'submit';
-  button.textContent = opts.submit;
-  const error = document.createElement('div');
-  error.className = 'md-error';
-  form.append(button, error);
-  // Keep taps on the form away from the game underneath.
-  for (const ev of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'mousedown', 'mouseup', 'wheel']) form.addEventListener(ev, (e) => e.stopPropagation());
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const values = Object.fromEntries(inputs.map((i) => [i.name, i.value.trim()]));
-    if (opts.fields.some((f) => f.type === 'password')) {
-      for (const i of inputs) if (i.type === 'password') values[i.name] = i.value;
-    }
-    button.disabled = true;
-    error.textContent = '';
-    void opts.onSubmit(values).then((msg) => {
-      button.disabled = false;
-      if (msg) error.textContent = msg;
-    });
-  });
-  document.body.appendChild(form);
-  return { close: () => form.remove() };
 }

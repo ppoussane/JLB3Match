@@ -4,6 +4,7 @@ import { sfx } from '../audio/sfx';
 import { FONT_BODY, GAME_W, textStyle } from '../config';
 import type { SeasonDef } from '../content/types';
 import { Effects } from '../game/Effects';
+import { num, t } from '../i18n';
 import { homeStadium, playableSeasons, seasonOpen, teamById, venueFor } from '../state/content';
 import { persist, save, starsOn, unlockedIn } from '../state/save';
 import { layout, syncLayout } from '../ui/layout';
@@ -57,7 +58,7 @@ export class MapScene extends Phaser.Scene {
     // The season picked last time, or the first one not finished yet.
     const season = seasons.find((s) => s.id === save.season) ?? seasons.find((s) => !s.levels.every((l) => starsOn(l.id) > 0)) ?? seasons[0];
     if (!season) {
-      this.add.text(GAME_W / 2, L.H / 2, 'No levels yet', textStyle(56)).setOrigin(0.5);
+      this.add.text(GAME_W / 2, L.H / 2, t('No levels yet'), textStyle(56)).setOrigin(0.5);
       return;
     }
     const unlocked = unlockedIn(season.levels);
@@ -86,11 +87,11 @@ export class MapScene extends Phaser.Scene {
     fixed(this.add.text(GAME_W / 2 - 92, 92 + top, team.name, textStyle(46)).setOrigin(0, 0.5));
     fixed(panel(this, GAME_W - 250, 50 + top, 210, 84, { radius: 42 }));
     fixed(this.add.image(GAME_W - 205, 92 + top, 'ic-coin').setScale(0.62));
-    fixed(this.add.text(GAME_W - 165, 92 + top, save.coins.toLocaleString('en-US'), textStyle(44, '#ffe066')).setOrigin(0, 0.5));
+    fixed(this.add.text(GAME_W - 165, 92 + top, num(save.coins), textStyle(44, '#ffe066')).setOrigin(0, 0.5));
 
     // Season switcher
     const i = seasons.indexOf(season);
-    fixed(this.add.text(GAME_W / 2, 200 + top, season.name.toUpperCase(), textStyle(58, '#ffcf3a')).setOrigin(0.5));
+    fixed(this.add.text(GAME_W / 2, 200 + top, t(season.name).toUpperCase(), textStyle(58, '#ffcf3a')).setOrigin(0.5));
     const sw = (dx: number, to: SeasonDef | undefined, text: string): void => {
       if (!to) return;
       fixed(
@@ -120,7 +121,7 @@ export class MapScene extends Phaser.Scene {
     inv.forEach(([icon, n], k) => {
       const x = 110 + k * 200;
       fixed(this.add.image(x, 370 + top, icon).setScale(0.6));
-      fixed(this.add.text(x + 40, 370 + top, `×${n}`, textStyle(40)).setOrigin(0, 0.5));
+      fixed(this.add.text(x + 40, 370 + top, `×${num(n)}`, textStyle(40)).setOrigin(0, 0.5));
     });
     const trophy = fixed(new Button(this, 790, 370 + top, { texture: 'rbtn', onClick: () => goTo(this, 'Leaderboard', { seasonId: season.id }) }));
     trophy.add(this.add.image(0, -4, 'ic-trophy').setScale(0.5));
@@ -128,7 +129,7 @@ export class MapScene extends Phaser.Scene {
     const acct = fixed(
       new Button(this, 950, 370 + top, {
         texture: who ? 'btn-navy' : 'btn-gold',
-        label: who ? (who.length > 8 ? `${who.slice(0, 7)}…` : who) : 'SIGN UP',
+        label: who ? (who.length > 8 ? `${who.slice(0, 7)}…` : who) : t('SIGN UP'),
         fontSize: 34,
         width: 210,
         onClick: () => goTo(this, 'Account', { back: 'Map' }),
@@ -140,12 +141,17 @@ export class MapScene extends Phaser.Scene {
   /** Where the season is played, and how long its competition runs. */
   private seasonLine(season: SeasonDef, teamId: number): string {
     const team = teamById(teamId);
-    const where = season.venue === 'home' || season.stadiums.length === 0 ? `At ${homeStadium(team).name}` : season.stadiums.length === 1 ? `At ${venueFor(season, 0, team).name}` : `Away days at ${season.stadiums.length} stadiums`;
+    const where =
+      season.venue === 'home' || season.stadiums.length === 0
+        ? t('At {stadium}', { stadium: homeStadium(team).name })
+        : season.stadiums.length === 1
+          ? t('At {stadium}', { stadium: venueFor(season, 0, team).name })
+          : t('Away days at {n} stadiums', { n: season.stadiums.length });
     if (!season.endsAt) return where;
     const left = Date.parse(season.endsAt) - Date.now();
-    if (!seasonOpen(season)) return `${where}  ·  competition finished`;
+    if (!seasonOpen(season)) return t('{where}  ·  competition finished', { where });
     const days = Math.ceil(left / DAY);
-    return `${where}  ·  ${days <= 1 ? 'last day' : `${days} days left`} to compete`;
+    return days <= 1 ? t('{where}  ·  last day to compete', { where }) : t('{where}  ·  {n} days left to compete', { where, n: days });
   }
 
   private buildPath(season: SeasonDef, unlocked: number, top: number, bottom: number): void {
@@ -184,19 +190,19 @@ export class MapScene extends Phaser.Scene {
       node.setScale(0);
       this.tweens.add({ targets: node, scale: 1, duration: 360, delay: pop, ease: 'Back.Out' });
       if (locked) node.add(this.add.image(0, -8, 'ic-lock').setScale(0.75));
-      else node.add(this.add.text(0, -10, String(i + 1), textStyle(70)).setOrigin(0.5));
+      else node.add(this.add.text(0, -10, num(i + 1), textStyle(70)).setOrigin(0.5));
       if (!locked) {
         for (let s = 0; s < 3; s++) {
           this.add.image(x - 52 + s * 52, y + 86 - (s === 1 ? 8 : 0), s < stars ? 'ic-star' : 'ic-star-off').setScale(0.45);
         }
       }
       const right = x <= 540;
-      const name = this.add.text(x + (right ? 110 : -110), y - (showVenue ? 26 : 10), level.name, textStyle(34, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }));
+      const name = this.add.text(x + (right ? 110 : -110), y - (showVenue ? 26 : 10), t(level.name), textStyle(34, '#ffffff', { font: FONT_BODY, strokeThickness: 6 }));
       name.setOrigin(right ? 0 : 1, 0.5).setAlpha(locked ? 0.5 : 1);
       if (showVenue) {
         const venue = venueFor(season, i, team).name;
         this.add
-          .text(x + (right ? 110 : -110), y + 16, `at ${venue}`, textStyle(26, '#ffe066', { font: FONT_BODY, strokeThickness: 5 }))
+          .text(x + (right ? 110 : -110), y + 16, t('at {stadium}', { stadium: venue }), textStyle(26, '#ffe066', { font: FONT_BODY, strokeThickness: 5 }))
           .setOrigin(right ? 0 : 1, 0.5)
           .setAlpha(locked ? 0.5 : 0.9);
       }
@@ -231,7 +237,7 @@ export class MapScene extends Phaser.Scene {
 
     if (levels.every((l) => starsOn(l.id) > 0)) {
       this.add.image(GAME_W / 2, lastY - 230, 'ic-trophy').setScale(0.9);
-      this.add.text(GAME_W / 2, lastY - 130, 'Season complete!', textStyle(48, '#ffe066')).setOrigin(0.5);
+      this.add.text(GAME_W / 2, lastY - 130, t('Season complete!'), textStyle(48, '#ffe066')).setOrigin(0.5);
       this.minScroll = Math.min(this.minScroll, lastY - 330 - firstVisible);
     }
 
@@ -269,12 +275,12 @@ export class MapScene extends Phaser.Scene {
     if (this.dragged) return;
     if (locked) {
       sfx.invalid();
-      const t = this.add
-        .text(GAME_W / 2, layout.H - 90 - layout.safeBottom, 'Win the previous level first', textStyle(40))
+      const note = this.add
+        .text(GAME_W / 2, layout.H - 90 - layout.safeBottom, t('Win the previous level first'), textStyle(40))
         .setOrigin(0.5)
         .setScrollFactor(0)
         .setDepth(30);
-      this.tweens.add({ targets: t, alpha: 0, delay: 1200, duration: 300, onComplete: () => t.destroy() });
+      this.tweens.add({ targets: note, alpha: 0, delay: 1200, duration: 300, onComplete: () => note.destroy() });
       return;
     }
     goTo(this, 'Squad', { levelId });
