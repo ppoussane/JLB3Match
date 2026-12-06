@@ -11,6 +11,7 @@ import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { Deps } from '../app';
 import { createSession, deleteSession, userAuth, userInfo } from '../auth';
 import { HttpError, invalid } from '../errors';
+import type { GoogleAuth } from '../google';
 import { parseKind, parseLimit, playerStanding, seasonLeaderboard } from '../leaderboard';
 import { json, toLevel } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
@@ -45,7 +46,7 @@ interface RunRow {
   status: 'started' | 'won' | 'lost' | 'rejected';
 }
 
-export function publicRoutes(deps: Deps): Router {
+export function publicRoutes(deps: Deps & { google: GoogleAuth | null }): Router {
   const { db, content, log, now } = deps;
   const r = Router();
   const signedIn = userAuth(db, true, now, (e) => log.error('last_seen_at update failed', e));
@@ -75,10 +76,14 @@ export function publicRoutes(deps: Deps): Router {
     res.json(c);
   });
 
-  // New accounts come from a texted code or Google (routes/codes.ts and google.ts). Games from before that,
-  // still in a browser's cache, hear why their sign-up form fails.
+  // New accounts come from a texted code, or Google when it's set up (routes/codes.ts and google.ts). Games from
+  // before that, still in a browser's cache, hear why their sign-up form fails.
   r.post('/auth/register', () => {
-    throw new HttpError(410, 'signup_closed', 'Sign-ups with a password have closed: use your mobile number or Google.');
+    throw new HttpError(
+      410,
+      'signup_closed',
+      deps.google ? 'Sign-ups with a password have closed: use your mobile number or Google.' : 'Sign-ups with a password have closed: use your mobile number.',
+    );
   });
 
   /** Accounts made with a password, before codes: they still sign in with it. */

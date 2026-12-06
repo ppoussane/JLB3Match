@@ -192,10 +192,10 @@ describe('signing in with a code', () => {
     expect(in2.body.user.id).toBe(made.body.user.id);
     expect((await askCode('sms', '0212345678')).status).toBe(400);
     expect((await askCode('sms', 'not-a-number')).status).toBe(400);
-    // Texts abroad cost more and invite SMS fraud: those players sign in with Google.
+    // Texts abroad cost more and invite SMS fraud. (This server has no Google sign-in to offer those players.)
     const abroad = await askCode('sms', '+44 7700 900123');
     expect(abroad.status).toBe(400);
-    expect(abroad.body.message).toMatch(/Iranian mobile numbers only/);
+    expect(abroad.body.message).toBe('Codes by text message go to Iranian mobile numbers only.');
     expect(sent).toHaveLength(2);
   });
 
@@ -216,7 +216,7 @@ describe('signing in with a code', () => {
       headers: { 'content-type': 'application/json', 'accept-language': 'fa' },
       body: JSON.stringify({ channel: 'sms', to: '+447700900123' }),
     }).then((res) => res.json() as Promise<{ message: string }>);
-    expect(abroad.message).toBe('کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود. به‌جایش با Google وارد شو.');
+    expect(abroad.message).toBe('کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود.');
   });
 
   it('wait between codes, and stop guessing after a few wrong tries', async () => {

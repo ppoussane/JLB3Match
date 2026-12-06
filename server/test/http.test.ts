@@ -132,9 +132,10 @@ describe('accounts', () => {
   it('makes no new accounts with a password, and says so in the game\'s language', async () => {
     const res = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1', teamId: 3 });
     expect(res.status).toBe(410);
-    expect(await read(res)).toEqual({ error: 'signup_closed', message: 'Sign-ups with a password have closed: use your mobile number or Google.' });
+    // This server has no Google sign-in, so the message doesn't offer it (google.test.ts has one that does).
+    expect(await read(res)).toEqual({ error: 'signup_closed', message: 'Sign-ups with a password have closed: use your mobile number.' });
     const fa = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1' }, { 'accept-language': 'fa' });
-    expect((await read(fa)).message).toBe('ثبت‌نام با رمز عبور بسته شده؛ با شماره موبایل یا Google وارد شو.');
+    expect((await read(fa)).message).toBe('ثبت‌نام با رمز عبور بسته شده؛ با شماره موبایلت وارد شو.');
     expect(db.sqlMatching(/^INSERT INTO users/)).toHaveLength(0);
   });
 

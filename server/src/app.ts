@@ -119,9 +119,10 @@ export function createApp(deps: Deps): express.Express {
   app.use('/api', express.json({ limit: '512kb' }));
   app.use('/api/admin', adminRoutes(deps));
   app.use('/api/race', raceRoutes(deps));
+  // Google sign-in, if set up: off, the games hide its button and no message points players to it.
   const google = deps.google !== undefined ? deps.google : config.google && createGoogleAuth(config.google, log, deps.now);
-  app.use('/api/auth', codeRoutes({ ...deps, messenger: deps.messenger ?? createMessenger(config, log) }), googleRoutes({ ...deps, google }));
-  app.use('/api', publicRoutes(deps));
+  app.use('/api/auth', codeRoutes({ ...deps, google, messenger: deps.messenger ?? createMessenger(config, log) }), googleRoutes({ ...deps, google }));
+  app.use('/api', publicRoutes({ ...deps, google }));
   app.use('/api', (req, _res, next) => next(new HttpError(404, 'not_found', `No API endpoint ${req.method} ${req.originalUrl}.`)));
 
   // Android app links for an app that wraps the game (see Config.android).

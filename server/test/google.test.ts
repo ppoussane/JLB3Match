@@ -3,12 +3,13 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthOptions, AuthResponse, GoogleUsernameRequired } from '@game/content/types';
-import { createApp } from '../src/app';
+import { createApp, type Deps } from '../src/app';
 import { ConfigError, loadConfig, parseGoogle } from '../src/config';
 import { ContentCache } from '../src/content';
 import { HttpError } from '../src/errors';
 import { GOOGLE_TOKEN_URL, createGoogleAuth, identityFrom, type GoogleAuth, type GoogleIdentity } from '../src/google';
 import { silentLogger } from '../src/log';
+import { codeLimits } from '../src/routes/codes';
 import { googleLimits } from '../src/routes/google';
 import { memoryDb } from './memorydb';
 
@@ -28,9 +29,11 @@ const google: GoogleAuth = {
   },
 };
 
-/** The server with Google sign-in set up, and one without it. */
+/** The server with Google sign-in set up, and one without it; then both again, out of text messages for the day. */
 let base = '';
 let without = '';
+let textsOut = '';
+let textsOutWithout = '';
 const closers: (() => Promise<void>)[] = [];
 
 beforeAll(async () => {
@@ -43,14 +46,17 @@ beforeAll(async () => {
       return typeof v === 'function' ? v.bind(mem.db) : v;
     },
   });
-  const serve = async (g: GoogleAuth | null): Promise<string> => {
-    const server = createApp({ db, config, content, log: silentLogger, now: () => clock, google: g }).listen(0);
+  const serve = async (g: GoogleAuth | null, more: Partial<Deps> = {}): Promise<string> => {
+    const server = createApp({ db, config, content, log: silentLogger, now: () => clock, google: g, ...more }).listen(0);
     await new Promise<void>((r) => server.once('listening', () => r()));
     closers.push(() => new Promise((r) => server.close(() => r())));
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   };
   base = await serve(google);
   without = await serve(null);
+  const noTexts: Partial<Deps> = { config: { ...config, smsDailyLimit: 0 }, messenger: { delivers: () => true, sendCode: async () => undefined } };
+  textsOut = await serve(google, noTexts);
+  textsOutWithout = await serve(null, noTexts);
 });
 
 afterAll(() => Promise.all(closers.map((close) => close())));
@@ -60,6 +66,7 @@ beforeEach(() => {
   accounts.clear();
   clock = new Date('2026-12-06T12:00:00.000Z');
   googleLimits.signIn.clear();
+  codeLimits.send.clear();
 });
 
 const later = (seconds: number) => {
@@ -91,6 +98,24 @@ describe('signing in with Google', () => {
     const off = await call('POST', '/api/auth/google', { code: 'any-code-at-all' }, { server: without });
     expect(off.status).toBe(503);
     expect(off.body.error).toBe('google_unavailable');
+  });
+
+  it('is offered in messages only when it is set up', async () => {
+    const abroad = { channel: 'sms', to: '+447700900123' };
+    expect((await call('POST', '/api/auth/code', abroad)).body.message).toBe('Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.');
+    expect((await call('POST', '/api/auth/code', abroad, { server: without })).body.message).toBe('Codes by text message go to Iranian mobile numbers only.');
+    expect((await call('POST', '/api/auth/code', abroad, { server: without, lang: 'fa' })).body.message).toBe('کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود.');
+
+    const signUp = { username: 'Kim_9', password: 'secret1' };
+    expect((await call('POST', '/api/auth/register', signUp)).body.message).toBe('Sign-ups with a password have closed: use your mobile number or Google.');
+    expect((await call('POST', '/api/auth/register', signUp, { server: without })).body.message).toBe('Sign-ups with a password have closed: use your mobile number.');
+
+    const home = { channel: 'sms', to: '09121234567' };
+    const out = await call('POST', '/api/auth/code', home, { server: textsOut });
+    expect(out.status).toBe(503);
+    expect(out.body).toMatchObject({ error: 'sms_unavailable', message: "Text messages can't be sent right now. Sign in with Google, or try again tomorrow." });
+    expect((await call('POST', '/api/auth/code', home, { server: textsOutWithout })).body.message).toBe("Text messages can't be sent right now. Try again tomorrow.");
+    expect((await call('POST', '/api/auth/code', home, { server: textsOutWithout, lang: 'fa' })).body.message).toBe('فعلاً امکان فرستادن پیامک نیست. فردا دوباره امتحان کن.');
   });
 
   it('make a new account once it has a username, then sign in to it again', async () => {

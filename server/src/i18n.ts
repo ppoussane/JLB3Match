@@ -9,10 +9,12 @@ import type { Request } from 'express';
 const FA: Readonly<Record<string, string>> = {
   // Sign-in codes (routes/codes.ts)
   'Enter a valid mobile number, like 0912 345 6789.': 'یک شماره موبایل درست وارد کن، مثل ۰۹۱۲ ۳۴۵ ۶۷۸۹.',
+  'Codes by text message go to Iranian mobile numbers only.': 'کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود.',
   'Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.':
     'کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود. به‌جایش با Google وارد شو.',
   'Too many codes for this number. Try again in an hour.': 'برای این شماره کد زیادی خواسته شده. یک ساعت دیگر دوباره امتحان کن.',
   'Too many codes for this number today. Try again tomorrow.': 'امروز برای این شماره کد زیادی خواسته شده. فردا دوباره امتحان کن.',
+  "Text messages can't be sent right now. Try again tomorrow.": 'فعلاً امکان فرستادن پیامک نیست. فردا دوباره امتحان کن.',
   "Text messages can't be sent right now. Sign in with Google, or try again tomorrow.": 'فعلاً امکان فرستادن پیامک نیست. با Google وارد شو یا فردا دوباره امتحان کن.',
   "Couldn't send the text message. Try again in a moment.": 'پیامک فرستاده نشد. کمی بعد دوباره امتحان کن.',
   'Enter the 6-digit code.': 'کد ۶ رقمی را وارد کن.',
@@ -34,6 +36,7 @@ const FA: Readonly<Record<string, string>> = {
   "That Google account's email address belongs to another account.": 'ایمیل این حساب Google مال حساب دیگری است.',
 
   // Accounts (routes/public.ts, auth.ts, gate.ts)
+  'Sign-ups with a password have closed: use your mobile number.': 'ثبت‌نام با رمز عبور بسته شده؛ با شماره موبایلت وارد شو.',
   'Sign-ups with a password have closed: use your mobile number or Google.': 'ثبت‌نام با رمز عبور بسته شده؛ با شماره موبایل یا Google وارد شو.',
   'This account has been suspended.': 'این حساب مسدود شده است.',
   'Wrong username or password.': 'نام کاربری یا رمز عبور اشتباه است.',

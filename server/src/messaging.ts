@@ -1,7 +1,7 @@
 /**
  * Sending sign-in codes by text message, through an SMS provider. Until one is set up (see .env.example), codes
  * are written to the server's log instead, which is enough while the games are admin-only. The provider will be
- * chosen later: add it to SMS_PROVIDERS below. (Players without an Iranian number sign in with Google.)
+ * chosen later: add it to SMS_PROVIDERS below. (Players without an Iranian number sign in with Google, if it's set up.)
  */
 import type { CodeChannel } from '@game/content/types';
 import { ConfigError, type Config } from './config';

@@ -2,7 +2,7 @@
  * Signing up and in with a one-time code texted to an Iranian mobile number (POST /api/auth/code and
  * /api/auth/verify; see the contract in @game/content/types). A new account still picks a username, which the
  * games show; it has no password. The same number always signs in to the same account. Players without an
- * Iranian number sign in with Google (google.ts).
+ * Iranian number sign in with Google (google.ts), when the server has it set up; the messages say so only then.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { Router, type Response } from 'express';
@@ -11,6 +11,7 @@ import type { Deps } from '../app';
 import { createSession, userInfo } from '../auth';
 import { cleanCode, hashCode, masked, newCode, normalizePhone, sameHash } from '../contact';
 import { HttpError, invalid, isDuplicateKey } from '../errors';
+import type { GoogleAuth } from '../google';
 import { MessagingError, type Messenger } from '../messaging';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { Serial } from '../serial';
@@ -52,11 +53,14 @@ interface UserRow {
   created_at: Date;
 }
 
-function destination(raw: unknown): string {
+/** The number a code goes to. `google`: the server offers Google sign-in, so other numbers can use that. */
+function destination(raw: unknown, google: boolean): string {
   const to = normalizePhone(raw);
   if (!to) throw invalid('Enter a valid mobile number, like 0912 345 6789.');
   // Texts go to Iranian mobile numbers only: abroad they cost more, and open numbers invite SMS fraud.
-  if (!to.startsWith('+989')) throw invalid('Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.');
+  if (!to.startsWith('+989')) {
+    throw invalid(google ? 'Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.' : 'Codes by text message go to Iranian mobile numbers only.');
+  }
   return to;
 }
 
@@ -67,8 +71,9 @@ function destination(raw: unknown): string {
 const newChallenge = (): string => randomBytes(18).toString('base64url');
 const hashChallenge = (challenge: string): string => createHash('sha256').update(challenge).digest('hex');
 
-export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
+export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAuth | null }): Router {
   const { db, log, now, messenger, config } = deps;
+  const google = !!deps.google;
   const r = Router();
   const byIp = (prefix: string) => (req: { ip?: string }) => `${prefix}:${clientKey(req.ip)}`;
   // One code request per number at a time, so two sent at once can't both pass the limits below.
@@ -94,7 +99,11 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
       if (smsToday.day !== day) Object.assign(smsToday, { day, count: 0 });
       if (smsToday.count >= config.smsDailyLimit) {
         log.warn(`SMS daily limit (${config.smsDailyLimit}) reached`);
-        throw new HttpError(503, 'sms_unavailable', "Text messages can't be sent right now. Sign in with Google, or try again tomorrow.");
+        throw new HttpError(
+          503,
+          'sms_unavailable',
+          google ? "Text messages can't be sent right now. Sign in with Google, or try again tomorrow." : "Text messages can't be sent right now. Try again tomorrow.",
+        );
       }
       smsToday.count++;
     }
@@ -125,14 +134,14 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
   r.post('/code', rateLimit(codeLimits.send, byIp('code')), async (req, res) => {
     const body = obj(req.body);
     const channel = oneOf(body.channel, 'channel', CHANNELS);
-    const to = destination(body.to);
+    const to = destination(body.to, google);
     res.json(await perAddress.run(`${channel}:${to}`, () => issue(channel, to, res)));
   });
 
   r.post('/verify', rateLimit(codeLimits.verify, byIp('verify')), async (req, res) => {
     const body = obj(req.body);
     const channel = oneOf(body.channel, 'channel', CHANNELS);
-    const to = destination(body.to);
+    const to = destination(body.to, google);
     const code = cleanCode(body.code);
     if (!code) throw invalid('Enter the 6-digit code.');
     const challenge = str(body.challenge, 'challenge', { min: 16, max: 64, pattern: /^[\w-]+$/ });
