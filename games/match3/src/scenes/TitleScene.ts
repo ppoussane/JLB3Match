@@ -81,6 +81,11 @@ export class TitleScene extends Phaser.Scene {
       account.on('pointerup', () => goTo(this, 'Account', { back: 'Title' }));
     }
     this.languageButton(84 + L.top);
+    // The shop, top left, once there is a team to play for.
+    if (save.team !== null) {
+      const shop = new Button(this, 92, 84 + L.top, { texture: 'rbtn', icon: 'ic-shop', iconScale: 0.72, onClick: () => goTo(this, 'Shop', { back: 'Title' }) });
+      this.add.text(shop.x, shop.y + 86, t('SHOP'), textStyle(28, '#ffe066', { strokeThickness: 5 })).setOrigin(0.5);
+    }
     this.add
       .text(GAME_W / 2, L.H - 60 - L.safeBottom, t('Prototype · fictional clubs and players'), textStyle(28, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false }))
       .setOrigin(0.5)

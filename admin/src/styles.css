@@ -1207,6 +1207,46 @@ a.row-title:hover {
   gap: 8px;
 }
 
+.random-level-box {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px 4px;
+  background: linear-gradient(180deg, #fffaf0, #fff);
+  margin-bottom: 8px;
+}
+
+.random-level-box h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.difficulty-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.difficulty-chip {
+  padding: 7px 16px;
+  border: 2px solid var(--line);
+  border-radius: 99px;
+  background: #fff;
+  font: inherit;
+  font-weight: 600;
+  text-transform: capitalize;
+  cursor: pointer;
+}
+
+.difficulty-chip.on {
+  border-color: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.difficulty-chip:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .shape-size h3 {
   margin: 16px 0 0;
   font-size: 14px;

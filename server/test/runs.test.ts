@@ -21,28 +21,29 @@ describe('run verification with the real engine', () => {
     expect(again.game.goalValues()).toEqual(game.goalValues());
 
     const seconds = 3 * history.length;
-    const verdict = verifyRun({ level, seed, history, claimedSeconds: seconds, wallSeconds: wall, times: level.times });
+    const verdict = verifyRun({ level, seed, history, claimedSeconds: seconds, wallSeconds: wall });
     expect(verdict.ok).toBe(true);
     if (!verdict.ok) return;
     expect(verdict.won).toBe(game.isComplete());
-    expect(verdict.score).toEqual(scoreRun(game, seconds, level.times));
+    expect(verdict.score).toEqual(scoreRun(game));
   });
 
-  it('scores a winning run exactly as the game does, including speed rewards', () => {
+  it('scores a winning run exactly as the game does, however long it took', () => {
     const level = easyLevel();
     for (const seed of [1, 42, 9001, 2 ** 32 - 5]) {
       const { game, history } = playLevel(level, seed);
       expect(game.isComplete()).toBe(true);
-      // Fast enough for every speed reward, slow enough to be believable.
       const seconds = Math.max(0.2 * countSwaps(history), 20);
-      const verdict = verifyRun({ level, seed, history, claimedSeconds: seconds, wallSeconds: wall, times: level.times });
+      const verdict = verifyRun({ level, seed, history, claimedSeconds: seconds, wallSeconds: wall });
       expect(verdict).toMatchObject({ ok: true, won: true, seconds });
       if (!verdict.ok) continue;
-      const expected = scoreRun(game, seconds, level.times);
+      const expected = scoreRun(game);
       expect(verdict.score.total).toBe(expected.total);
       expect(verdict.score.stars).toBe(expected.stars);
-      expect(verdict.score.speed.map((s) => s.tier)).toEqual(['average', 'top10', 'record']);
-      expect(verdict.score.total).toBeGreaterThan(game.score);
+      expect(verdict.score.total).toBe(game.score + expected.movesBonus);
+      // A slow win scores the same.
+      const slow = verifyRun({ level, seed, history, claimedSeconds: 500, wallSeconds: wall });
+      expect(slow.ok && slow.score.total).toBe(expected.total);
     }
   });
 
@@ -55,7 +56,7 @@ describe('run verification with the real engine', () => {
     const h = tampered[i] as Extract<HistoryEntry, { b: unknown }>;
     // Not a neighbour any more: the engine refuses it.
     h.b = { r: h.a.r, c: h.a.c === 0 ? 2 : h.a.c - 2 };
-    expect(verifyRun({ level, seed, history: tampered, claimedSeconds: 30, wallSeconds: wall, times: level.times })).toEqual({ ok: false, reason: 'replay_mismatch' });
+    expect(verifyRun({ level, seed, history: tampered, claimedSeconds: 30, wallSeconds: wall })).toEqual({ ok: false, reason: 'replay_mismatch' });
   });
 
   it('rejects swaps that make no match and moves after the final whistle', () => {
@@ -63,23 +64,23 @@ describe('run verification with the real engine', () => {
     const seed = 5;
     const { history } = playLevel(level, seed);
     const extra: HistoryEntry[] = [...history, { ...(history[0] as Extract<HistoryEntry, { b: unknown }>) }];
-    expect(verifyRun({ level, seed, history: extra, claimedSeconds: 30, wallSeconds: wall, times: level.times }).ok).toBe(false);
+    expect(verifyRun({ level, seed, history: extra, claimedSeconds: 30, wallSeconds: wall }).ok).toBe(false);
 
     // The same moves rarely fit another board.
-    const elsewhere = [2, 3, 4, 6, 7].map((other) => verifyRun({ level, seed: other, history, claimedSeconds: 30, wallSeconds: wall, times: level.times }));
+    const elsewhere = [2, 3, 4, 6, 7].map((other) => verifyRun({ level, seed: other, history, claimedSeconds: 30, wallSeconds: wall }));
     expect(elsewhere.some((v) => !v.ok)).toBe(true);
   });
 
   it('rejects booster counts the game never gives', () => {
     const level = easyLevel();
     const history: HistoryEntry[] = [{ type: 'extraMoves', count: 500 }];
-    expect(verifyRun({ level, seed: 1, history, claimedSeconds: 1, wallSeconds: wall, times: level.times }).ok).toBe(false);
+    expect(verifyRun({ level, seed: 1, history, claimedSeconds: 1, wallSeconds: wall }).ok).toBe(false);
   });
 
   it('a run with moves left and goals not done counts as lost with 0 points', () => {
     const level = DEFAULT_LEVELS[0];
     const { history } = playLevel(level, 3, 2);
-    const verdict = verifyRun({ level, seed: 3, history, claimedSeconds: 10, wallSeconds: wall, times: level.times });
+    const verdict = verifyRun({ level, seed: 3, history, claimedSeconds: 10, wallSeconds: wall });
     expect(verdict).toMatchObject({ ok: true, won: false });
     if (verdict.ok) expect(verdict.score).toMatchObject({ total: 0, stars: 0 });
   });
@@ -88,9 +89,8 @@ describe('run verification with the real engine', () => {
     const level = easyLevel();
     const { history } = playLevel(level, 11);
     const swaps = countSwaps(history);
-    const tooFast = verifyRun({ level, seed: 11, history, claimedSeconds: 0.05 * swaps, wallSeconds: 95, times: level.times });
+    const tooFast = verifyRun({ level, seed: 11, history, claimedSeconds: 0.05 * swaps, wallSeconds: 95 });
     expect(tooFast).toMatchObject({ ok: true, seconds: 95 });
-    if (tooFast.ok) expect(tooFast.score.speed).toEqual([]);
   });
 });
 

@@ -1,7 +1,7 @@
-/** "Test with simulated players": runs simulateLevel in a Web Worker and suggests stars and times. */
+/** "Test with simulated players": runs simulateLevel in a Web Worker and suggests stars and a difficulty. */
 import { useEffect, useRef, useState } from 'react';
 import type { Bot, SimulationReport } from '@game/content/simulate';
-import type { LevelDef, SpeedTimes } from '@game/core/types';
+import type { Difficulty, LevelDef, SpeedTimes } from '@game/core/types';
 import { Button } from '../components/ui';
 import { num, pct } from '../lib/format';
 import { stableStringify } from '../lib/level';
@@ -25,7 +25,7 @@ interface State {
   key: string | null;
 }
 
-export function SimulatePanel({ level, blocked, onApply }: { level: LevelDef; blocked: string | null; onApply: (s: { stars: [number, number, number]; times: SpeedTimes }) => void }) {
+export function SimulatePanel({ level, blocked, onApply }: { level: LevelDef; blocked: string | null; onApply: (s: { stars: [number, number, number]; times: SpeedTimes; difficulty: Difficulty }) => void }) {
   const [s, setS] = useState<State>({ running: false, done: 0, total: 0, report: null, error: null, key: null });
   const worker = useRef<Worker | null>(null);
   useEffect(() => () => worker.current?.terminate(), []);
@@ -133,11 +133,8 @@ export function SimulatePanel({ level, blocked, onApply }: { level: LevelDef; bl
             <div>
               <strong>Suggested stars:</strong> {r.suggested.stars.map(num).join(' / ')}
             </div>
-            <div>
-              <strong>Suggested times:</strong> average {r.suggested.times.average} s, top 10% {r.suggested.times.top10} s, record {r.suggested.times.record} s
-            </div>
-            <Button small kind="primary" onClick={() => onApply(r.suggested)}>
-              Apply suggestions
+            <Button small kind="primary" onClick={() => onApply({ ...r.suggested, difficulty: r.difficulty })}>
+              Apply stars and difficulty
             </Button>
           </div>
         </div>

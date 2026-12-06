@@ -7,7 +7,7 @@ import { layout } from '../ui/layout';
 import { Button, panel } from '../ui/ui';
 import type { GameData } from './GameScene';
 
-/** Overlay shown while the level (and its clock) is paused. */
+/** Overlay shown while the level is paused. */
 export class PauseScene extends Phaser.Scene {
   constructor() {
     super('Pause');
@@ -20,7 +20,7 @@ export class PauseScene extends Phaser.Scene {
     const top = layout.H / 2 - H / 2;
     panel(this, GAME_W / 2 - W / 2, top, W, H, { radius: 48, alpha: 1 });
     this.add.text(GAME_W / 2, top + 100, t('PAUSED'), textStyle(96, '#ffcf3a')).setOrigin(0.5);
-    this.add.text(GAME_W / 2, top + 180, t('The clock has stopped'), textStyle(36, '#9fc3ff', { strokeThickness: 0, shadow: false })).setOrigin(0.5);
+    this.add.text(GAME_W / 2, top + 180, t('Take a breather: the match waits for you'), textStyle(36, '#9fc3ff', { strokeThickness: 0, shadow: false })).setOrigin(0.5);
 
     new Button(this, GAME_W / 2, top + 320, {
       texture: 'btn-green',

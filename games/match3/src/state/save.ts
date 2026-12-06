@@ -1,12 +1,13 @@
 import type { LevelProgress, PlayerDef, TeamDef, UserInfo } from '../content/types';
-import type { LevelDef, SpeedTimes } from '../core/types';
+import type { LevelDef } from '../core/types';
 import { api } from './api';
 
 /**
  * Saved on the device: the chosen team, coins and boosters, sound, each team's line-up, the account of a
  * signed-in player, and progress. A guest's progress lives here; a signed-in player's comes from the server.
  */
-export type BoosterId = 'card' | 'sub' | 'moves';
+export type BoosterId = 'card' | 'sub' | 'kick' | 'moves';
+export const BOOSTER_IDS: readonly BoosterId[] = ['card', 'sub', 'kick', 'moves'];
 
 export interface Account {
   token: string;
@@ -43,7 +44,7 @@ const DEFAULTS: SaveData = {
   best: {},
   bestTime: {},
   coins: 0,
-  boosters: { card: 3, sub: 3, moves: 2 },
+  boosters: { card: 3, sub: 3, kick: 2, moves: 2 },
   muted: false,
   account: null,
   remote: {},
@@ -182,16 +183,18 @@ export function bestOn(levelId: number): number {
   return save.account ? (save.remote[levelId]?.bestScore ?? 0) : (save.best[levelId] ?? 0);
 }
 
-function fastestOn(levelId: number): number | undefined {
-  const t = save.account ? save.remote[levelId]?.bestSeconds : save.bestTime[levelId];
-  return t ?? undefined;
+/**
+ * Whether the player may start the level at `index` in a season: the first, one after a level they've won, and
+ * any they've won already (so a level added in the middle of a season doesn't lock the ones after it).
+ */
+export function isUnlocked(levels: readonly LevelDef[], index: number): boolean {
+  return index === 0 || isWon(levels[index]?.id ?? -1) || isWon(levels[index - 1]?.id ?? -1);
 }
 
-/** Levels of a season the player may start: the first, and each one after a level they've won. */
-export function unlockedIn(levels: LevelDef[]): number {
-  let n = 1;
-  while (n < levels.length && isWon(levels[n - 1].id)) n++;
-  return n;
+/** The level a player would play next in a season: the first one they may start and haven't won (or the last). */
+export function nextIn(levels: readonly LevelDef[]): number {
+  const i = levels.findIndex((l, k) => !isWon(l.id) && isUnlocked(levels, k));
+  return i >= 0 ? i : levels.length - 1;
 }
 
 export interface LevelReward {
@@ -200,15 +203,6 @@ export interface LevelReward {
   firstWin: boolean;
   coins: number;
   gift: BoosterId | null;
-}
-
-/**
- * The times a win on this level is measured against. Offline, the record is the level's estimate or this
- * player's own fastest win, whichever is quicker; online the server sends everyone's real times.
- */
-export function speedTimesFor(level: LevelDef): SpeedTimes {
-  const own = fastestOn(level.id);
-  return own !== undefined && own < level.times.record ? { ...level.times, record: own } : level.times;
 }
 
 /** Records a win and hands out rewards: coins for every win, a booster gift for a first win. */
@@ -229,8 +223,7 @@ export function recordWin(levelId: number, total: number, stars: number, seconds
   }
   const coins = 10 * stars + (firstWin ? 25 : 0);
   save.coins += coins;
-  const gifts: BoosterId[] = ['card', 'sub', 'moves'];
-  const gift = firstWin ? gifts[Math.floor(giftRoll * gifts.length) % gifts.length] : null;
+  const gift = firstWin ? BOOSTER_IDS[Math.floor(giftRoll * BOOSTER_IDS.length) % BOOSTER_IDS.length] : null;
   if (gift) save.boosters[gift]++;
   persist();
   return { stars, newBest, firstWin, coins, gift };

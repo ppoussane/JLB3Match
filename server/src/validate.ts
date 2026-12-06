@@ -2,9 +2,10 @@
  * Input checks for request bodies. Each parser returns a clean copy with only the known fields, or throws
  * a 400 `invalid` error whose message says what is wrong.
  */
+import { DIFFICULTIES } from '@game/content/board';
 import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
 import type { PlayerFace, Venue } from '@game/content/types';
-import type { BoardDef, BoardItem, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
+import type { BoardDef, BoardItem, Difficulty, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
 import { invalid, notFound } from './errors';
 
 export type Obj = Record<string, unknown>;
@@ -130,7 +131,8 @@ export function parseHistory(v: unknown, max = 3000): HistoryEntry[] {
       case 'force':
         return { type: h.type, a: pos(h.a, `Action ${i + 1} a`), b: pos(h.b, `Action ${i + 1} b`) };
       case 'smash':
-        return { type: 'smash', a: pos(h.a, `Action ${i + 1} a`) };
+      case 'kick':
+        return { type: h.type, a: pos(h.a, `Action ${i + 1} a`) };
       case 'extraMoves':
         return { type: 'extraMoves', count: int(h.count, `Action ${i + 1} count`, 0, 1000) };
       default:
@@ -313,6 +315,7 @@ export function parseLevelDef(v: unknown): Omit<LevelDef, 'id'> {
   if (l.ballsOnBoard !== undefined && l.ballsOnBoard !== null) def.ballsOnBoard = int(l.ballsOnBoard, 'Footballs on the board', 0, 20);
   const intro = l.intro === undefined || l.intro === null ? '' : str(l.intro, 'Intro', { max: 200 });
   if (intro) def.intro = intro;
+  if (l.difficulty !== undefined && l.difficulty !== null && l.difficulty !== '') def.difficulty = oneOf<Difficulty>(l.difficulty, 'Difficulty', DIFFICULTIES);
   if (l.board !== undefined && l.board !== null) def.board = parseBoard(l.board, rows, cols);
   return def;
 }

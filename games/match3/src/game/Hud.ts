@@ -2,18 +2,12 @@ import Phaser from 'phaser';
 import { type Lineup, tileKey } from '../art/textures';
 import { sfx } from '../audio/sfx';
 import { FONT_BODY, textStyle } from '../config';
-import type { Goal, Hit, LevelDef, RemovedTile, SpeedTimes } from '../core/types';
-import { digits, num, t } from '../i18n';
-import { formatTime, panel } from '../ui/ui';
+import type { Goal, Hit, LevelDef, RemovedTile } from '../core/types';
+import { num, t } from '../i18n';
+import { panel } from '../ui/ui';
 import type { Effects } from './Effects';
 
 const DIAL = { x: 540, y: 272, r: 92 };
-
-/**
- * Clock pill colours, from the best speed reward still within reach down to none: gold while the player is
- * on record pace, blue for the top 10%, green for beating the average, and plain once none is left.
- */
-const CLOCK_COLORS = [0x2a3c6b, 0x1c8a47, 0x1f6fc0, 0xc98a0c];
 
 interface GoalItem {
   icon: Phaser.GameObjects.Image;
@@ -44,12 +38,13 @@ export function goalIcon(goal: Goal, lineup: Lineup, n = 2): [string, number] {
   }
 }
 
-/** Goals (left), moves left with the match clock under them (centre), and score with star progress (right). */
+/**
+ * Goals (left), moves left (centre), and score with star progress (right). There is no clock: how long a player
+ * takes doesn't matter, so nothing hurries them.
+ */
 export class Hud {
   private readonly ring: Phaser.GameObjects.Graphics;
   private readonly movesText: Phaser.GameObjects.Text;
-  private readonly clockPill: Phaser.GameObjects.Graphics;
-  private readonly clockText: Phaser.GameObjects.Text;
   private readonly scoreText: Phaser.GameObjects.Text;
   private readonly starFill: Phaser.GameObjects.Graphics;
   private readonly starIcons: Phaser.GameObjects.Image[] = [];
@@ -61,8 +56,6 @@ export class Hud {
   private lastMoves = Infinity;
   /** Share of the moves dial that is filled in. */
   private dialFill = 1;
-  private lastSecond = -1;
-  private clockTier = -1;
   /** Centre and radius of the moves dial. */
   readonly dial: { x: number; y: number; r: number };
 
@@ -93,7 +86,7 @@ export class Hud {
       this.goals.push({ icon, text, target, left: target, due: target, done: false, baseScale: scale });
     });
 
-    // Moves left on a dial, with the match clock in a pill across its bottom edge.
+    // Moves left on a dial.
     const d = this.dial;
     const face = scene.add.graphics().setDepth(depth);
     face.fillStyle(0x000000, 0.35);
@@ -107,9 +100,6 @@ export class Hud {
     this.ring = scene.add.graphics().setDepth(depth + 1);
     this.movesText = scene.add.text(d.x, d.y - 20, '', textStyle(84)).setOrigin(0.5).setDepth(depth + 2);
     scene.add.text(d.x, d.y + 38, t('MOVES'), label(26)).setOrigin(0.5).setDepth(depth + 2);
-    this.clockPill = scene.add.graphics().setDepth(depth + 3);
-    scene.add.image(d.x - 44, d.y + 104, 'ic-clock').setScale(0.34).setDepth(depth + 4);
-    this.clockText = scene.add.text(d.x + 16, d.y + 104, '', textStyle(36)).setOrigin(0.5).setDepth(depth + 4);
 
     panel(scene, 672, 150 + dy, 372, 250).setDepth(depth);
     scene.add.text(858, 184 + dy, t('SCORE'), label(30)).setOrigin(0.5).setDepth(depth);
@@ -123,7 +113,6 @@ export class Hud {
       this.starIcons.push(scene.add.image(x, 341 + dy, 'ic-star-off').setScale(0.5).setDepth(depth + 2));
     });
     this.setMoves(level.moves, level.moves);
-    this.setClock(0, level.times);
   }
 
   private goalLabel(i: number, remaining: number): string {
@@ -162,26 +151,6 @@ export class Hud {
     this.ring.beginPath();
     this.ring.arc(d.x, d.y, d.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac, false);
     this.ring.strokePath();
-  }
-
-  /** Time taken so far, in a pill coloured by the best speed reward still within reach (see CLOCK_COLORS). */
-  setClock(seconds: number, times: SpeedTimes): void {
-    const s = Math.floor(seconds);
-    if (s !== this.lastSecond) {
-      this.lastSecond = s;
-      this.clockText.setText(digits(formatTime(s)));
-    }
-    const tier = seconds < times.record ? 3 : seconds < times.top10 ? 2 : seconds < times.average ? 1 : 0;
-    if (tier === this.clockTier) return;
-    this.clockTier = tier;
-    const d = this.dial;
-    const g = this.clockPill.clear();
-    g.fillStyle(0x000000, 0.35);
-    g.fillRoundedRect(d.x - 78, d.y + 83, 156, 50, 25);
-    g.fillStyle(CLOCK_COLORS[tier], 1);
-    g.fillRoundedRect(d.x - 78, d.y + 79, 156, 50, 25);
-    g.lineStyle(4, 0xffffff, 0.35);
-    g.strokeRoundedRect(d.x - 76, d.y + 81, 152, 46, 23);
   }
 
   setScore(score: number, duration = 450): void {

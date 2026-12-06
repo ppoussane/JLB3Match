@@ -3,7 +3,7 @@
  * admin panel's level editor.
  */
 import { BUS_WIDTH } from '../core/match3';
-import type { BoardDef, BoardItem, Goal, LevelDef, ObstacleType, Pos } from '../core/types';
+import type { BoardDef, BoardItem, Difficulty, Goal, LevelDef, ObstacleType, Pos } from '../core/types';
 
 export { BUS_WIDTH };
 /** The usual board is 9 x 9; its shape can leave cells out. */
@@ -23,6 +23,9 @@ export const BOARD_SIZES: readonly BoardSize[] = [
 
 /** The smallest and biggest boards that play well on a phone. */
 export const SIZE_LIMITS = { rows: [5, 12], cols: [5, 9] } as const;
+
+/** The difficulty labels a level can have, easiest first. */
+export const DIFFICULTIES: readonly Difficulty[] = ['easy', 'medium', 'hard', 'very hard'];
 
 /** Limits on obstacle strength. */
 export const MAX_HP: Record<ObstacleType, number> = { ice: 2, frozen: 2, stone: 2, bus: 9 };
@@ -199,6 +202,7 @@ export function checkLevel(level: LevelDef): LevelCheck {
     errors.push(`The shape must be ${level.rows} rows of ${level.cols} characters, each '#' or '.'.`);
   if (!Number.isInteger(level.colors) || level.colors < 3 || level.colors > 6) errors.push('Player types must be 3 to 6.');
   if (!Number.isInteger(level.moves) || level.moves < 1) errors.push('Moves must be at least 1.');
+  if (level.difficulty !== undefined && !DIFFICULTIES.includes(level.difficulty)) errors.push(`Unknown difficulty '${level.difficulty}'.`);
 
   const cells = cellsOf(board.shape);
   if (cells.length < 20) errors.push(`The shape has only ${cells.length} cells; it needs at least 20.`);

@@ -195,7 +195,7 @@ describe('runs', () => {
 
   it('verifies a finished run and records the win', async () => {
     const { history } = playLevel(level, seed);
-    const expected = verifyRun({ level, seed, history, claimedSeconds: 25, wallSeconds: 120, times: level.times });
+    const expected = verifyRun({ level, seed, history, claimedSeconds: 25, wallSeconds: 120 });
     expect(expected.ok && expected.won).toBe(true);
     if (!expected.ok) return;
     signedIn(db);

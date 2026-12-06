@@ -648,6 +648,80 @@ function drawIcons(scene: Phaser.Scene): void {
     arrow(s * 0.36, true, '#3ddc6a');
     arrow(s * 0.64, false, '#ff4d5a');
   });
+  icon(scene, 'ic-kick', 120, (ctx, s) => {
+    // A ball struck hard: speed lines behind it.
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 7;
+    for (const [y, len] of [
+      [0.36, 0.3],
+      [0.52, 0.4],
+      [0.68, 0.26],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(s * 0.08, s * y);
+      ctx.lineTo(s * (0.08 + len), s * y);
+      ctx.stroke();
+    }
+    drawFootball(ctx, s * 0.64, s * 0.52, s * 0.3, WHITE_BALL);
+  });
+  icon(scene, 'ic-shop', 120, (ctx, s) => {
+    // A kit bag with a coin on it.
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#ffe066';
+    ctx.beginPath();
+    ctx.arc(s / 2, s * 0.36, s * 0.16, Math.PI, 0);
+    ctx.stroke();
+    roundRectPath(ctx, s * 0.16, s * 0.34, s * 0.68, s * 0.52, 14);
+    const g = ctx.createLinearGradient(0, s * 0.34, 0, s * 0.86);
+    g.addColorStop(0, '#ff8a3a');
+    g.addColorStop(1, '#d9480f');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#7a2500';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(s / 2, s * 0.6, s * 0.14, 0, TAU);
+    ctx.fillStyle = '#ffe066';
+    ctx.fill();
+    ctx.strokeStyle = '#9a5b00';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  });
+  icon(scene, 'ic-seasons', 96, (ctx, s) => {
+    // Four tiles.
+    const g = s * 0.08;
+    const w = (s - 3 * g) / 2;
+    const colors = ['#ffcf3a', '#3ddc6a', '#4fb3ff', '#ff7a8a'];
+    for (let i = 0; i < 4; i++) {
+      roundRectPath(ctx, g + (i % 2) * (w + g), g + Math.floor(i / 2) * (w + g), w, w, 8);
+      ctx.fillStyle = colors[i];
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+      ctx.stroke();
+    }
+  });
+  icon(scene, 'ic-flame', 96, (ctx, s) => {
+    const flame = (scale: number, color: string): void => {
+      ctx.save();
+      ctx.translate(s / 2, s * 0.92);
+      ctx.scale(scale, scale);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-s * 0.36, -s * 0.02, -s * 0.38, -s * 0.42, -s * 0.06, -s * 0.84);
+      ctx.bezierCurveTo(-s * 0.04, -s * 0.56, s * 0.16, -s * 0.58, s * 0.14, -s * 0.36);
+      ctx.bezierCurveTo(s * 0.22, -s * 0.46, s * 0.3, -s * 0.5, s * 0.28, -s * 0.62);
+      ctx.bezierCurveTo(s * 0.44, -s * 0.4, s * 0.38, -s * 0.04, 0, 0);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.restore();
+    };
+    flame(1, '#ff4d1a');
+    flame(0.62, '#ffb02e');
+    flame(0.32, '#fff2a8');
+  });
   icon(scene, 'ic-check', 96, (ctx, s) => {
     ctx.beginPath();
     ctx.arc(s / 2, s / 2, s * 0.42, 0, TAU);
@@ -850,6 +924,10 @@ function drawButtons(scene: Phaser.Scene): void {
   pill('btn-blue', 460, 132, '#7cc4ff', '#1f6fe0');
   pill('btn-red', 460, 132, '#ff8a8a', '#d92a3a');
   pill('btn-navy', 460, 132, '#33497f', '#18264d');
+  // Wide ones for the main button of a screen.
+  pill('btnw-green', 760, 150, '#7cf27c', '#1ea83c');
+  pill('btnw-gold', 760, 150, '#ffe58a', '#f0a500');
+  pill('btnw-blue', 760, 150, '#7cc4ff', '#1f6fe0');
 
   const round = (key: string, size: number, top: string, bottom: string): void => {
     const edge = 10;

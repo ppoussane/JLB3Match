@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BOARD_SIZES, presetsFor } from '@game/content/board';
+import type { TuneResult } from '@game/content/simulate';
 import { PITCH_COLORS, type Venue } from '@game/content/types';
 import { PIECES } from '@game/data/pieces';
 import type { AdminLevel, AdminSeason, AdminStadium } from '@server/admin-api';
@@ -11,6 +12,7 @@ import { useLoad } from '../lib/hooks';
 import { goalText, levelsPerStadium, newLevel } from '../lib/level';
 import { useStadiums } from '../lib/store';
 import { Link, navigate } from '../router';
+import { RandomLevel } from './RandomLevel';
 import { venueText } from './Seasons';
 
 const PIECE_NAMES = PIECES.map((p) => p.name.toLowerCase());
@@ -360,8 +362,22 @@ function NewLevel({ seasonId, onClose }: { seasonId: number; onClose: () => void
       setBusy(null);
     }
   };
+  const createRandom = async ({ level }: TuneResult): Promise<void> => {
+    const { id: _id, ...definition } = level;
+    try {
+      const r = await api.post<{ level: AdminLevel }>(`/seasons/${seasonId}/levels`, { definition });
+      navigate(`levels/${r.level.id}`);
+    } catch (e) {
+      toastError(e);
+    }
+  };
   return (
-    <Modal title="New level: pick a shape" onClose={onClose} wide>
+    <Modal title="New level" onClose={onClose} wide>
+      <section className="random-level-box">
+        <h3>A random level</h3>
+        <RandomLevel onLevel={createRandom} />
+      </section>
+      <h3>Or start from a shape</h3>
       <p className="field-hint">You can change the size and shape and paint cells in the editor afterwards.</p>
       {BOARD_SIZES.map((size) => (
         <section key={size.name} className="shape-size">

@@ -176,7 +176,6 @@ export function publicRoutes(deps: Deps & { google: GoogleAuth | null }): Router
       history: body.history,
       claimedSeconds: body.seconds,
       wallSeconds: (t.getTime() - startedAt.getTime()) / 1000,
-      times: json<SpeedTimes>(run.times),
     });
     const history = JSON.stringify(body.history);
     if (!verdict.ok) {

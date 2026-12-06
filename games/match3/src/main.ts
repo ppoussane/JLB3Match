@@ -11,6 +11,8 @@ import { GameScene } from './scenes/GameScene';
 import { LeaderboardScene } from './scenes/LeaderboardScene';
 import { MapScene } from './scenes/MapScene';
 import { PauseScene } from './scenes/PauseScene';
+import { SeasonsScene } from './scenes/SeasonsScene';
+import { ShopScene } from './scenes/ShopScene';
 import { SquadScene } from './scenes/SquadScene';
 import { TeamScene } from './scenes/TeamScene';
 import { TitleScene } from './scenes/TitleScene';
@@ -40,7 +42,7 @@ async function start(): Promise<void> {
     backgroundColor: '#07142b',
     scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
     input: { activePointers: 2 },
-    scene: [BootScene, TitleScene, TeamScene, AccountScene, MapScene, SquadScene, GameScene, PauseScene, LeaderboardScene],
+    scene: [BootScene, TitleScene, TeamScene, AccountScene, MapScene, SeasonsScene, ShopScene, SquadScene, GameScene, PauseScene, LeaderboardScene],
   });
   // Debug hook for testing in the browser console (dev server only).
   if (import.meta.env.DEV) (window as unknown as { __phaser?: Phaser.Game }).__phaser = game;
