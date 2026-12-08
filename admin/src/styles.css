@@ -1562,6 +1562,15 @@ a.row-title:hover {
   color: var(--red);
 }
 
+.difficulty-rising {
+  color: var(--navy);
+}
+
+.difficulty-tag {
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
 .bot-about {
   display: block;
   font-size: 0.78rem;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BOARD_SIZES, presetsFor } from '@game/content/board';
 import type { TuneResult } from '@game/content/simulate';
 import { PITCH_COLORS, type Venue } from '@game/content/types';
@@ -13,6 +13,7 @@ import { goalText, levelsPerStadium, newLevel } from '../lib/level';
 import { useStadiums } from '../lib/store';
 import { Link, navigate } from '../router';
 import { RandomLevel } from './RandomLevel';
+import { RandomSeason } from './RandomSeason';
 import { venueText } from './Seasons';
 
 const PIECE_NAMES = PIECES.map((p) => p.name.toLowerCase());
@@ -77,7 +78,7 @@ export function SeasonPage({ id }: { id: number }) {
       </PageHeader>
       <div className="two-col">
         <SeasonSettings season={s} stadiums={stadiums ?? []} onSaved={setSeason} />
-        <LevelList season={s} onChange={setSeason} reload={season.reload} />
+        <LevelList season={s} onChange={setSeason} reload={season.reload} onAdded={(level) => season.setData((prev) => ({ ...prev!, levels: [...prev!.levels, level] }))} />
       </div>
     </>
   );
@@ -236,9 +237,11 @@ export function VenueEditor({
   );
 }
 
-function LevelList({ season, onChange, reload }: { season: AdminSeason; onChange: (s: AdminSeason) => void; reload: () => Promise<void> }) {
+function LevelList({ season, onChange, reload, onAdded }: { season: AdminSeason; onChange: (s: AdminSeason) => void; reload: () => Promise<void>; onAdded: (level: AdminLevel) => void }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  const [randomizing, setRandomizing] = useState(false);
+  const randomRunning = useRef(false);
   const levels = season.levels;
   const setLevels = (list: AdminLevel[]): void => onChange({ ...season, levels: list });
 
@@ -296,17 +299,27 @@ function LevelList({ season, onChange, reload }: { season: AdminSeason; onChange
     toast('Level deleted');
   };
 
+  const closeRandom = async (): Promise<void> => {
+    if (randomRunning.current && !(await confirmDialog({ title: 'Stop making levels?', message: 'The levels added so far stay in the season.', confirm: 'Stop', danger: true }))) return;
+    setRandomizing(false);
+  };
+
   return (
     <Card
       title={`Levels (${levels.length})`}
       actions={
-        <Button kind="primary" small onClick={() => setCreating(true)}>
-          New level
-        </Button>
+        <>
+          <Button small onClick={() => setRandomizing(true)}>
+            🎲 Random levels
+          </Button>
+          <Button kind="primary" small onClick={() => setCreating(true)}>
+            New level
+          </Button>
+        </>
       }
     >
       {levels.length === 0 ? (
-        <p className="muted">No levels yet. Add the first one.</p>
+        <p className="muted">No levels yet. Add the first one, or make the whole season at random.</p>
       ) : (
         <div className="list">
           {levels.map((l, i) => (
@@ -320,6 +333,7 @@ function LevelList({ season, onChange, reload }: { season: AdminSeason; onChange
                 <div className="row-meta">
                   <span>{l.definition.goals.map((g) => goalText(g, PIECE_NAMES)).join(' · ') || 'No goals'}</span>
                   <span>{l.definition.moves} moves</span>
+                  {l.definition.difficulty && <span className={`difficulty-tag difficulty-${l.definition.difficulty.replace(' ', '-')}`}>{l.definition.difficulty}</span>}
                   {l.plays > 0 && (
                     <span>
                       {num(l.plays)} plays, {Math.round((l.wins / l.plays) * 100)}% won
@@ -346,6 +360,11 @@ function LevelList({ season, onChange, reload }: { season: AdminSeason; onChange
         </div>
       )}
       {creating && <NewLevel seasonId={season.id} onClose={() => setCreating(false)} />}
+      {randomizing && (
+        <Modal title={`Random levels for ${season.name}`} onClose={closeRandom} wide>
+          <RandomSeason season={season} onAdded={onAdded} onRunning={(r) => (randomRunning.current = r)} onDone={() => setRandomizing(false)} />
+        </Modal>
+      )}
     </Card>
   );
 }

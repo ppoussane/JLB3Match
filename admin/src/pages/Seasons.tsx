@@ -123,7 +123,7 @@ function NewSeason({ onClose }: { onClose: () => void }) {
           void create();
         }}
       >
-        <Field label="Name" hint="You can set the venue, the competition dates and the levels next.">
+        <Field label="Name" hint="You can set the venue, the competition dates and the levels next: one by one, or the whole season at random.">
           <input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} required />
         </Field>
         <div className="modal-actions">

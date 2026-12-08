@@ -1,6 +1,7 @@
 /**
  * Random levels, picked from everything a level can have: the ready-made shapes, obstacles and goals. Used by
- * the admin panel's "Random level" button and for the bonus levels at the end of each built-in season.
+ * the admin panel's "Random level" and "Random levels" (a whole season) buttons, and for the bonus levels in each
+ * built-in season.
  *
  * randomLevel only draws the level; its moves, stars and times are first guesses. tuneLevel (simulate.ts) plays
  * it with simulated players and sets the moves so the level plays at the difficulty asked for.
@@ -30,18 +31,30 @@ export interface RandomLevelOptions {
 }
 
 /**
- * Names and intros random levels get, by kind. Fixed texts, so the game can show them in Persian too (i18n/fa.ts
- * has each one). None is the name of a built-in level.
+ * Names and intros random levels get, by kind: one picked at random. Fixed texts, so the game can show them in
+ * Persian too (i18n/fa.ts has each one). None is the name of a built-in level, and freshName picks another when a
+ * season already has a level with that name.
  */
 export const RANDOM_NAMES: Record<LevelKind, readonly string[]> = {
-  collect: ['Squad Rotation', 'Team Talk', 'Scouting Trip', 'Transfer Window', 'Pre-Season', 'Youth Academy'],
-  balls: ['Through Ball', 'Breakaway', 'One-Two', 'Route One', 'Counter Attack', 'Golden Goal'],
-  score: ['Goal Rush', 'Goal Fest', 'Golden Boot', 'Hat-Trick Hero', 'Big Score', 'Highlights Reel'],
-  ice: ['Winter Break', 'Black Ice', 'Ice Rink', 'Frosty Morning', 'Big Freeze', 'Slippery Pitch'],
-  frozen: ['Cold Feet', 'Deep Freeze', 'Icebreaker', 'Frozen Bench', 'Chilly Night', 'Ice Cold'],
-  stone: ['Brick Wall', 'Rocky Road', 'Hard Tackle', 'Stonewall', 'Rough Pitch', 'Quarry Ground'],
-  bus: ['Rush Hour', 'Last Stop', 'Night Bus', 'Defensive Wall', 'Ten Behind the Ball', 'Traffic Jam'],
+  collect: ['Squad Rotation', 'Team Talk', 'Scouting Trip', 'Transfer Window', 'Pre-Season', 'Youth Academy', 'Training Camp', 'Starting Eleven', 'Warm-Up', 'Line-Up'],
+  balls: ['Through Ball', 'Breakaway', 'One-Two', 'Route One', 'Counter Attack', 'Golden Goal', 'Bicycle Kick', 'Solo Run', 'Header', 'Injury Time'],
+  score: ['Goal Rush', 'Goal Fest', 'Golden Boot', 'Hat-Trick Hero', 'Big Score', 'Highlights Reel', 'Top Scorer', 'Goal of the Season', 'Man of the Match', 'Record Breaker'],
+  ice: ['Winter Break', 'Black Ice', 'Ice Rink', 'Frosty Morning', 'Big Freeze', 'Slippery Pitch', 'Frozen Pitch', 'Blizzard', 'Winter Derby', 'First Frost'],
+  frozen: ['Cold Feet', 'Deep Freeze', 'Icebreaker', 'Frozen Bench', 'Chilly Night', 'Ice Cold', 'Thaw Out', 'Snowed In', 'Frostbite', 'Ice Bath'],
+  stone: ['Brick Wall', 'Rocky Road', 'Hard Tackle', 'Stonewall', 'Rough Pitch', 'Quarry Ground', 'Concrete Defence', 'Rockslide', 'Gravel Pitch', 'Cobbled Street'],
+  bus: ['Rush Hour', 'Last Stop', 'Night Bus', 'Defensive Wall', 'Ten Behind the Ball', 'Traffic Jam', 'Catenaccio', 'Terminal', 'Gridlock', 'Coach Trip'],
 };
+
+/**
+ * The level's name, or another random name for its main goal (its first) when a level it sits with already has
+ * that one. Keeps the name when every name for that goal is taken, or when it isn't a random level's.
+ */
+export function freshName(level: Pick<LevelDef, 'name' | 'goals'>, taken: ReadonlySet<string>, random: () => number = Math.random): string {
+  if (!taken.has(level.name)) return level.name;
+  const kind = level.goals[0]?.type;
+  const free = kind && RANDOM_NAMES[kind]?.includes(level.name) ? RANDOM_NAMES[kind].filter((n) => !taken.has(n)) : [];
+  return free.length ? free[Math.floor(random() * free.length)] : level.name;
+}
 
 export const RANDOM_INTROS: Record<LevelKind, readonly string[]> = {
   collect: ['Collect the players you need', 'Get the whole squad together'],
@@ -112,6 +125,44 @@ export function randomLevel(o: RandomLevelOptions): Omit<LevelDef, 'id'> {
     difficulty: o.difficulty,
     board: { shape: fullShape(rows, cols), items: [] },
   };
+}
+
+/** How a season made at random gets harder: from easy to very hard through the season, or one difficulty for all. */
+export type SeasonDifficulty = 'rising' | Difficulty;
+
+export interface RandomSeasonOptions {
+  /** How many levels. */
+  count: number;
+  seed: number;
+  difficulty: SeasonDifficulty;
+  /** Board size for every level. Default: any, as for one random level. */
+  rows?: number;
+  cols?: number;
+}
+
+/**
+ * What to draw for each level of a season made at random: its difficulty (rising, or the same for all) and its main
+ * goal, picked by the difficulty's odds but never the same as the level before, so the season keeps changing. Each
+ * level is then drawn and tuned on its own (randomTunedLevel). The same options always give the same plan.
+ */
+export function randomSeasonPlan(o: RandomSeasonOptions): RandomLevelOptions[] {
+  const rng = new Rng(mix(o.seed, 5000));
+  const board = o.rows && o.cols ? { rows: o.rows, cols: o.cols } : {};
+  const plan: RandomLevelOptions[] = [];
+  for (let i = 0; i < o.count; i++) {
+    const difficulty = o.difficulty === 'rising' ? risingDifficulty(i, o.count) : o.difficulty;
+    const odds: Partial<Record<LevelKind, number>> = { ...KIND_ODDS[difficulty] };
+    const last = plan[i - 1]?.kind;
+    if (last) delete odds[last];
+    plan.push({ seed: mix(o.seed, i), difficulty, kind: weighted(rng, odds), ...board });
+  }
+  return plan;
+}
+
+/** Level `i` (from 0) of `count` in a season that gets harder: easy for the first 30%, then medium, hard from 60% and very hard from 85%. */
+export function risingDifficulty(i: number, count: number): Difficulty {
+  const at = count > 1 ? i / (count - 1) : 0;
+  return at < 0.3 ? 'easy' : at < 0.6 ? 'medium' : at < 0.85 ? 'hard' : 'very hard';
 }
 
 /** Moves a tuned random level may have: fewer is over too soon, more drags on. */

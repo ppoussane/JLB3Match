@@ -92,6 +92,7 @@ Other commands: `npm test` runs every test (engine, server, admin, Jaddeh's save
 Sign in at `/admin/` with the first admin from `.env` (add more admins and change passwords there).
 
 - **Seasons and levels:** create, order and publish seasons, set where each is played (home stadium or a list of stadiums in order), its pitch colour and its competition dates. Add, duplicate, order and publish levels. Only published levels in published seasons reach the game.
+- **Random levels:** one at a time ("New level"), or a whole season's at once ("Random levels": how many, the difficulty rising through the season or the same for all, the board size). Each is drawn from the shapes, obstacles and goals, then played by simulated players to set its moves for its difficulty. A level gets a name from a fixed list for its main goal (`RANDOM_NAMES` in `games/match3/src/content/generate.ts`, each with its Persian in `i18n/fa.ts`), one no other level of its season has while there are names left.
 - **Level editor:** pick a board size, paint the board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
 - **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded pictures, previewed as the game draws them.
 - **Stadiums:** name, city, capacity, colours, sky and an optional photo, with a live preview.

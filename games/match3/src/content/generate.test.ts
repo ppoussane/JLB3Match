@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkLevel } from './board';
 import { BONUS_LEVELS, withBonusLevels, withoutBonusLevels } from './bonus-levels';
 import { DEFAULT_SEASONS } from './defaults';
-import { DIFFICULTIES, LEVEL_KINDS, RANDOM_MOVES, randomLevel, randomTunedLevel } from './generate';
+import { DIFFICULTIES, LEVEL_KINDS, RANDOM_MOVES, RANDOM_NAMES, freshName, randomLevel, randomSeasonPlan, randomTunedLevel, risingDifficulty } from './generate';
 
 describe('random levels', () => {
   it('always draws a level that passes the checks, of the kind asked for', () => {
@@ -41,6 +41,51 @@ describe('random levels', () => {
     expect(level.moves).toBeLessThanOrEqual(RANDOM_MOVES.max);
     expect(level.stars[0]).toBeLessThan(level.stars[1]);
     expect(level.difficulty).toBe(report.difficulty);
+  });
+});
+
+describe('random seasons', () => {
+  it('get harder level by level, and never have the same main goal twice in a row', () => {
+    const plan = randomSeasonPlan({ count: 15, seed: 5, difficulty: 'rising' });
+    expect(plan).toHaveLength(15);
+    const steps = plan.map((o) => DIFFICULTIES.indexOf(o.difficulty));
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect([plan[0].difficulty, plan[14].difficulty]).toEqual(['easy', 'very hard']);
+    for (let i = 1; i < plan.length; i++) expect(plan[i].kind, `level ${i + 1}`).not.toBe(plan[i - 1].kind);
+    expect(new Set(plan.map((o) => o.seed)).size).toBe(15);
+    expect(randomSeasonPlan({ count: 15, seed: 5, difficulty: 'rising' })).toEqual(plan);
+    expect(randomSeasonPlan({ count: 15, seed: 6, difficulty: 'rising' })).not.toEqual(plan);
+  });
+
+  it('can give every level the same difficulty and board size', () => {
+    const plan = randomSeasonPlan({ count: 6, seed: 9, difficulty: 'hard', rows: 11, cols: 8 });
+    expect(plan.every((o) => o.difficulty === 'hard' && o.rows === 11 && o.cols === 8)).toBe(true);
+  });
+
+  it('spread the difficulties through the season', () => {
+    expect([0, 1, 2, 3].map((i) => risingDifficulty(i, 4))).toEqual(['easy', 'medium', 'hard', 'very hard']);
+    expect(risingDifficulty(0, 1)).toBe('easy');
+    const counts = Object.fromEntries(DIFFICULTIES.map((d) => [d, 0]));
+    for (let i = 0; i < 20; i++) counts[risingDifficulty(i, 20)]++;
+    expect(counts).toEqual({ easy: 6, medium: 6, hard: 5, 'very hard': 3 });
+  });
+
+  it('give each level a name of its own while its goal has names left', () => {
+    const level = { name: RANDOM_NAMES.ice[0], goals: [{ type: 'ice' as const, count: 10 }] };
+    expect(freshName(level, new Set(['Header']))).toBe(RANDOM_NAMES.ice[0]);
+    const other = freshName(level, new Set([RANDOM_NAMES.ice[0]]));
+    expect(RANDOM_NAMES.ice.filter((n) => n !== RANDOM_NAMES.ice[0])).toContain(other);
+    expect(freshName(level, new Set(RANDOM_NAMES.ice))).toBe(RANDOM_NAMES.ice[0]);
+    // A name typed in the editor stays as it is.
+    expect(freshName({ ...level, name: 'My Level' }, new Set(['My Level']))).toBe('My Level');
+  });
+
+  it('have names that are all different, and none a built-in level has', () => {
+    const names = Object.values(RANDOM_NAMES).flat();
+    expect(new Set(names).size).toBe(names.length);
+    const bonus = new Set(BONUS_LEVELS.map((b) => b.level.id));
+    const builtIn = new Set(DEFAULT_SEASONS.flatMap((s) => s.levels.filter((l) => !bonus.has(l.id)).map((l) => l.name)));
+    expect(names.filter((n) => builtIn.has(n))).toEqual([]);
   });
 });
 
