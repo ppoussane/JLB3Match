@@ -2,7 +2,7 @@ import '@fontsource/lilita-one';
 import '@fontsource/fredoka/400.css';
 import '@fontsource/fredoka/600.css';
 import Phaser from 'phaser';
-import { lang } from './i18n';
+import { lang, t } from './i18n';
 import { loadPersianFonts } from './i18n/fonts';
 import { setUpPersianText } from './i18n/phaser';
 import { AccountScene } from './scenes/AccountScene';
@@ -21,6 +21,7 @@ import { layout, measureLayout } from './ui/layout';
 async function start(): Promise<void> {
   // Text and canvas-drawn art use these fonts, so wait for them before drawing anything.
   document.documentElement.lang = lang;
+  document.title = t('Tarkib');
   setUpPersianText();
   try {
     await Promise.all([
@@ -53,5 +54,5 @@ void start();
 // The installed game (Android "Install app", or the Play Store wrapper) can start offline. Production only:
 // a service worker would get in the way of the dev server's live reload.
 if (import.meta.env.PROD && 'serviceWorker' in navigator && window.isSecureContext) {
-  window.addEventListener('load', () => void navigator.serviceWorker.register('/sw.js').catch(() => undefined));
+  window.addEventListener('load', () => void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined));
 }

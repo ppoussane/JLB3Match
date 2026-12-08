@@ -35,7 +35,7 @@ export class TitleScene extends Phaser.Scene {
       this.tweens.add({ targets: img, y: y - rnd.between(30, 70), angle: img.angle + rnd.between(-15, 15), duration: rnd.between(1600, 2600), yoyo: true, repeat: -1, ease: 'Sine.InOut' });
     }
 
-    const logo = this.add.text(GAME_W / 2, 470 + L.top, 'MATCHDAY', textStyle(172, '#ffcf3a', { strokeThickness: 20 })).setOrigin(0.5);
+    const logo = this.add.text(GAME_W / 2, 470 + L.top, t('TARKIB'), textStyle(172, '#ffcf3a', { strokeThickness: 20 })).setOrigin(0.5);
     const grad = logo.context.createLinearGradient(0, 0, 0, logo.height);
     grad.addColorStop(0, '#fff7c2');
     grad.addColorStop(0.5, '#ffcf3a');

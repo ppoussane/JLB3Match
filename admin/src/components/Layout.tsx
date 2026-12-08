@@ -10,14 +10,14 @@ const NAV: { to: string; label: string; icon: string; match: string[] }[] = [
   { to: 'stadiums', label: 'Stadiums', icon: '⌂', match: ['stadiums'] },
   { to: 'users', label: 'Players', icon: '☺', match: ['users'] },
   { to: 'leaderboards', label: 'Leaderboards', icon: '★', match: ['leaderboards'] },
-  { to: 'race', label: 'Road Atlas', icon: '⛰', match: ['race'] },
+  { to: 'race', label: 'Jaddeh', icon: '⛰', match: ['race'] },
   { to: 'admins', label: 'Admins', icon: '⚿', match: ['admins'] },
 ];
 
 /** The games on this server (while only admins can open them, the panel's sign-in opens them too). */
 const GAMES = [
-  { href: '/', label: 'Matchday' },
-  { href: '/race/', label: 'Road Atlas' },
+  { href: '/tarkib/', label: 'Tarkib' },
+  { href: '/jaddeh/', label: 'Jaddeh' },
 ];
 
 export function Layout({ path, me, children }: { path: string; me: AdminInfo; children: ReactNode }) {
@@ -40,7 +40,7 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
             ★
           </span>
           <span>
-            Matchday <small>admin</small>
+            Chareh Games <small>admin</small>
           </span>
           <button type="button" className="nav-toggle" aria-label="Menu" onClick={() => setOpen(!open)}>
             ☰

@@ -21,7 +21,7 @@ export interface Config {
   trustProxy: boolean | number | string;
   /** ADMIN_ONLY: the games and their API are for signed-in admins only (before they open to everyone). */
   adminOnly: boolean;
-  /** Static builds: Matchday at /, Road Atlas at /race/ and the admin panel at /admin/. */
+  /** Static builds: Tarkib (gameDir) at /tarkib/, Jaddeh (raceDir) at /jaddeh/ and the admin panel at /admin/. */
   gameDir: string;
   raceDir: string;
   adminDir: string;

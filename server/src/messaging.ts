@@ -28,7 +28,7 @@ export const SMS_PROVIDERS: Record<string, ((env: NodeJS.ProcessEnv, log: Logger
   log: (_env, log) => async (to, text) => log.info(`SMS to ${to} (not sent: no SMS provider yet): ${text}`),
 };
 
-const SITE = 'Road Atlas & Matchday';
+const SITE = 'Jaddeh & Tarkib';
 
 /** The text message with a code (it works for CODE_MINUTES; the games say so). */
 export const codeText = (code: string): string => `${SITE}: ${code}\nکد ورود: ${code}`;

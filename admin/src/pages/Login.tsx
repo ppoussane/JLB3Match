@@ -31,11 +31,11 @@ export function Login() {
           <span className="brand-ball" aria-hidden>
             ★
           </span>
-          <h1>Matchday</h1>
+          <h1>Chareh Games</h1>
           <p>Admin panel</p>
         </div>
         {nextPage() && <p className="login-note">The games aren't open to everyone yet. Sign in as an admin to play.</p>}
-        <Field label="Username">
+        <Field label="Email or username">
           <input autoFocus autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
         </Field>
         <Field label="Password">

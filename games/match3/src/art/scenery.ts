@@ -182,7 +182,7 @@ export function drawStadium(opts: StadiumDrawOpts): HTMLCanvasElement {
   ctx.fillRect(0, adY, W, 64);
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
-  const boards = [`${crowd.short} FC`, 'MATCHDAY', stadium.name.toUpperCase(), 'MATCHDAY'];
+  const boards = [`${crowd.short} FC`, 'TARKIB', stadium.name.toUpperCase(), 'TARKIB'];
   boards.forEach((text, i) => {
     const x = i * (W / 4);
     const bg = i % 2 === 0 ? (i === 2 ? stadium.accent : crowd.primary) : '#16264d';

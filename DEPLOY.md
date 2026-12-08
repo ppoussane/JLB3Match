@@ -1,8 +1,8 @@
 # Deploying the games
 
-> The live server for chareharch.ir runs everything without Docker: see [deploy/vps/README.md](deploy/vps/README.md) for how it is set up and how to put a new version up.
+> The live server (charehco.ir, on the same VPS as chareharch.ir) runs everything without Docker: see [deploy/vps/README.md](deploy/vps/README.md) for how it is set up and how to put a new version up.
 
-One server runs everything: Matchday at `/`, Road Atlas at `/race/`, the admin panel at `/admin/` and the game server at `/api`, with MySQL 8.4 next to it. Both games share the players' accounts. On its first start the server creates the tables, copies the built-in teams, stadiums, seasons and levels into the empty database, and creates the first admin from `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
+One server runs everything: Tarkib (the match-3) at `/tarkib/`, Jaddeh (the racer) at `/jaddeh/`, the admin panel at `/admin/` and the game server at `/api`, with MySQL 8.4 next to it (`/` opens Tarkib). Both games share the players' accounts. On its first start the server creates the tables, copies the built-in teams, stadiums, seasons and levels into the empty database, and creates the first admin from `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
 
 ## On a VPS with Docker
 
@@ -24,7 +24,7 @@ You need a Linux server with 2 GB of RAM (1 GB works if you add swap) and ports 
    mkdir -p ~/matchday && tar xzf ~/matchday.tgz -C ~/matchday && cd ~/matchday
    ```
 
-   (Or clone it on the server with `git clone --recurse-submodules`: Road Atlas is a separate repository inside it, see the README.)
+   (Or clone it on the server with `git clone --recurse-submodules`: Jaddeh is a separate repository inside it, see the README.)
 
 3. Create the settings file and set real passwords:
 
@@ -51,9 +51,9 @@ You need a Linux server with 2 GB of RAM (1 GB works if you add swap) and ports 
    docker compose logs -f app   # wait for "listening on http://localhost:3000", then Ctrl+C
    ```
 
-6. Open `https://<DOMAIN>/admin`, sign in with the admin from `.env`, and change the password under **Admins**. Matchday is at `https://<DOMAIN>/` and Road Atlas at `https://<DOMAIN>/race/`.
+6. Open `https://<DOMAIN>/admin`, sign in with the admin from `.env`, and change the password under **Admins**. Tarkib is at `https://<DOMAIN>/tarkib/` and Jaddeh at `https://<DOMAIN>/jaddeh/`.
 
-To try it without HTTPS first, skip step 4 and run `docker compose up -d --build`: the games are then at `http://<server-ip>:3000/` and `http://<server-ip>:3000/race/`. Phones can play them in the browser, but can't install them.
+To try it without HTTPS first, skip step 4 and run `docker compose up -d --build`: the games are then at `http://<server-ip>:3000/tarkib/` and `http://<server-ip>:3000/jaddeh/`. Phones can play them in the browser, but can't install them.
 
 ### Other sites on the same server
 
@@ -72,9 +72,9 @@ chareharch.example.com {
 
 ### As an app from Chrome (quickest)
 
-1. On the phone, open `https://<DOMAIN>/` in Chrome and wait for the title screen.
+1. On the phone, open `https://<DOMAIN>/tarkib/` (or `/jaddeh/`) in Chrome and wait for the title screen.
 2. Tap the menu (⋮), then **Install app** (on some phones: **Add to Home screen**, then **Install**).
-3. Matchday appears on the home screen and in the app list. It opens full screen, like any app, and starts even without a connection (signing in and the season tables need one).
+3. The game appears on the home screen and in the app list. It opens full screen, like any app, and starts even without a connection (signing in and the season tables need one).
 
 New versions you deploy arrive the next time the app opens.
 
@@ -131,7 +131,7 @@ docker compose --profile https up -d --build   # without HTTPS: docker compose u
 
 The server applies new database migrations (`server/migrations`) when it starts. Take a backup first.
 
-The update that added Road Atlas brings migration `002_race.sql`: it makes the club optional for accounts (Road Atlas sign-ups pick one later in Matchday) and adds Road Atlas's tables for saves, runs and best distances. Existing accounts and Matchday data stay as they are.
+The update that added Jaddeh brings migration `002_race.sql`: it makes the club optional for accounts (Jaddeh sign-ups pick one later in Tarkib) and adds Jaddeh's tables for saves, runs and best distances. Existing accounts and Tarkib data stay as they are.
 
 The update that added players' levels, coin packs and sign-in codes brings migration `004_race_levels_coins_codes.sql`: an optional email and phone for accounts, the sign-in codes, players' levels with their ratings and buyers, and the coins bought in the app. Nothing existing changes. To send the codes and to sell coins, add to `.env` (see `.env.example`): `SMTP_*` for email, `SMS_PROVIDER` once an SMS vendor is chosen, and `BAZAAR_PACKAGE` with `BAZAAR_API_SECRET` and `MYKET_PACKAGE` with `MYKET_ACCESS_TOKEN` for the two stores. Until then, codes go to the server's log and the stores are off.
 
@@ -162,7 +162,7 @@ Needs Node.js 24 and MySQL 8.4.
 
    ```ini
    [Unit]
-   Description=Matchday
+   Description=Games server (Tarkib and Jaddeh)
    After=network.target mysql.service
 
    [Service]
@@ -176,15 +176,15 @@ Needs Node.js 24 and MySQL 8.4.
    WantedBy=multi-user.target
    ```
 
-   Put Caddy or nginx in front for HTTPS (a Caddyfile line `matchday.example.com { reverse_proxy localhost:3000 }` is enough, and covers Road Atlas at `/race/` too) and set `TRUST_PROXY=1`.
+   Put Caddy or nginx in front for HTTPS (a Caddyfile line `matchday.example.com { reverse_proxy localhost:3000 }` is enough, and covers Jaddeh at `/jaddeh/` too) and set `TRUST_PROXY=1`.
 
 ## Development
 
 ```bash
-npm run dev          # Matchday on http://localhost:5180 (proxies /api to :3000)
-npm run dev:race     # Road Atlas on http://localhost:5199 (proxies /api to :3000)
+npm run dev          # Tarkib on http://localhost:5180 (proxies /api to :3000)
+npm run dev:race     # Jaddeh on http://localhost:5199 (proxies /api to :3000)
 npm run dev:server   # the server on :3000, rebuilt and restarted on changes (needs MySQL and .env)
-npm run dev:memory   # or: the server with accounts and Road Atlas in memory, no MySQL needed
+npm run dev:memory   # or: the server with accounts and Jaddeh in memory, no MySQL needed
 npm run dev:admin    # the admin panel on http://localhost:5181/admin/ (proxies /api to :3000)
 npm test             # all tests
 ```

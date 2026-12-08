@@ -1,20 +1,22 @@
 /*
- * Matchday service worker: lets the installed game start without a connection.
- * - Built files under /assets/ have hashed names and never change: cached on first use.
+ * Tarkib's service worker: lets the installed game start without a connection.
+ * - Built files under assets/ have hashed names and never change: cached on first use.
  * - Uploaded images (/uploads/) never change either: cached on first use.
  * - The game page itself: from the network when online (so new versions arrive at once), the cached copy offline.
- * - The API, the admin panel and Road Atlas (/race/, a separate game on the same server) are never touched.
+ * - Its scope is the game's own folder (/tarkib/ on the server), so the site's home page, Jaddeh and the admin
+ *   panel are never touched, and neither is the API.
  */
-// v2: v1 also answered Road Atlas pages and could keep one of them as Matchday's page.
-const CACHE = 'matchday-v2';
-const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+// v3: the game moved from / to /tarkib/.
+const CACHE = 'matchday-v3';
+const BASE = new URL('./', self.location.href).pathname;
+const SHELL = [BASE, `${BASE}manifest.webmanifest`, `${BASE}icons/icon-192.png`, `${BASE}icons/icon-512.png`];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
-  // Only Matchday's old caches: Road Atlas shares the site and keeps its own (road-atlas-...).
+  // Only this game's old caches: Jaddeh shares the site and keeps its own (road-atlas-...).
   event.waitUntil(
     caches
       .keys()
@@ -24,20 +26,22 @@ self.addEventListener('activate', (event) => {
 });
 
 async function cacheFirst(request) {
-  const cached = await caches.match(request);
+  const cache = await caches.open(CACHE);
+  const cached = await cache.match(request);
   if (cached) return cached;
   const response = await fetch(request);
-  if (response.ok) (await caches.open(CACHE)).put(request, response.clone());
+  if (response.ok) cache.put(request, response.clone());
   return response;
 }
 
 async function networkFirst(request) {
+  const cache = await caches.open(CACHE);
   try {
     const response = await fetch(request);
-    if (response.ok) (await caches.open(CACHE)).put('/', response.clone());
+    if (response.ok && !response.redirected) cache.put(BASE, response.clone());
     return response;
   } catch {
-    return (await caches.match('/')) ?? Response.error();
+    return (await cache.match(BASE)) ?? Response.error();
   }
 }
 
@@ -47,7 +51,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   const p = url.pathname;
-  if (p.startsWith('/api/') || p === '/admin' || p.startsWith('/admin/') || p === '/race' || p.startsWith('/race/')) return;
+  // Pages only come here from inside the scope; the game's pages fetch files from elsewhere on the site too.
   if (request.mode === 'navigate') event.respondWith(networkFirst(request));
-  else if (p.startsWith('/assets/') || p.startsWith('/uploads/') || p.startsWith('/icons/')) event.respondWith(cacheFirst(request));
+  else if (p.startsWith(`${BASE}assets/`) || p.startsWith(`${BASE}icons/`) || p.startsWith('/uploads/')) event.respondWith(cacheFirst(request));
 });

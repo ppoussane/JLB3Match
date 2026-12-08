@@ -1,7 +1,7 @@
 /**
  * The games server: waits for MySQL, migrates, seeds an empty database with Matchday's built-in content
  * (or adds built-in seasons that came later to an older one), creates the first admin, then serves the
- * API, Matchday (/), Road Atlas (/race/) and the admin panel (/admin/).
+ * API, Tarkib (/tarkib/), Jaddeh (/jaddeh/) and the admin panel (/admin/).
  */
 import { mkdir } from 'node:fs/promises';
 import { createApp } from './app';
@@ -53,7 +53,7 @@ async function main(): Promise<void> {
       log.error(`Could not listen on port ${config.port}`, err);
       process.exit(1);
     }
-    log.info(`Games server listening on http://localhost:${config.port} (Matchday at /, Road Atlas at /race/, admin at /admin/)`);
+    log.info(`Games server listening on http://localhost:${config.port} (Tarkib at /tarkib/, Jaddeh at /jaddeh/, admin at /admin/)`);
   });
 
   const timers = [

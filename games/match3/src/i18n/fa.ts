@@ -56,6 +56,10 @@ export const FA: Record<string, string> = {
   'Usernames are 3 to 20 English letters, digits or underscores.': 'نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد.',
   'Enter your username and password.': 'نام کاربری و رمز عبورت را وارد کن.',
 
+  // The game's name: the page title (main.ts) and the title screen's logo (scenes/TitleScene.ts)
+  'Tarkib': 'ترکیب',
+  'TARKIB': 'ترکیب',
+
   // Title screen (scenes/TitleScene.ts)
   'FOOTBALL  MATCH-3': 'پازل سه‌تایی فوتبالی',
   'Change team ›': 'تغییر تیم ›',

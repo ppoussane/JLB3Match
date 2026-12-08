@@ -39,7 +39,7 @@ export function readCookie(header: string | undefined, name: string): string | n
  * What a phone needs to install a game: its manifest, icons and service worker (names and pictures, not the
  * game). Chrome fetches the manifest and icons without cookies, so they can't wait for the admin's.
  */
-const INSTALL_FILES = /^\/(race\/)?(manifest\.webmanifest|sw\.js|icons\/[\w.-]+\.png)$/;
+const INSTALL_FILES = /^\/(tarkib|jaddeh)\/(manifest\.webmanifest|sw\.js|icons\/[\w.-]+\.png)$/;
 
 /** Paths anyone may use while the games are admin-only. */
 const isOpen = (p: string): boolean =>

@@ -18,7 +18,7 @@ GRANT ALL PRIVILEGES ON games.* TO 'games'@'127.0.0.1';
 FLUSH PRIVILEGES;
 SQL
   cat > /srv/games/.env <<ENV
-# Games server: Matchday at /, Road Atlas at /race/, admin panel at /admin/ (https://games.chareharch.ir).
+# Games server: Tarkib at /tarkib/, Jaddeh at /jaddeh/, admin panel at /admin/, behind nginx on https://charehco.ir.
 # The admin login is created on the first start only; change its password in the admin panel (Admins).
 PORT=3000
 DB_HOST=127.0.0.1
@@ -45,7 +45,7 @@ npm ci --omit=dev --workspace=server --include-workspace-root=false --ignore-scr
 
 cat > /etc/systemd/system/games.service <<UNIT
 [Unit]
-Description=Games server (Matchday, Road Atlas, admin panel)
+Description=Games server (Tarkib, Jaddeh, admin panel)
 After=network.target mysql.service
 Wants=mysql.service
 
