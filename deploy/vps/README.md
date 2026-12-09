@@ -93,5 +93,5 @@ Restore a database: `gunzip -c games-2026-11-29.sql.gz | mysql games` (or `chare
 
 ## Still to do
 
-- **charehco.ir's DNS.** On 2026-12-08 the name didn't resolve: its name servers at the registrar were still irandns.com's, which don't answer. Add charehco.ir in ArvanCloud with A records for `@` and `www` pointing at 62.3.42.238 (cloud off), and put the two name servers ArvanCloud gives at the registrar. The certificate then comes by itself (see above).
+- **charehco.ir's certificate.** Since 2026-12-09 charehco.ir's name servers are ArvanCloud's, and its A records for `@` and `www` point at 62.3.42.238, but with ArvanCloud's cloud on. Visitors reach ArvanCloud, which has no certificate for the name: plain HTTP works, HTTPS fails. This server can't get its own certificate while the names show ArvanCloud's addresses. Turn the cloud off on both records, as on chareharch.ir's. Within half an hour cron gets the certificate and turns on HTTPS and the move from games.chareharch.ir (see above).
 - Email for Chareharch (see Settings and passwords).
