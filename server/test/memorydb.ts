@@ -95,6 +95,22 @@ interface MemBest {
   updated_at: Date;
 }
 
+export interface MemChallenge {
+  id: number;
+  challenger_id: number;
+  opponent_id: number;
+  level_id: string;
+  target: number;
+  status: 'pending' | 'active' | 'finished' | 'declined' | 'cancelled' | 'expired';
+  created_at: Date;
+  accepted_at: Date | null;
+  ends_at: Date;
+  finished_at: Date | null;
+  best: number | null;
+  winner_id: number | null;
+  prize: number;
+}
+
 const duplicate = (): Error => Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY', errno: 1062 });
 const p = (params: unknown[], i: number) => params[i];
 
@@ -112,6 +128,13 @@ export function memoryDb() {
   const unlocks: { level_id: number; user_id: number; price: number; created_at: Date }[] = [];
   const purchases: MemPurchase[] = [];
   const wallet: { user_id: number; delta: number; kind: string; ref: string; created_at: Date }[] = [];
+  const challenges: MemChallenge[] = [];
+  const time = (d: unknown) => (d as Date).getTime();
+  const challengeById = (id: unknown) => challenges.find((c) => c.id === id);
+  /** A challenge with its players' names, as challenges.ts selects it. */
+  const challengeRow = (c: MemChallenge) => ({ ...c, challenger_name: userById(c.challenger_id)!.username, opponent_name: userById(c.opponent_id)!.username });
+  const involves = (c: MemChallenge, userId: unknown) => c.challenger_id === userId || c.opponent_id === userId;
+  const open = (c: MemChallenge) => c.status === 'pending' || c.status === 'active';
   const levelById = (id: unknown) => levels.find((l) => l.id === id);
   /** A race_levels row joined with its creator and the viewer's purchase and stars, as userlevels.ts selects it. */
   const levelRow = (l: MemLevel, viewer: number) => {
@@ -480,7 +503,7 @@ export function memoryDb() {
       return { insertId: 0, affectedRows: 1 };
     })
     // ---- Road Atlas bests and leaderboards
-    .on(/^SELECT distance FROM race_bests WHERE user_id = \? AND level_id = \? FOR UPDATE$/, (params) =>
+    .on(/^SELECT distance FROM race_bests WHERE user_id = \? AND level_id = \?( FOR UPDATE)?$/, (params) =>
       bests.filter((b) => b.user_id === p(params, 0) && b.level_id === p(params, 1)).map((b) => ({ distance: b.distance })),
     )
     .on(/^UPDATE race_bests SET distance = \?, car_id = \?, run_id = \?, updated_at = \? WHERE user_id = \? AND level_id = \?$/, (params) => {
@@ -512,7 +535,127 @@ export function memoryDb() {
     )
     .on(/FROM race_bests b JOIN users u ON u.id = b.user_id WHERE b.user_id = \? AND b.level_id = \?$/, (params) =>
       bests.filter((b) => b.user_id === p(params, 0) && b.level_id === p(params, 1)).map(boardRow),
-    );
+    )
+    .on(/^SELECT level_id, distance FROM race_bests WHERE user_id = \? ORDER BY updated_at DESC$/, (params) =>
+      bests
+        .filter((b) => b.user_id === p(params, 0))
+        .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime())
+        .map((b) => ({ level_id: b.level_id, distance: b.distance })),
+    )
+    // ---- challenges between players (challenges.ts, routes/race-challenges.ts)
+    .on(/^INSERT INTO race_challenges \(challenger_id, opponent_id, level_id, target, status, created_at, ends_at\) VALUES \(\?, \?, \?, \?, 'pending', \?, \?\)$/, (params) => {
+      const c: MemChallenge = {
+        id: challenges.length + 1,
+        challenger_id: p(params, 0) as number,
+        opponent_id: p(params, 1) as number,
+        level_id: p(params, 2) as string,
+        target: p(params, 3) as number,
+        status: 'pending',
+        created_at: p(params, 4) as Date,
+        accepted_at: null,
+        ends_at: p(params, 5) as Date,
+        finished_at: null,
+        best: null,
+        winner_id: null,
+        prize: 0,
+      };
+      challenges.push(c);
+      return { insertId: c.id, affectedRows: 1 };
+    })
+    .on(/^SELECT c\.id, c\.challenger_id, .* FROM race_challenges c JOIN users a ON a\.id = c\.challenger_id JOIN users b ON b\.id = c\.opponent_id WHERE c\.id = \?$/, (params) =>
+      challenges.filter((c) => c.id === p(params, 0)).map(challengeRow),
+    )
+    .on(
+      /^SELECT c\.id, c\.challenger_id, .* FROM race_challenges c JOIN users a ON a\.id = c\.challenger_id JOIN users b ON b\.id = c\.opponent_id WHERE \(c\.challenger_id = \? OR c\.opponent_id = \?\) AND \(c\.status IN \('pending', 'active'\) OR c\.finished_at > \?\) ORDER BY c\.id DESC LIMIT 50$/,
+      (params) =>
+        challenges
+          .filter((c) => involves(c, p(params, 0)) && (open(c) || (c.finished_at !== null && c.finished_at.getTime() > time(p(params, 2)))))
+          .sort((a, b) => b.id - a.id)
+          .slice(0, 50)
+          .map(challengeRow),
+    )
+    .on(/^UPDATE race_challenges SET status = 'expired', finished_at = ends_at WHERE status = 'pending' AND ends_at <= \? AND \(challenger_id = \? OR opponent_id = \?\)$/, (params) => {
+      const due = challenges.filter((c) => c.status === 'pending' && c.ends_at.getTime() <= time(p(params, 0)) && involves(c, p(params, 1)));
+      for (const c of due) Object.assign(c, { status: 'expired', finished_at: c.ends_at });
+      return changed(due.length);
+    })
+    .on(/^SELECT id, challenger_id, opponent_id FROM race_challenges WHERE status = 'active' AND ends_at <= \? AND \(challenger_id = \? OR opponent_id = \?\)$/, (params) =>
+      challenges
+        .filter((c) => c.status === 'active' && c.ends_at.getTime() <= time(p(params, 0)) && involves(c, p(params, 1)))
+        .map((c) => ({ id: c.id, challenger_id: c.challenger_id, opponent_id: c.opponent_id })),
+    )
+    .on(/^UPDATE race_challenges SET status = 'finished', winner_id = challenger_id, finished_at = ends_at WHERE id = \? AND status = 'active'$/, (params) => {
+      const c = challengeById(p(params, 0));
+      if (!c || c.status !== 'active') return changed(0);
+      Object.assign(c, { status: 'finished', winner_id: c.challenger_id, finished_at: c.ends_at });
+      return changed(1);
+    })
+    .on(/^UPDATE race_challenges SET status = 'finished', winner_id = opponent_id, finished_at = \?, best = \? WHERE id = \? AND status = 'active'$/, (params) => {
+      const c = challengeById(p(params, 2));
+      if (!c || c.status !== 'active') return changed(0);
+      Object.assign(c, { status: 'finished', winner_id: c.opponent_id, finished_at: p(params, 0), best: p(params, 1) });
+      return changed(1);
+    })
+    .on(/^SELECT COUNT\(\*\) AS n, SUM\(challenger_id = \? OR opponent_id = \?\) AS pair FROM race_challenges WHERE winner_id = \? AND prize > 0 AND finished_at > \?$/, (params) => {
+      const won = challenges.filter((c) => c.winner_id === p(params, 2) && c.prize > 0 && c.finished_at !== null && c.finished_at.getTime() > time(p(params, 3)));
+      return [{ n: won.length, pair: won.length ? won.filter((c) => involves(c, p(params, 0))).length : null }];
+    })
+    .on(/^UPDATE race_challenges SET prize = \? WHERE id = \?$/, (params) => {
+      const c = challengeById(p(params, 1));
+      if (c) c.prize = p(params, 0) as number;
+      return changed(c ? 1 : 0);
+    })
+    .on(/^UPDATE race_challenges SET best = \? WHERE id = \?$/, (params) => {
+      const c = challengeById(p(params, 1));
+      if (c) c.best = p(params, 0) as number;
+      return changed(c ? 1 : 0);
+    })
+    .on(
+      /^SELECT c\.id, c\.challenger_id, a\.username AS challenger_name, c\.target, c\.best FROM race_challenges c JOIN users a ON a\.id = c\.challenger_id WHERE c\.opponent_id = \? AND c\.level_id = \? AND c\.status = 'active' AND c\.accepted_at <= \? AND c\.ends_at > \?$/,
+      (params) =>
+        challenges
+          .filter(
+            (c) =>
+              c.opponent_id === p(params, 0) &&
+              c.level_id === p(params, 1) &&
+              c.status === 'active' &&
+              c.accepted_at !== null &&
+              c.accepted_at.getTime() <= time(p(params, 2)) &&
+              c.ends_at.getTime() > time(p(params, 3)),
+          )
+          .map((c) => ({ id: c.id, challenger_id: c.challenger_id, challenger_name: userById(c.challenger_id)!.username, target: c.target, best: c.best })),
+    )
+    .on(/^SELECT id FROM race_challenges WHERE opponent_id = \? AND level_id = \? AND status = 'active' AND ends_at > \? LIMIT 1$/, (params) =>
+      challenges
+        .filter((c) => c.opponent_id === p(params, 0) && c.level_id === p(params, 1) && c.status === 'active' && c.ends_at.getTime() > time(p(params, 2)))
+        .slice(0, 1)
+        .map((c) => ({ id: c.id })),
+    )
+    .on(
+      /^SELECT id FROM race_challenges WHERE status IN \('pending', 'active'\) AND \(\(challenger_id = \? AND opponent_id = \?\) OR \(challenger_id = \? AND opponent_id = \?\)\) LIMIT 1$/,
+      (params) =>
+        challenges
+          .filter((c) => open(c) && ((c.challenger_id === p(params, 0) && c.opponent_id === p(params, 1)) || (c.challenger_id === p(params, 2) && c.opponent_id === p(params, 3))))
+          .slice(0, 1)
+          .map((c) => ({ id: c.id })),
+    )
+    .on(/^SELECT COUNT\(\*\) AS n FROM race_challenges WHERE challenger_id = \? AND status IN \('pending', 'active'\)$/, (params) => [
+      { n: challenges.filter((c) => c.challenger_id === p(params, 0) && open(c)).length },
+    ])
+    .on(/^UPDATE race_challenges SET status = 'active', accepted_at = \?, ends_at = \? WHERE id = \? AND status = 'pending' AND opponent_id = \?$/, (params) => {
+      const c = challengeById(p(params, 2));
+      if (!c || c.status !== 'pending' || c.opponent_id !== p(params, 3)) return changed(0);
+      Object.assign(c, { status: 'active', accepted_at: p(params, 0), ends_at: p(params, 1) });
+      return changed(1);
+    })
+    .on(/^UPDATE race_challenges SET status = \?, finished_at = \? WHERE id = \? AND status = 'pending' AND (challenger_id|opponent_id) = \?$/, (params) => {
+      const sql = db.calls[db.calls.length - 1].sql;
+      const c = challengeById(p(params, 2));
+      const who = sql.includes('AND challenger_id = ?') ? c?.challenger_id : c?.opponent_id;
+      if (!c || c.status !== 'pending' || who !== p(params, 3)) return changed(0);
+      Object.assign(c, { status: p(params, 0), finished_at: p(params, 1) });
+      return changed(1);
+    });
 
-  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet };
+  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges };
 }

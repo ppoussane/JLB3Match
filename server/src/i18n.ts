@@ -49,6 +49,15 @@ const FA: Readonly<Record<string, string>> = {
   'Pick your club first.': 'اول باشگاهت را انتخاب کن.',
   "That level isn't available.": 'این مرحله در دسترس نیست.',
   "That player isn't here.": 'این بازیکن پیدا نشد.',
+
+  // Challenges between players (routes/race-challenges.ts)
+  "That challenge isn't here.": 'این چالش پیدا نشد.',
+  "There's no player with that name.": 'بازیکنی با این نام نیست.',
+  "You can't challenge yourself.": 'نمی‌شود خودت را به چالش بکشی.',
+  'Drive this level while signed in first: your best there is the distance to beat.': 'اول با حسابت در این مرحله رانندگی کن: رکوردت در آن‌جا فاصله‌ای است که حریف باید از آن جلو بزند.',
+  'You two already have a challenge going. Finish that one first.': 'شما دو نفر همین حالا یک چالش در جریان دارید. اول آن را تمام کنید.',
+  'You have too many challenges going. Wait for some to finish.': 'چالش‌های در جریانت زیاد است. صبر کن چندتایشان تمام شوند.',
+  "This challenge isn't open anymore.": 'این چالش دیگر باز نیست.',
   'Run not found.': 'این دور بازی پیدا نشد.',
   'This run has already been sent.': 'نتیجه‌ی این دور قبلاً فرستاده شده.',
   "These moves don't match this run's board, so the result can't be counted.": 'این حرکت‌ها با صفحه‌ی این دور جور نیست، برای همین نتیجه حساب نمی‌شود.',

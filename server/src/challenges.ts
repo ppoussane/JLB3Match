@@ -1,0 +1,179 @@
+/**
+ * Challenges between Jaddeh players (race_challenges; rules in @race/net/challengeRules). One player dares another to
+ * beat their best on a level. Once the other accepts they have a day, and every run of theirs on that level that the
+ * server counts goes towards it: the first one past the target wins. If none does in time, the challenger wins.
+ * The game pays the winner a fixed prize, a few a day at most.
+ *
+ * Time is settled when a player's challenges are read (settleChallenges), so no job has to watch the clock.
+ */
+import { isUserLevelId, userLevelNumber } from '@race/game/userLevels';
+import { CHALLENGE_PRIZE, CHALLENGE_PRIZES_PER_DAY } from '@race/net/challengeRules';
+import type { RaceChallenge, RaceChallengeStatus, RaceChallengeWin, RaceLevelInfo, RaceSaveResponse } from '@race/net/types';
+import type { Db, Queryable } from './db';
+import { raceLevel } from './race';
+import { findLevel, levelInfo } from './userlevels';
+import { changeCoins } from './wallet';
+
+export const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/** Challenges that ended stay in a player's list this long. */
+const KEEP_ENDED_MS = 7 * DAY_MS;
+
+export interface ChallengeRow {
+  id: number;
+  challenger_id: number;
+  challenger_name: string;
+  opponent_id: number;
+  opponent_name: string;
+  level_id: string;
+  target: number;
+  status: RaceChallengeStatus;
+  created_at: Date;
+  accepted_at: Date | null;
+  ends_at: Date;
+  finished_at: Date | null;
+  best: number | null;
+  winner_id: number | null;
+  prize: number;
+}
+
+const SELECT = `SELECT c.id, c.challenger_id, a.username AS challenger_name, c.opponent_id, b.username AS opponent_name, c.level_id,
+    c.target, c.status, c.created_at, c.accepted_at, c.ends_at, c.finished_at, c.best, c.winner_id, c.prize
+  FROM race_challenges c
+  JOIN users a ON a.id = c.challenger_id
+  JOIN users b ON b.id = c.opponent_id`;
+
+export const findChallenge = (q: Queryable, id: number): Promise<ChallengeRow | undefined> => q.one<ChallengeRow>(`${SELECT} WHERE c.id = ?`, [id]);
+
+/** A player's challenges: those still going, and those that ended in the last week, newest first. */
+export const playerChallenges = (q: Queryable, userId: number, now: Date): Promise<ChallengeRow[]> =>
+  q.rows<ChallengeRow>(
+    `${SELECT}
+      WHERE (c.challenger_id = ? OR c.opponent_id = ?) AND (c.status IN ('pending', 'active') OR c.finished_at > ?)
+      ORDER BY c.id DESC LIMIT 50`,
+    [userId, userId, new Date(now.getTime() - KEEP_ENDED_MS)],
+  );
+
+/**
+ * A level a challenge can be set on: null for one of the game's own, the level as the viewer sees it for a listed
+ * player's level, and undefined for anything else (unknown, hidden or removed, or its maker banned).
+ */
+export async function challengeLevel(q: Queryable, levelId: string, viewerId: number): Promise<RaceLevelInfo | null | undefined> {
+  if (!isUserLevelId(levelId)) return raceLevel(levelId) ? null : undefined;
+  const row = await findLevel(q, userLevelNumber(levelId)!, viewerId);
+  return row && row.status === 'published' && !row.creator_banned ? levelInfo(row, viewerId) : undefined;
+}
+
+const iso = (d: Date | null): string | null => (d ? new Date(d).toISOString() : null);
+
+/** Challenges as the game sees them. Players' levels come with what it takes to drive them (null once removed). */
+export async function challengeInfo(q: Queryable, rows: ChallengeRow[], viewerId: number): Promise<RaceChallenge[]> {
+  const levels = new Map<string, RaceLevelInfo | null>();
+  for (const r of rows) {
+    if (levels.has(r.level_id) || !isUserLevelId(r.level_id)) continue;
+    const row = await findLevel(q, userLevelNumber(r.level_id)!, viewerId);
+    levels.set(r.level_id, row && row.status !== 'removed' && !row.creator_banned ? levelInfo(row, viewerId) : null);
+  }
+  return rows.map((r) => ({
+    id: r.id,
+    levelId: r.level_id,
+    level: levels.get(r.level_id) ?? null,
+    challenger: { id: r.challenger_id, username: r.challenger_name },
+    opponent: { id: r.opponent_id, username: r.opponent_name },
+    target: Number(r.target),
+    status: r.status,
+    createdAt: iso(r.created_at)!,
+    acceptedAt: iso(r.accepted_at),
+    endsAt: iso(r.ends_at)!,
+    finishedAt: iso(r.finished_at),
+    best: r.best === null ? null : Number(r.best),
+    winnerId: r.winner_id,
+    prize: Number(r.prize),
+  }));
+}
+
+/**
+ * Pays the winner the game's prize, unless they already won their prizes for the last 24 hours, or one from this
+ * rival. Returns the winner's save when it paid. Call it in the transaction that ended the challenge.
+ */
+async function payPrize(q: Queryable, id: number, winnerId: number, loserId: number, now: Date): Promise<RaceSaveResponse | null> {
+  const won = await q.one<{ n: number; pair: number | null }>(
+    'SELECT COUNT(*) AS n, SUM(challenger_id = ? OR opponent_id = ?) AS pair FROM race_challenges WHERE winner_id = ? AND prize > 0 AND finished_at > ?',
+    [loserId, loserId, winnerId, new Date(now.getTime() - DAY_MS)],
+  );
+  if (Number(won?.n ?? 0) >= CHALLENGE_PRIZES_PER_DAY || Number(won?.pair ?? 0) > 0) return null;
+  await q.run('UPDATE race_challenges SET prize = ? WHERE id = ?', [CHALLENGE_PRIZE, id]);
+  return changeCoins(q, winnerId, CHALLENGE_PRIZE, 'challenge_prize', `challenge:${id}`, now);
+}
+
+/**
+ * Ends what time has ended in a player's challenges: requests nobody answered lapse, and challenges whose day ran
+ * out go to the challenger, whose distance stood (with the prize).
+ */
+export async function settleChallenges(db: Db, userId: number, now: Date): Promise<void> {
+  await db.run("UPDATE race_challenges SET status = 'expired', finished_at = ends_at WHERE status = 'pending' AND ends_at <= ? AND (challenger_id = ? OR opponent_id = ?)", [
+    now,
+    userId,
+    userId,
+  ]);
+  const over = await db.rows<{ id: number; challenger_id: number; opponent_id: number }>(
+    "SELECT id, challenger_id, opponent_id FROM race_challenges WHERE status = 'active' AND ends_at <= ? AND (challenger_id = ? OR opponent_id = ?)",
+    [now, userId, userId],
+  );
+  for (const c of over) {
+    await db.tx(async (q) => {
+      const done = await q.run("UPDATE race_challenges SET status = 'finished', winner_id = challenger_id, finished_at = ends_at WHERE id = ? AND status = 'active'", [c.id]);
+      if (done.affectedRows === 1) await payPrize(q, c.id, c.challenger_id, c.opponent_id, now);
+    });
+  }
+}
+
+/** Whether a player is taking on a challenge on this level now (then they may drive it without owning it). */
+export async function inChallenge(q: Queryable, userId: number, levelId: string, now: Date): Promise<boolean> {
+  const row = await q.one<{ id: number }>("SELECT id FROM race_challenges WHERE opponent_id = ? AND level_id = ? AND status = 'active' AND ends_at > ? LIMIT 1", [
+    userId,
+    levelId,
+    now,
+  ]);
+  return row !== undefined;
+}
+
+/**
+ * A run the server just counted: it raises the player's best in the challenges they are taking on on its level, and
+ * wins those it beats (paying the prize, if there is one, at once). Only runs that started after accepting and before
+ * the time ran out count. Call it in the run's transaction.
+ */
+export async function challengeRun(
+  q: Queryable,
+  userId: number,
+  levelId: string,
+  distance: number,
+  startedAt: Date,
+  now: Date,
+): Promise<{ wins: RaceChallengeWin[]; save: RaceSaveResponse | null }> {
+  const open = await q.rows<{ id: number; challenger_id: number; challenger_name: string; target: number; best: number | null }>(
+    `SELECT c.id, c.challenger_id, a.username AS challenger_name, c.target, c.best
+       FROM race_challenges c JOIN users a ON a.id = c.challenger_id
+      WHERE c.opponent_id = ? AND c.level_id = ? AND c.status = 'active' AND c.accepted_at <= ? AND c.ends_at > ?`,
+    [userId, levelId, startedAt, startedAt],
+  );
+  const wins: RaceChallengeWin[] = [];
+  let save: RaceSaveResponse | null = null;
+  for (const c of open) {
+    const best = c.best === null ? distance : Math.max(Number(c.best), distance);
+    if (distance > Number(c.target)) {
+      const done = await q.run("UPDATE race_challenges SET status = 'finished', winner_id = opponent_id, finished_at = ?, best = ? WHERE id = ? AND status = 'active'", [
+        now,
+        best,
+        c.id,
+      ]);
+      if (done.affectedRows !== 1) continue;
+      const paid = await payPrize(q, c.id, userId, c.challenger_id, now);
+      if (paid) save = paid;
+      wins.push({ id: c.id, rival: c.challenger_name, prize: paid ? CHALLENGE_PRIZE : 0 });
+    } else if (c.best === null || distance > Number(c.best)) {
+      await q.run('UPDATE race_challenges SET best = ? WHERE id = ?', [best, c.id]);
+    }
+  }
+  return { wins, save };
+}

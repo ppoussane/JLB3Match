@@ -8,6 +8,7 @@ import { cleanProgress, MAX_DISTANCE } from '@race/net/progress';
 import type { RaceEndReason, RacePerks, RaceRunResult, RaceRunStarted, RaceSaveResponse } from '@race/net/types';
 import type { Deps } from '../app';
 import { findAdminSession, userAuth } from '../auth';
+import { challengeRun, inChallenge } from '../challenges';
 import type { Queryable } from '../db';
 import { HttpError, conflict, invalid, isDuplicateKey } from '../errors';
 import { ADMIN_COOKIE, readCookie } from '../gate';
@@ -17,6 +18,7 @@ import { ADMIN_TEST_COINS, maxRunDistance, raceBoard, raceCar, raceLevel, raceRa
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { canDrive, findLevel } from '../userlevels';
 import { int, obj, routeId, str } from '../validate';
+import { raceChallengeRoutes } from './race-challenges';
 import { raceCreatorRoutes, raceLevelRoutes } from './race-levels';
 import { raceStoreRoutes } from './race-store';
 
@@ -28,7 +30,8 @@ export const raceLimits = {
 /** Runs nobody finished are deleted after this long (see index.ts). */
 export const STALE_RUN_MS = 2 * 24 * 3600 * 1000;
 
-const REASONS: readonly RaceEndReason[] = ['fuel', 'wreck', 'flip'];
+/** quit: Save and quit in the pause menu (the run counts as far as it got). */
+const REASONS: readonly RaceEndReason[] = ['fuel', 'wreck', 'flip', 'quit'];
 
 interface SaveRow {
   progress: unknown;
@@ -74,6 +77,7 @@ export function raceRoutes(deps: Deps): Router {
 
   r.use('/levels', raceLevelRoutes(deps));
   r.use('/creators', raceCreatorRoutes(deps));
+  r.use('/challenges', raceChallengeRoutes(deps));
   r.use(raceStoreRoutes(deps));
 
   r.get('/save', signedIn, async (req, res) => {
@@ -115,9 +119,10 @@ export function raceRoutes(deps: Deps): Router {
     const carId = str(body.carId, 'carId', { min: 1, max: 40 });
     const car = raceCar(carId);
     if (isUserLevelId(levelId)) {
-      // A player's level: its creator and the players who bought it may drive it.
+      // A player's level: its creator and the players who bought it may drive it, and whoever is taking on a challenge there.
       const level = await findLevel(db, userLevelNumber(levelId)!, u.id);
-      if (!level || !canDrive(level, u.id)) throw new HttpError(404, 'level_not_found', "That level isn't available.");
+      const open = !!level && level.status !== 'removed' && !level.creator_banned;
+      if (!open || !(canDrive(level, u.id) || (await inChallenge(db, u.id, levelId, now())))) throw new HttpError(404, 'level_not_found', "That level isn't available.");
       if (car) await db.run('UPDATE race_levels SET plays = plays + 1 WHERE id = ?', [level.id]);
     } else if (!raceLevel(levelId)) {
       throw new HttpError(404, 'level_not_found', "That level isn't available.");
@@ -192,7 +197,10 @@ export function raceRoutes(deps: Deps): Router {
         ]);
       }
       const best = Math.max(before, distance);
-      return { best, newBest, rank: best > 0 ? await raceRank(q, run.level_id, best) : null };
+      const rank = best > 0 ? await raceRank(q, run.level_id, best) : null;
+      // Challenges the player is taking on here: this run may beat one.
+      const { wins, save } = await challengeRun(q, u.id, run.level_id, distance, new Date(run.started_at), t);
+      return { best, newBest, rank, ...(wins.length > 0 ? { challenges: wins } : {}), ...(save ? { save } : {}) };
     });
     res.json(result);
   });
