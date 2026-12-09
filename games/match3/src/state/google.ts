@@ -35,15 +35,23 @@ const SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 /** Google's script once it has run (or a test's stand-in for it). */
 const oauth2 = (): GoogleOAuth2 | undefined => (window as { google?: { accounts?: { oauth2?: GoogleOAuth2 } } }).google?.accounts?.oauth2;
 
-let options: Promise<string | null> | null = null;
+/** The ways to sign in the server offers besides email and password. */
+export interface SignInOptions {
+  /** Its OAuth client id for Google, or null: no Google sign-in. */
+  google: string | null;
+  /** Codes by text message. */
+  sms: boolean;
+}
 
-/** The server's OAuth client id for Google, asked once per page load. null: no Google sign-in (or no answer: asked again next time). */
-export function googleClientId(): Promise<string | null> {
+let options: Promise<SignInOptions> | null = null;
+
+/** The server's other ways to sign in, asked once per page load (with no answer: none, and asked again next time). */
+export function signInOptions(): Promise<SignInOptions> {
   options ??= api.authOptions().then(
-    (o) => (typeof o?.googleClientId === 'string' && o.googleClientId ? o.googleClientId : null),
+    (o) => ({ google: typeof o?.googleClientId === 'string' && o.googleClientId ? o.googleClientId : null, sms: o?.sms === true }),
     () => {
       options = null;
-      return null;
+      return { google: null, sms: false };
     },
   );
   return options;

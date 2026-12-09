@@ -129,14 +129,77 @@ describe('accounts', () => {
     expect((session.params[4] as Date).getTime() - NOW.getTime()).toBe(90 * 864e5);
   });
 
-  it('makes no new accounts with a password, and says so in the game\'s language', async () => {
-    const res = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1', teamId: 3 });
-    expect(res.status).toBe(410);
-    // This server has no Google sign-in, so the message doesn't offer it (google.test.ts has one that does).
-    expect(await read(res)).toEqual({ error: 'signup_closed', message: 'Sign-ups with a password have closed: use your mobile number.' });
-    const fa = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1' }, { 'accept-language': 'fa' });
-    expect((await read(fa)).message).toBe('ثبت‌نام با رمز عبور بسته شده؛ با شماره موبایلت وارد شو.');
+  it('signs in with an email address, in any case, and not to accounts that have no password', async () => {
+    const hash = await hashPassword('secret12');
+    db.on(/FROM users WHERE email = \?/, (params) =>
+      params[0] === 'kim@example.com' ? [{ id: 42, username: 'Kim_9', password_hash: hash, team_id: 3, banned: 0, created_at: NOW }] : [],
+    )
+      .on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 })
+      .on(/^UPDATE users SET last_seen_at/, { insertId: 0, affectedRows: 1 });
+    const res = await call('POST', '/api/auth/login', { login: ' Kim@Example.com ', password: 'secret12' });
+    expect(res.status).toBe(200);
+    expect((await read<AuthResponse>(res)).user.id).toBe(42);
+    expect((await call('POST', '/api/auth/login', { login: 'kim@example.com', password: 'secret13' })).status).toBe(401);
+
+    // An account made with a texted code or Google has no password to sign in with.
+    db = new FakeDb().on(/FROM users WHERE email = \?/, [{ id: 43, username: 'Code_9', password_hash: '', team_id: null, banned: 0, created_at: NOW }]);
+    const none = await call('POST', '/api/auth/login', { login: 'code@example.com', password: '' }, { 'accept-language': 'fa' });
+    expect(none.status).toBe(400);
+    const empty = await call('POST', '/api/auth/login', { login: 'code@example.com', password: 'anything' }, { 'accept-language': 'fa' });
+    expect(empty.status).toBe(401);
+    expect((await read(empty)).message).toBe('ایمیل یا رمز عبور اشتباه است.');
+  });
+
+  it('makes an account with an email address and a password, keeping only a hash of the password', async () => {
+    db.on(/FROM users WHERE (email|username) = \?/, [])
+      .on(/^INSERT INTO users/, { insertId: 51, affectedRows: 1 })
+      .on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 });
+    const res = await call('POST', '/api/auth/register', { email: ' Kim@Example.COM', username: 'Kim_9', password: 'secret12' });
+    expect(res.status).toBe(201);
+    const body = await read<AuthResponse>(res);
+    expect(body.user).toEqual({ id: 51, username: 'Kim_9', teamId: null, createdAt: NOW.toISOString() });
+    const insert = db.sqlMatching(/^INSERT INTO users/)[0];
+    expect(insert.sql).toContain('(username, password_hash, email, team_id, created_at, last_seen_at)');
+    const [username, hash, email] = insert.params as string[];
+    expect([username, email]).toEqual(['Kim_9', 'kim@example.com']);
+    expect(hash).toMatch(/^scrypt\$/);
+    expect(hash).not.toContain('secret12');
+  });
+
+  it('says which of the email address and the username is taken, and checks the form, in the game\'s language', async () => {
+    db.on(/FROM users WHERE email = \?/, [{ id: 1, username: 'Someone', team_id: null, banned: 0, created_at: NOW }]);
+    const email = await call('POST', '/api/auth/register', { email: 'kim@example.com', username: 'Kim_9', password: 'secret12' });
+    expect(email.status).toBe(409);
+    expect(await read(email)).toEqual({ error: 'email_taken', message: 'That email address already has an account. Sign in with it.' });
+
+    db = new FakeDb().on(/FROM users WHERE email = \?/, []).on(/FROM users WHERE username = \?/, [{ id: 1, username: 'kim_9', password_hash: '', team_id: null, banned: 0, created_at: NOW }]);
+    const name = await call('POST', '/api/auth/register', { email: 'kim@example.com', username: 'Kim_9', password: 'secret12' }, { 'accept-language': 'fa' });
+    expect(name.status).toBe(409);
+    expect(await read(name)).toEqual({ error: 'username_taken', message: 'این نام کاربری قبلاً گرفته شده. یکی دیگر امتحان کن.' });
+
+    // Taken a moment ago, between the check and the insert.
+    db = new FakeDb()
+      .on(/FROM users WHERE (email|username) = \?/, [])
+      .on(/^INSERT INTO users/, () => Promise.reject(Object.assign(new Error("Duplicate entry 'kim@example.com' for key 'users.uq_users_email'"), { code: 'ER_DUP_ENTRY', errno: 1062 })));
+    expect((await read(await call('POST', '/api/auth/register', { email: 'kim@example.com', username: 'Kim_9', password: 'secret12' }))).error).toBe('email_taken');
+
+    db = new FakeDb();
+    const bad = async (body: unknown) => read(await call('POST', '/api/auth/register', body, { 'accept-language': 'fa' }));
+    expect((await bad({ email: 'kim@example', username: 'Kim_9', password: 'secret12' })).message).toBe('یک ایمیل درست وارد کن.');
+    expect((await bad({ email: 'kim@example.com', username: 'K', password: 'secret12' })).message).toBe('نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد.');
+    expect((await bad({ email: 'kim@example.com', username: 'Kim_9', password: 'short' })).message).toBe('رمز عبور باید دست‌کم ۸ حرف باشد.');
     expect(db.sqlMatching(/^INSERT INTO users/)).toHaveLength(0);
+  });
+
+  it('keeps codes by text message off unless SMS_SIGN_IN is on, and tells the games', async () => {
+    expect(await read(await call('GET', '/api/auth/options'))).toEqual({ googleClientId: null, sms: false });
+    const code = await call('POST', '/api/auth/code', { channel: 'sms', to: '09121234567' });
+    expect(code.status).toBe(403);
+    expect(await read(code)).toEqual({ error: 'sms_off', message: 'Signing in by text message is off for now. Use your email and password.' });
+    const verify = await call('POST', '/api/auth/verify', { channel: 'sms', to: '09121234567', code: '123456', challenge: 'x'.repeat(24) }, { 'accept-language': 'fa' });
+    expect(verify.status).toBe(403);
+    expect((await read(verify)).message).toBe('ورود با پیامک فعلاً خاموش است. با ایمیل و رمز عبورت وارد شو.');
+    expect(db.calls).toHaveLength(0);
   });
 
   it('refuses wrong passwords and banned players', async () => {

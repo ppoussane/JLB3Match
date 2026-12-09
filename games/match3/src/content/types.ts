@@ -135,7 +135,11 @@ export type Status = 'draft' | 'published';
 // GET  /api/health                         -> { ok: true }
 // GET  /api/content                        -> Content
 // GET  /api/auth/options                   -> AuthOptions      (the ways to sign in this server offers)
-// POST /api/auth/code      CodeRequest     -> CodeSent         (texts a one-time code; 429 rate_limited)
+// POST /api/auth/register  RegisterRequest -> AuthResponse     (a new account with an email and a password: 201;
+//                                                              409 email_taken / username_taken, 400 invalid)
+// POST /api/auth/login     LoginRequest    -> AuthResponse     (email or username and password; 401 bad_credentials)
+// POST /api/auth/code      CodeRequest     -> CodeSent         (texts a one-time code; 429 rate_limited; 403 sms_off
+//                                                              while SMS_SIGN_IN is off, as for /verify)
 // POST /api/auth/verify    VerifyRequest   -> AuthResponse     (signs in, or signs up with `username`: 201; 401 bad_code /
 //                                                              code_expired, 409 username_required / username_taken)
 // POST /api/auth/google    GoogleSignIn    -> AuthResponse     (signs in with Google, or signs up: 201; 409 username_required:
@@ -143,8 +147,6 @@ export type Status = 'draft' | 'published';
 //                                                              401 google_rejected / google_expired, 403 google_unverified /
 //                                                              banned, 400 invalid, 429 rate_limited, 502 google_unreachable,
 //                                                              503 google_unavailable)
-// POST /api/auth/login     LoginRequest    -> AuthResponse     (accounts made with a password before codes; 401 bad_credentials)
-// POST /api/auth/register                  -> 410 signup_closed (new accounts come from a texted code or Google)
 // POST /api/auth/logout                    -> { ok: true }
 // GET  /api/me                             -> MeResponse
 // PUT  /api/me             { teamId }      -> { user: UserInfo }
@@ -159,15 +161,29 @@ export interface ApiError {
   message: string;
 }
 
+/** Signing in with a password. Games from before email sign-in send `username` instead of `login`. */
 export interface LoginRequest {
-  username: string;
+  /** The account's email address, or the username of an account made before emails. */
+  login: string;
   password: string;
 }
 
-/** Which ways to sign in the server offers (GET /api/auth/options). Texted codes are always there. */
+/** A new account. Nothing checks the email address yet, and a forgotten password can't be reset yet. */
+export interface RegisterRequest {
+  email: string;
+  /** 3 to 20 English letters, digits or underscores: shown on the tables. */
+  username: string;
+  /** 8 characters at least. */
+  password: string;
+  teamId?: number | null;
+}
+
+/** Which ways to sign in the server offers (GET /api/auth/options). Email and password are always there. */
 export interface AuthOptions {
   /** The OAuth client id for "Continue with Google" (Google Identity Services), or null while it isn't set up. */
   googleClientId: string | null;
+  /** Whether codes by text message are on (SMS_SIGN_IN on the server). */
+  sms: boolean;
 }
 
 /** Signing up and in without a password: a code texted to an Iranian mobile number. */

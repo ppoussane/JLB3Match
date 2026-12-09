@@ -190,6 +190,18 @@ export function memoryDb() {
     .on(/^SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = \?$/, (params) =>
       users.filter((u) => u.username.toLowerCase() === String(p(params, 0)).toLowerCase()).map((u) => ({ ...u })),
     )
+    .on(/^SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE email = \?$/, (params) =>
+      users.filter((u) => u.email === p(params, 0)).map((u) => ({ ...u })),
+    )
+    // Accounts made with an email address and a password.
+    .on(/^INSERT INTO users \(username, password_hash, email, team_id, created_at, last_seen_at\) VALUES \(\?, \?, \?, \?, \?, \?\)$/, (params) => {
+      const [username, hash, email, teamId, created, seen] = params as [string, string, string, number | null, Date, Date];
+      if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) throw duplicate();
+      if (users.some((u) => u.email === email)) throw Object.assign(duplicate(), { message: `Duplicate entry '${email}' for key 'users.uq_users_email'` });
+      const user: MemUser = { id: users.length + 1, username, password_hash: hash, email, phone: null, google_id: null, team_id: teamId, banned: 0, created_at: created, last_seen_at: seen };
+      users.push(user);
+      return { insertId: user.id, affectedRows: 1 };
+    })
     .on(/^SELECT id, username, banned, created_at FROM users WHERE id = \?$/, (params) => users.filter((u) => u.id === p(params, 0)).map((u) => ({ ...u })))
     .on(/^UPDATE users SET last_seen_at = \? WHERE id = \?$/, (params) => {
       const u = userById(p(params, 1));
@@ -283,7 +295,7 @@ export function memoryDb() {
       if (c) c.used_at = p(params, 0) as Date;
       return changed(c ? 1 : 0);
     })
-    .on(/^SELECT id, username, team_id, banned, created_at(, google_id)? FROM users WHERE (phone|email|google_id) = \?$/, (params) => {
+    .on(/^SELECT id, username, team_id, banned, created_at(, google_id, password_hash)? FROM users WHERE (phone|email|google_id) = \?$/, (params) => {
       const column = /WHERE (\w+)/.exec(db.calls[db.calls.length - 1].sql)![1] as 'phone' | 'email' | 'google_id';
       return users.filter((u) => u[column] === p(params, 0)).map((u) => ({ ...u, google_id: u.google_id ?? null }));
     })

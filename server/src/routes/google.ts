@@ -3,7 +3,8 @@
  * (GET /api/auth/options); see the contract in @game/content/types.
  *
  * A Google account signs in to the account it made. Failing that, it signs in to the account with its email
- * address, if that account has no Google account yet, and joins it. A new account picks a username first: the
+ * address, if that account has no Google account yet, and joins it; but not an account made with a password,
+ * whose address nobody has checked (it might be someone else's, waiting for the owner's Google account). A new account picks a username first: the
  * popup's code works only once, so the player gets a ticket to send with the name.
  */
 import { randomBytes } from 'node:crypto';
@@ -33,6 +34,7 @@ interface UserRow {
   banned: number;
   created_at: Date;
   google_id?: string | null;
+  password_hash?: string;
 }
 
 /** New Google accounts waiting for a username, by ticket. Kept in memory: after a restart, the player signs in with Google again. */
@@ -66,7 +68,7 @@ export function googleRoutes(deps: Deps & { google: GoogleAuth | null }): Router
   const tickets = new Tickets();
 
   r.get('/options', (_req, res) => {
-    const out: AuthOptions = { googleClientId: google?.clientId ?? null };
+    const out: AuthOptions = { googleClientId: google?.clientId ?? null, sms: deps.config.smsSignIn };
     res.setHeader('Cache-Control', 'no-cache');
     res.json(out);
   });
@@ -88,9 +90,10 @@ export function googleRoutes(deps: Deps & { google: GoogleAuth | null }): Router
 
     let user = await db.one<UserRow>('SELECT id, username, team_id, banned, created_at FROM users WHERE google_id = ?', [who.sub]);
     if (!user) {
-      const byEmail = await db.one<UserRow>('SELECT id, username, team_id, banned, created_at, google_id FROM users WHERE email = ?', [who.email]);
+      const byEmail = await db.one<UserRow>('SELECT id, username, team_id, banned, created_at, google_id, password_hash FROM users WHERE email = ?', [who.email]);
       // Another Google account had this address before (addresses can move between Google accounts).
       if (byEmail?.google_id) throw new HttpError(409, 'email_taken', "That Google account's email address belongs to another account.");
+      if (byEmail?.password_hash) throw new HttpError(409, 'email_taken', 'That email address has an account with a password. Sign in with your email and password.');
       if (byEmail && !byEmail.banned) await db.run('UPDATE users SET google_id = ? WHERE id = ? AND google_id IS NULL', [who.sub, byEmail.id]);
       user = byEmail;
     }

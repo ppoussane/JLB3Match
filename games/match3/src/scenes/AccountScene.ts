@@ -88,14 +88,16 @@ export class AccountScene extends Phaser.Scene {
     this.add
       .text(GAME_W / 2, crest.y + 74, t('New accounts play for {club}', { club: team.name }), textStyle(36, '#ffffff', { font: FONT_BODY, strokeThickness: 5 }))
       .setOrigin(0.5);
+    // Up here with the club, so a tall form (making an account) doesn't cover it.
     const change = this.add
-      .text(GAME_W / 2, 1640 + L.bottom, t('Pick a different club ›'), textStyle(36, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0 }))
+      .text(GAME_W / 2, crest.y + 132, t('Pick a different club ›'), textStyle(34, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0 }))
       .setOrigin(0.5)
       .setInteractive({ useHandCursor: true });
     change.on('pointerup', () => goTo(this, 'Team', { back: 'Account' }));
 
     this.form = showSignInForm({
       at: (1060 + L.mid) / L.H,
+      minTop: (change.y + 50) / L.H,
       onSignedIn: async (res) => {
         setAccount(res);
         // A new account (or one made in Road Atlas) gets the club picked on this device.

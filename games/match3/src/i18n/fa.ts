@@ -44,7 +44,6 @@ export const FA: Record<string, string> = {
   'Send a new code': 'ارسال دوباره‌ی کد',
   'New here? The code makes your account. No password to remember.': 'تازه آمده‌ای؟ با همین کد حسابت ساخته می‌شود و رمزی لازم نیست.',
   'Sign in with your mobile number': 'ورود با شماره موبایل',
-  'Made your account with a password? Sign in with it': 'حسابت را با رمز عبور ساخته‌ای؟ با همان وارد شو',
   'or': 'یا',
   'Continue with Google': 'ادامه با Google',
   'New account with Google: {email}': 'حساب تازه با Google: {email}',
@@ -54,7 +53,14 @@ export const FA: Record<string, string> = {
   'Enter your mobile number, like 0912 345 6789.': 'شماره موبایلت را درست وارد کن، مثل ۰۹۱۲ ۳۴۵ ۶۷۸۹.',
   'Enter the 6-digit code.': 'کد ۶ رقمی را وارد کن.',
   'Usernames are 3 to 20 English letters, digits or underscores.': 'نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد.',
-  'Enter your username and password.': 'نام کاربری و رمز عبورت را وارد کن.',
+  'Email': 'ایمیل',
+  'New here? Create an account': 'تازه آمده‌ای؟ حساب بساز',
+  'Have an account? Sign in': 'حساب داری؟ وارد شو',
+  'Sign in with your email': 'ورود با ایمیل',
+  'Enter your email and password.': 'ایمیل و رمز عبورت را وارد کن.',
+  'Enter a valid email address.': 'یک ایمیل درست وارد کن.',
+  'Passwords need at least {n} characters.': 'رمز عبور باید دست‌کم {n} حرف باشد.',
+  "At least {n} characters. Keep it safe: it can't be reset yet.": 'دست‌کم {n} حرف. خوب نگهش دار؛ فعلاً راهی برای بازیابی‌اش نیست.',
 
   // The game's name: the page title (main.ts) and the title screen's logo (scenes/TitleScene.ts)
   'Tarkib': 'ترکیب',

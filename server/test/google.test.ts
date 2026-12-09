@@ -14,7 +14,7 @@ import { googleLimits } from '../src/routes/google';
 import { memoryDb } from './memorydb';
 
 const CLIENT_ID = '1234-test.apps.googleusercontent.com';
-const config = loadConfig({ GAME_DIR: '/nonexistent', RACE_DIR: '/nonexistent', ADMIN_DIR: '/nonexistent', UPLOAD_DIR: '/tmp/race-test-uploads' });
+const config = loadConfig({ GAME_DIR: '/nonexistent', RACE_DIR: '/nonexistent', ADMIN_DIR: '/nonexistent', UPLOAD_DIR: '/tmp/race-test-uploads', SMS_SIGN_IN: '1' });
 let mem = memoryDb();
 let clock = new Date('2026-12-06T12:00:00.000Z');
 
@@ -93,8 +93,8 @@ async function call<T = Record<string, unknown>>(
 
 describe('signing in with Google', () => {
   it('tell the games whether it is set up', async () => {
-    expect((await call<AuthOptions>('GET', '/api/auth/options')).body).toEqual({ googleClientId: CLIENT_ID });
-    expect((await call<AuthOptions>('GET', '/api/auth/options', undefined, { server: without })).body).toEqual({ googleClientId: null });
+    expect((await call<AuthOptions>('GET', '/api/auth/options')).body).toEqual({ googleClientId: CLIENT_ID, sms: true });
+    expect((await call<AuthOptions>('GET', '/api/auth/options', undefined, { server: without })).body).toEqual({ googleClientId: null, sms: true });
     const off = await call('POST', '/api/auth/google', { code: 'any-code-at-all' }, { server: without });
     expect(off.status).toBe(503);
     expect(off.body.error).toBe('google_unavailable');
@@ -105,10 +105,6 @@ describe('signing in with Google', () => {
     expect((await call('POST', '/api/auth/code', abroad)).body.message).toBe('Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.');
     expect((await call('POST', '/api/auth/code', abroad, { server: without })).body.message).toBe('Codes by text message go to Iranian mobile numbers only.');
     expect((await call('POST', '/api/auth/code', abroad, { server: without, lang: 'fa' })).body.message).toBe('کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود.');
-
-    const signUp = { username: 'Kim_9', password: 'secret1' };
-    expect((await call('POST', '/api/auth/register', signUp)).body.message).toBe('Sign-ups with a password have closed: use your mobile number or Google.');
-    expect((await call('POST', '/api/auth/register', signUp, { server: without })).body.message).toBe('Sign-ups with a password have closed: use your mobile number.');
 
     const home = { channel: 'sms', to: '09121234567' };
     const out = await call('POST', '/api/auth/code', home, { server: textsOut });
@@ -170,6 +166,19 @@ describe('signing in with Google', () => {
     const other = await call('POST', '/api/auth/google', { code: 'code-other-1234' });
     expect(other.status).toBe(409);
     expect(other.body.error).toBe('email_taken');
+  });
+
+  it('leave an account made with a password alone: nobody has checked its address', async () => {
+    const made = await call<AuthResponse>('POST', '/api/auth/register', { email: 'Victim@Gmail.com', username: 'early_bird', password: 'secret12' });
+    expect(made.status).toBe(201);
+    accounts.set('code-victim-1234', { sub: '5005', email: 'victim@gmail.com' });
+    const google = await call('POST', '/api/auth/google', { code: 'code-victim-1234' });
+    expect(google.status).toBe(409);
+    expect(google.body).toEqual({ error: 'email_taken', message: 'That email address has an account with a password. Sign in with your email and password.' });
+    expect(mem.users[0]).toMatchObject({ username: 'early_bird', email: 'victim@gmail.com', google_id: null });
+    // Its owner signs in with the password, by email or username.
+    expect((await call('POST', '/api/auth/login', { login: 'victim@gmail.com', password: 'secret12' })).status).toBe(200);
+    expect((await call('POST', '/api/auth/login', { username: 'Early_Bird', password: 'secret12' })).status).toBe(200);
   });
 
   it("keep suspended players out, and pass on Google's answer", async () => {

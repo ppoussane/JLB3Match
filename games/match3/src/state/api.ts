@@ -9,6 +9,7 @@ import type {
   LeaderboardKind,
   LeaderboardResponse,
   MeResponse,
+  RegisterRequest,
   RunFinishResponse,
   RunStartResponse,
   UserInfo,
@@ -77,9 +78,11 @@ export const api = {
     token = t;
   },
   content: (): Promise<Content> => call<Content>('GET', '/content', undefined, 4000),
-  /** Accounts made with a password before sign-in codes (new accounts come from a texted code or Google). */
-  login: (username: string, password: string): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/login', { username, password }),
-  /** The ways to sign in the server offers besides texted codes (Google, when it has a client id for it). */
+  /** Signs in with an email address (or an old account's username) and password. */
+  login: (login: string, password: string): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/login', { login, password }),
+  /** Makes an account with an email address and a password (a 201). */
+  register: (req: RegisterRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/register', req),
+  /** The ways to sign in the server offers besides email and password (Google, texted codes). */
   authOptions: (): Promise<AuthOptions> => call<AuthOptions>('GET', '/auth/options', undefined, 6000),
   /** Texts a sign-in code (see content/types.ts). */
   sendCode: (channel: CodeChannel, to: string): Promise<CodeSent> => call<CodeSent>('POST', '/auth/code', { channel, to }, 15000),

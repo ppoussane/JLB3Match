@@ -10,19 +10,23 @@ import type {
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { Deps } from '../app';
 import { createSession, deleteSession, userAuth, userInfo } from '../auth';
-import { HttpError, invalid } from '../errors';
-import type { GoogleAuth } from '../google';
+import { normalizeEmail } from '../contact';
+import { HttpError, invalid, isDuplicateKey } from '../errors';
 import { parseKind, parseLimit, playerStanding, seasonLeaderboard } from '../leaderboard';
 import { json, toLevel } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { inWindow, mergeBest, verifyRun } from '../runs';
-import { bearerToken, fakeVerify, newSeed, verifyPassword } from '../security';
-import { int, obj, parseFinish, parseLogin, routeId } from '../validate';
+import { bearerToken, fakeVerify, hashPassword, newSeed, verifyPassword } from '../security';
+import { int, obj, parseFinish, parseRegister, parseSignIn, routeId } from '../validate';
 
 export const limits = {
+  register: new RateLimiter(10, 60 * 60 * 1000),
   login: new RateLimiter(20, 10 * 60 * 1000),
   runs: new RateLimiter(120, 60 * 1000),
 };
+
+const emailTaken = () => new HttpError(409, 'email_taken', 'That email address already has an account. Sign in with it.');
+const usernameTaken = () => new HttpError(409, 'username_taken', 'That username is taken. Try another one.');
 
 interface UserRow {
   id: number;
@@ -46,7 +50,7 @@ interface RunRow {
   status: 'started' | 'won' | 'lost' | 'rejected';
 }
 
-export function publicRoutes(deps: Deps & { google: GoogleAuth | null }): Router {
+export function publicRoutes(deps: Deps): Router {
   const { db, content, log, now } = deps;
   const r = Router();
   const signedIn = userAuth(db, true, now, (e) => log.error('last_seen_at update failed', e));
@@ -76,22 +80,49 @@ export function publicRoutes(deps: Deps & { google: GoogleAuth | null }): Router
     res.json(c);
   });
 
-  // New accounts come from a texted code, or Google when it's set up (routes/codes.ts and google.ts). Games from
-  // before that, still in a browser's cache, hear why their sign-up form fails.
-  r.post('/auth/register', () => {
-    throw new HttpError(
-      410,
-      'signup_closed',
-      deps.google ? 'Sign-ups with a password have closed: use your mobile number or Google.' : 'Sign-ups with a password have closed: use your mobile number.',
-    );
+  /** A new account with an email address and a password. The address isn't checked yet (no email is sent). */
+  r.post('/auth/register', rateLimit(limits.register, byIp('register')), async (req, res) => {
+    const body = parseRegister(req.body);
+    if (body.teamId !== null) await checkTeam(body.teamId);
+    // Say which one is taken, so the form can point at it.
+    if (await db.one('SELECT id, username, team_id, banned, created_at FROM users WHERE email = ?', [body.email])) throw emailTaken();
+    if (await db.one('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = ?', [body.username])) throw usernameTaken();
+    const hash = await hashPassword(body.password);
+    const t = now();
+    let id: number;
+    try {
+      ({ insertId: id } = await db.run('INSERT INTO users (username, password_hash, email, team_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)', [
+        body.username,
+        hash,
+        body.email,
+        body.teamId,
+        t,
+        t,
+      ]));
+    } catch (e) {
+      // Someone took the name or the address a moment ago.
+      if (isDuplicateKey(e)) throw /email/i.test((e as Error).message) ? emailTaken() : usernameTaken();
+      if ((e as { errno?: number }).errno === 1452) throw invalid('Pick one of the clubs in the game.');
+      throw e;
+    }
+    const token = await createSession(db, 'user', id, t);
+    const out: AuthResponse = { token, user: { id, username: body.username, teamId: body.teamId, createdAt: t.toISOString() } };
+    res.status(201).json(out);
   });
 
-  /** Accounts made with a password, before codes: they still sign in with it. */
+  /** Signing in with a password: an email address, or a username (accounts made before emails). */
   r.post('/auth/login', rateLimit(limits.login, byIp('login')), async (req, res) => {
-    const body = parseLogin(req.body);
-    const user = await db.one<UserRow>('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = ?', [body.username]);
-    const ok = user ? await verifyPassword(body.password, user.password_hash) : await fakeVerify(body.password);
-    if (!user || !ok) throw new HttpError(401, 'bad_credentials', 'Wrong username or password.');
+    const body = parseSignIn(req.body);
+    let user: UserRow | undefined;
+    if (body.login.includes('@')) {
+      const email = normalizeEmail(body.login);
+      if (email) user = await db.one<UserRow>('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE email = ?', [email]);
+    } else {
+      user = await db.one<UserRow>('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = ?', [body.login]);
+    }
+    // Accounts made with a texted code or Google have no password.
+    const ok = user?.password_hash ? await verifyPassword(body.password, user.password_hash) : await fakeVerify(body.password);
+    if (!user || !ok) throw new HttpError(401, 'bad_credentials', 'Wrong email or password.');
     if (user.banned) throw new HttpError(403, 'banned', 'This account has been suspended.');
     const t = now();
     const token = await createSession(db, 'user', user.id, t);

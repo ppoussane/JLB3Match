@@ -16,7 +16,7 @@ export function addFormStyles(): void {
   styled = true;
   const css = document.createElement('style');
   css.textContent = `
-.md-form{position:fixed;left:50%;transform:translate(-50%,-50%);width:min(86vw,440px);box-sizing:border-box;
+.md-form{position:fixed;left:50%;transform:translate(-50%,-50%);width:min(86vw,440px);box-sizing:border-box;overflow-y:auto;
   padding:20px 20px 16px;border-radius:22px;background:rgba(13,27,61,.97);border:2px solid rgba(255,255,255,.14);
   box-shadow:0 10px 30px rgba(0,0,0,.5);font-family:${FONT_BODY};color:#fff;z-index:10;
   -webkit-user-select:text;user-select:text;touch-action:auto}

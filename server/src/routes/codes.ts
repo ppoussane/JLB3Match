@@ -1,11 +1,12 @@
 /**
  * Signing up and in with a one-time code texted to an Iranian mobile number (POST /api/auth/code and
- * /api/auth/verify; see the contract in @game/content/types). A new account still picks a username, which the
+ * /api/auth/verify; see the contract in @game/content/types). Off unless SMS_SIGN_IN is on: the games then
+ * hide it (GET /api/auth/options) and these answer 403 sms_off. A new account still picks a username, which the
  * games show; it has no password. The same number always signs in to the same account. Players without an
  * Iranian number sign in with Google (google.ts), when the server has it set up; the messages say so only then.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { Router, type Response } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import type { AuthResponse, CodeChannel, CodeSent } from '@game/content/types';
 import type { Deps } from '../app';
 import { createSession, userInfo } from '../auth';
@@ -78,6 +79,8 @@ export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAu
   const byIp = (prefix: string) => (req: { ip?: string }) => `${prefix}:${clientKey(req.ip)}`;
   // One code request per number at a time, so two sent at once can't both pass the limits below.
   const perAddress = new Serial();
+  const smsOn: RequestHandler = (_req, _res, next) =>
+    next(config.smsSignIn ? undefined : new HttpError(403, 'sms_off', 'Signing in by text message is off for now. Use your email and password.'));
 
   /** Sends a new code to a number, if its limits allow one. */
   const issue = async (channel: CodeChannel, to: string, res: Response): Promise<CodeSent> => {
@@ -131,14 +134,14 @@ export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAu
     return { to, challenge, expiresIn: CODE_MINUTES * 60, resendIn: RESEND_SECONDS };
   };
 
-  r.post('/code', rateLimit(codeLimits.send, byIp('code')), async (req, res) => {
+  r.post('/code', smsOn, rateLimit(codeLimits.send, byIp('code')), async (req, res) => {
     const body = obj(req.body);
     const channel = oneOf(body.channel, 'channel', CHANNELS);
     const to = destination(body.to, google);
     res.json(await perAddress.run(`${channel}:${to}`, () => issue(channel, to, res)));
   });
 
-  r.post('/verify', rateLimit(codeLimits.verify, byIp('verify')), async (req, res) => {
+  r.post('/verify', smsOn, rateLimit(codeLimits.verify, byIp('verify')), async (req, res) => {
     const body = obj(req.body);
     const channel = oneOf(body.channel, 'channel', CHANNELS);
     const to = destination(body.to, google);

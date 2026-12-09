@@ -32,6 +32,7 @@ const config = loadConfig({
   ADMIN_DIR: '/nonexistent',
   UPLOAD_DIR: '/tmp/race-test-uploads',
   RACE_TEST_PURCHASES: '1',
+  SMS_SIGN_IN: '1',
 });
 let mem = memoryDb();
 let clock = new Date('2026-12-01T12:00:00.000Z');

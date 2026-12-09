@@ -37,6 +37,8 @@ export interface Config {
    * (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET); null: the games don't offer it.
    */
   google: GoogleConfig | null;
+  /** SMS_SIGN_IN: whether players can sign in with a code by text message (off: email and password, and Google when set up). */
+  smsSignIn: boolean;
   /** SMS_PROVIDER: who sends sign-in codes by text message ('log': nobody yet, they go to the log). */
   smsProvider: string;
   /** SMS_DAILY_LIMIT: text messages sent per day at most. */
@@ -151,6 +153,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     migrationsDir: path.join(REPO_ROOT, 'server', 'migrations'),
     android: parseAndroid(env.ANDROID_PACKAGE, env.ANDROID_SHA256),
     google: parseGoogle(env),
+    smsSignIn: flag(env.SMS_SIGN_IN, 'SMS_SIGN_IN'),
     smsProvider: text(env.SMS_PROVIDER)?.toLowerCase() ?? 'log',
     smsDailyLimit: intIn(env.SMS_DAILY_LIMIT, 'SMS_DAILY_LIMIT', 500, 0, 1_000_000),
     stores: parseStores(env),
