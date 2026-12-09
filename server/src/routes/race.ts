@@ -17,7 +17,7 @@ import { ADMIN_TEST_COINS, maxRunDistance, raceBoard, raceCar, raceLevel, raceRa
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { canDrive, findLevel } from '../userlevels';
 import { int, obj, routeId, str } from '../validate';
-import { raceLevelRoutes } from './race-levels';
+import { raceCreatorRoutes, raceLevelRoutes } from './race-levels';
 import { raceStoreRoutes } from './race-store';
 
 export const raceLimits = {
@@ -73,6 +73,7 @@ export function raceRoutes(deps: Deps): Router {
   });
 
   r.use('/levels', raceLevelRoutes(deps));
+  r.use('/creators', raceCreatorRoutes(deps));
   r.use(raceStoreRoutes(deps));
 
   r.get('/save', signedIn, async (req, res) => {

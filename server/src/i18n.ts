@@ -48,6 +48,7 @@ const FA: Readonly<Record<string, string>> = {
   'Pick one of the clubs in the game.': 'یکی از باشگاه‌های بازی را انتخاب کن.',
   'Pick your club first.': 'اول باشگاهت را انتخاب کن.',
   "That level isn't available.": 'این مرحله در دسترس نیست.',
+  "That player isn't here.": 'این بازیکن پیدا نشد.',
   'Run not found.': 'این دور بازی پیدا نشد.',
   'This run has already been sent.': 'نتیجه‌ی این دور قبلاً فرستاده شده.',
   "These moves don't match this run's board, so the result can't be counted.": 'این حرکت‌ها با صفحه‌ی این دور جور نیست، برای همین نتیجه حساب نمی‌شود.',

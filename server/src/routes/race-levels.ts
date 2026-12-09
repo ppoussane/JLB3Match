@@ -4,13 +4,13 @@
  */
 import { Router } from 'express';
 import { CREATOR_SHARE, cleanLevelName, cleanSettings, isLevelPrice, LEVEL_PRICES, userLevelId } from '@race/game/userLevels';
-import type { RaceLevelInfo, RaceLevelList, RaceLevelUnlocked } from '@race/net/types';
+import type { RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked } from '@race/net/types';
 import type { Deps } from '../app';
 import { userAuth } from '../auth';
 import { HttpError, invalid } from '../errors';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { Serial } from '../serial';
-import { canDrive, findLevel, levelInfo, levelNumber, listLevels, MAX_LEVELS_PER_DAY, MAX_LEVELS_PER_PLAYER, type ListSort } from '../userlevels';
+import { averageStars, canDrive, findLevel, levelInfo, levelNumber, listLevels, MAX_LEVELS_PER_DAY, MAX_LEVELS_PER_PLAYER, type ListSort } from '../userlevels';
 import { obj, int } from '../validate';
 import { changeCoins, readSave } from '../wallet';
 
@@ -152,6 +152,41 @@ export function raceLevelRoutes(deps: Deps): Router {
       return levelInfo((await findLevel(q, id, u.id))!, u.id);
     });
     res.json(info);
+  });
+
+  return r;
+}
+
+/**
+ * A creator's profile (/api/race/creators/:id): who they are, their listed levels best rated first, and how those
+ * have done. Anyone may look (the viewer's own purchases and stars show when signed in); banned players have none.
+ */
+export function raceCreatorRoutes(deps: Deps): Router {
+  const { db, log, now } = deps;
+  const r = Router();
+  const maybeSignedIn = userAuth(db, false, now, (e: unknown) => log.error('last_seen_at update failed', e));
+
+  r.get('/:id', maybeSignedIn, async (req, res) => {
+    const raw = req.params.id;
+    const id = typeof raw === 'string' && /^\d{1,10}$/.test(raw) ? Number(raw) : 0;
+    const user = id > 0 ? await db.one<{ id: number; username: string; banned: number; created_at: Date }>('SELECT id, username, banned, created_at FROM users WHERE id = ?', [id]) : undefined;
+    if (!user || Number(user.banned)) throw new HttpError(404, 'creator_not_found', "That player isn't here.");
+    const viewer = req.user?.id ?? null;
+    const { rows } = await listLevels(db, 'creator', viewer, MAX_LEVELS_PER_PLAYER, 0, user.id);
+    const levels = rows.map((row) => levelInfo(row, viewer));
+    const ratings = rows.reduce((n, l) => n + Number(l.rating_count), 0);
+    const out: RaceCreatorProfile = {
+      creator: { id: user.id, username: user.username, since: new Date(user.created_at).toISOString() },
+      levels,
+      stats: {
+        levels: levels.length,
+        plays: levels.reduce((n, l) => n + l.plays, 0),
+        unlocks: levels.reduce((n, l) => n + l.unlocks, 0),
+        rating: averageStars(rows.reduce((n, l) => n + Number(l.rating_sum), 0), ratings),
+        ratings,
+      },
+    };
+    res.json(out);
   });
 
   return r;

@@ -38,26 +38,37 @@ const FROM = `FROM race_levels l
   LEFT JOIN race_level_unlocks k ON k.level_id = l.id AND k.user_id = ?
   LEFT JOIN race_level_ratings r ON r.level_id = l.id AND r.user_id = ?`;
 
-const WHERE: Record<RaceLevelSort | 'bought', string> = {
+const TOP = `(l.rating_sum + ${PRIOR_VOTES * PRIOR_STARS}) / (l.rating_count + ${PRIOR_VOTES}) DESC, l.rating_count DESC, l.plays DESC, l.id DESC`;
+/** creator: one player's listed levels, for their profile. */
+const WHERE: Record<ListSort, string> = {
   top: "l.status = 'published' AND u.banned = 0",
   new: "l.status = 'published' AND u.banned = 0",
   mine: "l.creator_id = ? AND l.status <> 'removed'",
   bought: "k.user_id IS NOT NULL AND l.status <> 'removed' AND u.banned = 0",
+  creator: "l.creator_id = ? AND l.status = 'published' AND u.banned = 0",
 };
-const ORDER: Record<RaceLevelSort | 'bought', string> = {
-  top: `(l.rating_sum + ${PRIOR_VOTES * PRIOR_STARS}) / (l.rating_count + ${PRIOR_VOTES}) DESC, l.rating_count DESC, l.plays DESC, l.id DESC`,
+const ORDER: Record<ListSort, string> = {
+  top: TOP,
   new: 'l.id DESC',
   mine: 'l.id DESC',
   bought: 'l.id DESC',
+  creator: TOP,
 };
 
-export type ListSort = RaceLevelSort | 'bought';
+export type ListSort = RaceLevelSort | 'creator';
 
-/** A page of levels for a viewer (null: a guest), and how many there are in all. */
-export async function listLevels(q: Queryable, sort: ListSort, viewerId: number | null, limit: number, offset: number): Promise<{ rows: LevelRow[]; total: number }> {
+/** A page of levels for a viewer (null: a guest), and how many there are in all. `creatorId`: whose, for 'creator'. */
+export async function listLevels(
+  q: Queryable,
+  sort: ListSort,
+  viewerId: number | null,
+  limit: number,
+  offset: number,
+  creatorId = 0,
+): Promise<{ rows: LevelRow[]; total: number }> {
   const viewer = viewerId ?? 0;
   const where = WHERE[sort];
-  const extra = sort === 'mine' ? [viewer] : [];
+  const extra = sort === 'mine' ? [viewer] : sort === 'creator' ? [creatorId] : [];
   const rows = await q.rows<LevelRow>(`SELECT ${COLUMNS} ${FROM} WHERE ${where} ORDER BY ${ORDER[sort]} LIMIT ? OFFSET ?`, [viewer, viewer, ...extra, limit, offset]);
   const count = await q.one<{ n: number }>(`SELECT COUNT(*) AS n ${FROM} WHERE ${where}`, [viewer, viewer, ...extra]);
   return { rows, total: Number(count?.n ?? 0) };

@@ -128,7 +128,11 @@ export function memoryDb() {
   const levelList = (sql: string, params: unknown[]) => {
     const viewer = p(params, 0) as number;
     let rows = levels.map((l) => levelRow(l, viewer));
-    if (sql.includes('l.creator_id = ?')) rows = rows.filter((l) => l.creator_id === p(params, 2) && l.status !== 'removed');
+    if (sql.includes('l.creator_id = ?')) {
+      rows = rows.filter((l) => l.creator_id === p(params, 2) && l.status !== 'removed');
+      // A creator's profile: their listed levels only.
+      if (sql.includes("l.status = 'published'")) rows = rows.filter((l) => l.status === 'published' && !l.creator_banned);
+    }
     else if (sql.includes('k.user_id IS NOT NULL AND')) rows = rows.filter((l) => l.unlocked && l.status !== 'removed' && !l.creator_banned);
     else rows = rows.filter((l) => l.status === 'published' && !l.creator_banned);
     const score = (l: MemLevel) => (l.rating_sum + 9) / (l.rating_count + 3);
@@ -163,6 +167,7 @@ export function memoryDb() {
     .on(/^SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = \?$/, (params) =>
       users.filter((u) => u.username.toLowerCase() === String(p(params, 0)).toLowerCase()).map((u) => ({ ...u })),
     )
+    .on(/^SELECT id, username, banned, created_at FROM users WHERE id = \?$/, (params) => users.filter((u) => u.id === p(params, 0)).map((u) => ({ ...u })))
     .on(/^UPDATE users SET last_seen_at = \? WHERE id = \?$/, (params) => {
       const u = userById(p(params, 1));
       if (u) u.last_seen_at = p(params, 0) as Date;

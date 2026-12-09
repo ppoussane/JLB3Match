@@ -8,7 +8,7 @@ import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse, CodeChannel, CodeSent } from '@game/content/types';
 import { DEFAULT_SETTINGS, type UserLevelSettings } from '@race/game/userLevels';
 import { freshProgress } from '@race/net/progress';
-import type { RaceBoard, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked, RacePurchaseResult, RaceRunResult, RaceRunStarted, RaceSaveResponse, RaceStoreInfo } from '@race/net/types';
+import type { RaceBoard, RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked, RacePurchaseResult, RaceRunResult, RaceRunStarted, RaceSaveResponse, RaceStoreInfo } from '@race/net/types';
 import type { AdminPurchasesResponse, AdminRaceLevel, AdminRaceLevelsResponse } from '../src/admin-api';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
@@ -518,6 +518,42 @@ describe("players' levels", () => {
     await giveCoins(other, 500);
     expect((await call('POST', `/api/race/levels/${level.id}/unlock`, { price: level.price }, other)).status).toBe(404);
     expect((await call('PUT', `/api/race/levels/${level.id}`, { status: 'removed' }, maker)).status).toBe(400);
+  });
+});
+
+describe("creators' profiles", () => {
+  it('show who made the levels, their listed ones best rated first, and how those have done', async () => {
+    const maker = await signUp('maker');
+    const fan = await signUp('fan');
+    const plain = await makeLevel(maker, 'Plain road', 100);
+    const good = await makeLevel(maker, 'Good road', 100);
+    const hidden = await makeLevel(maker, 'Hidden road', 100);
+    await call('PUT', `/api/race/levels/${hidden.id}`, { status: 'hidden' }, maker);
+    await giveCoins(fan, 1000);
+    for (const l of [plain, good]) {
+      expect((await call('POST', `/api/race/levels/${l.id}/unlock`, { price: l.price }, fan)).status).toBe(200);
+      await drive(fan, l.id, 300);
+    }
+    await call('POST', `/api/race/levels/${good.id}/rate`, { stars: 5 }, fan);
+    await call('POST', `/api/race/levels/${plain.id}/rate`, { stars: 2 }, fan);
+
+    const makerId = mem.users.find((u) => u.username === 'maker')!.id;
+    const profile = await call<RaceCreatorProfile>('GET', `/api/race/creators/${makerId}`);
+    expect(profile.status).toBe(200);
+    expect(profile.body.creator).toEqual({ id: makerId, username: 'maker', since: '2026-12-01T12:00:00.000Z' });
+    expect(profile.body.levels.map((l) => [l.name, l.unlocked])).toEqual([
+      ['Good road', false],
+      ['Plain road', false],
+    ]);
+    expect(profile.body.stats).toEqual({ levels: 2, plays: 2, unlocks: 2, rating: 3.5, ratings: 2 });
+    // Signed in, the viewer sees what they bought.
+    const forFan = await call<RaceCreatorProfile>('GET', `/api/race/creators/${makerId}`, undefined, fan);
+    expect(forFan.body.levels.map((l) => l.unlocked)).toEqual([true, true]);
+
+    expect((await call('GET', '/api/race/creators/999')).status).toBe(404);
+    expect((await call('GET', '/api/race/creators/maker')).status).toBe(404);
+    mem.users.find((u) => u.id === makerId)!.banned = 1;
+    expect((await call('GET', `/api/race/creators/${makerId}`)).status).toBe(404);
   });
 });
 

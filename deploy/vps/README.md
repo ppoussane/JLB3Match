@@ -10,7 +10,7 @@ One Ubuntu 26.04 VPS (IranServer, in Iran) runs both sites directly, without Doc
 | Jaddeh (جاده), the racer | https://charehco.ir/jaddeh/ | same server as Tarkib |
 | Games admin panel | https://charehco.ir/admin/ (or `/aadmin`) | same; the only admin is ppoussane@gmail.com |
 
-The games were at https://games.chareharch.ir until 2026-12-08 (Tarkib at `/`, Jaddeh at `/race/`; the games' server still sends `/race/…` on to `/jaddeh/…`). Until charehco.ir has its certificate, games.chareharch.ir serves the same site as charehco.ir. From then on it sends visitors to charehco.ir, except for the games' API and uploaded pictures, which still answer there for copies of the games that still call it.
+The games were at https://games.chareharch.ir until 2026-12-08 (Tarkib at `/`, Jaddeh at `/race/`; the games' server still sends `/race/…` on to `/jaddeh/…`). Since 2026-12-09, when charehco.ir got its certificate, games.chareharch.ir sends visitors to charehco.ir, except for the games' API and uploaded pictures, which still answer there for copies of the games that still call it.
 
 Both sites use MySQL 8.4 on the same machine (databases `chareharch` and `games`, local connections only).
 
@@ -52,7 +52,7 @@ Chareharch's email goes to its log (`MAIL_MAILER=log`) until an SMTP account is 
 - **DNS:** at ArvanCloud, with the CDN (cloud) off, so visitors connect straight to this server: for chareharch.ir (name servers `i.ns.arvancdn.ir` and `n.ns.arvancdn.ir`) three A records, `@`, `www` and `games`, and for charehco.ir two, `@` and `www`, all pointing at 62.3.42.238. ArvanCloud's HTTPS couldn't be turned on, and without it the CDN only offered plain HTTP.
 - **What visitors see:** this server's certificates (below). To put the CDN in front again, first turn on HTTPS in the ArvanCloud panel (its free certificate, redirect HTTP to HTTPS, and HTTPS as each record's protocol for reaching this server), then turn the cloud on. Nothing has to change here.
 - **This server's certificates:** from Let's Encrypt (certbot, webroot `/var/www/letsencrypt`, an account without an email address): one for `chareharch.ir` with `www`, one for `games.chareharch.ir`, and one for `charehco.ir` with `www`. `certbot.timer` renews them, and nginx reloads afterwards (`/etc/letsencrypt/renewal-hooks/deploy/reload-nginx`). To test renewal: `certbot renew --dry-run --no-random-sleep-on-renew`.
-- **charehco.ir's certificate** comes once both its names point here: until then, `/etc/cron.d/charehco-https` runs `setup-nginx` every half hour, which gets it as soon as they do, turns on HTTPS and the move from games.chareharch.ir, and removes that file. Meanwhile charehco.ir answers on plain HTTP.
+- **charehco.ir's certificate** was issued on 2026-12-09, once ArvanCloud's cloud was off for both its names (`setup-nginx` then removed `/etc/cron.d/charehco-https`, the cron file that waited for that). It runs until 2027-03-09; `certbot.timer` renews it.
 - **Visitor addresses:** nginx takes the visitor's address (`X-Real-IP`) and protocol (`X-Forwarded-Proto`) from the CDN's headers, and only on requests from ArvanCloud's addresses. Those are listed in `/etc/nginx/conf.d/cdn.conf`, which `/usr/local/sbin/update-cdn-ips` (from `update-cdn-ips.sh`) rewrites every Monday. This way the logs and the games' rate limits see real visitors, not ArvanCloud.
 - **Plain HTTP** is redirected to HTTPS, `www` to the name without it, and games.chareharch.ir to charehco.ir. If the CDN is turned on again, port 80 serves whatever it asks for, so ArvanCloud decides about HTTPS.
 - **Cookies:** on HTTPS pages Chareharch's cookies are HTTPS-only by themselves, so `SESSION_SECURE_COOKIE` stays unset. (Set to true, it would also break sign-in over plain HTTP through a CDN without HTTPS.)
@@ -93,5 +93,4 @@ Restore a database: `gunzip -c games-2026-11-29.sql.gz | mysql games` (or `chare
 
 ## Still to do
 
-- **charehco.ir's certificate.** Since 2026-12-09 charehco.ir's name servers are ArvanCloud's, and its A records for `@` and `www` point at 62.3.42.238, but with ArvanCloud's cloud on. Visitors reach ArvanCloud, which has no certificate for the name: plain HTTP works, HTTPS fails. This server can't get its own certificate while the names show ArvanCloud's addresses. Turn the cloud off on both records, as on chareharch.ir's. Within half an hour cron gets the certificate and turns on HTTPS and the move from games.chareharch.ir (see above).
 - Email for Chareharch (see Settings and passwords).
