@@ -7,7 +7,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse, CodeChannel, CodeSent } from '@game/content/types';
 import { DEFAULT_SETTINGS, type UserLevelSettings } from '@race/game/userLevels';
-import { CHALLENGE_PRIZE } from '@race/net/challengeRules';
 import { freshProgress } from '@race/net/progress';
 import type { RaceBoard, RaceChallenge, RaceChallengeLevels, RaceChallengeList, RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked, RacePurchaseResult, RaceRunResult, RaceRunStarted, RaceSaveResponse, RaceStoreInfo } from '@race/net/types';
 import type { AdminPurchasesResponse, AdminRaceLevel, AdminRaceLevelsResponse } from '../src/admin-api';
@@ -679,7 +678,7 @@ describe('challenges between players', () => {
   const userId = (username: string) => mem.users.find((u) => u.username === username)!.id;
   const HOUR = 3600;
 
-  it('dare a player to beat your best: once they accept, their first run past it wins the prize', async () => {
+  it('dare a player to beat your best: once they accept, their first run past it wins, and the win counts', async () => {
     const ali = await signUp('ali');
     const sara = await signUp('sara');
     // Your counted best on the level is the distance to beat, so it takes one.
@@ -697,7 +696,7 @@ describe('challenges between players', () => {
       acceptedAt: null,
       best: null,
       winnerId: null,
-      prize: 0,
+      counted: false,
     });
     expect(new Date(sent.body.endsAt).getTime() - clock.getTime()).toBe(72 * HOUR * 1000);
     expect((await list(sara)).body.challenges.map((c) => c.id)).toEqual([sent.body.id]);
@@ -712,11 +711,21 @@ describe('challenges between players', () => {
     expect((await drive(sara, 'tehran', 700)).body).toEqual({ best: 700, newBest: true, rank: 2 });
     expect((await list(ali)).body.challenges[0]).toMatchObject({ status: 'active', best: 700 });
     const won = await drive(sara, 'tehran', 950);
-    expect(won.body.challenges).toEqual([{ id: sent.body.id, rival: 'ali', prize: CHALLENGE_PRIZE }]);
-    expect(won.body.save?.progress?.bank).toBe(CHALLENGE_PRIZE);
-    expect(await bankOf(sara)).toBe(CHALLENGE_PRIZE);
-    expect((await list(ali)).body.challenges[0]).toMatchObject({ status: 'finished', best: 950, winnerId: userId('sara'), prize: CHALLENGE_PRIZE });
-    expect(mem.wallet.at(-1)).toMatchObject({ user_id: userId('sara'), delta: CHALLENGE_PRIZE, kind: 'challenge_prize', ref: `challenge:${sent.body.id}` });
+    expect(won.body).toMatchObject({ challenges: [{ id: sent.body.id, rival: 'ali', counted: true }], wins: 1 });
+    expect(won.body).not.toHaveProperty('save');
+    expect((await list(ali)).body.challenges[0]).toMatchObject({ status: 'finished', best: 950, winnerId: userId('sara'), counted: true });
+    // No coins: the win counts towards her total, which her profile and the leaderboards show (for the badges).
+    expect(await bankOf(sara)).toBe(0);
+    expect(mem.wallet).toEqual([]);
+    expect((await list(sara)).body.wins).toBe(1);
+    expect((await list(ali)).body.wins).toBe(0);
+    expect((await call<RaceCreatorProfile>('GET', `/api/race/creators/${userId('sara')}`)).body.wins).toBe(1);
+    const board = await call<RaceBoard>('GET', '/api/race/leaderboard/tehran', undefined, ali);
+    expect(board.body.rows.map((r) => [r.username, r.wins])).toEqual([
+      ['sara', 1],
+      ['ali', 0],
+    ]);
+    expect(board.body.me).toMatchObject({ username: 'ali', wins: 0 });
   });
 
   it('give the challenger the win when the day runs out, and let requests nobody answers lapse', async () => {
@@ -732,8 +741,8 @@ describe('challenges between players', () => {
     // Too late now.
     expect((await drive(sara, 'tehran', 2000)).body.challenges).toBeUndefined();
     const mine = await list(ali);
-    expect(mine.body.challenges.find((c) => c.id === a.body.id)).toMatchObject({ status: 'finished', best: 900, winnerId: userId('ali'), prize: CHALLENGE_PRIZE });
-    expect(mine.body.save.progress?.bank).toBe(CHALLENGE_PRIZE);
+    expect(mine.body.challenges.find((c) => c.id === a.body.id)).toMatchObject({ status: 'finished', best: 900, winnerId: userId('ali'), counted: true });
+    expect(mine.body.wins).toBe(1);
     expect(mine.body.challenges.find((c) => c.id === b.body.id)?.status).toBe('pending');
 
     later(48 * HOUR);
@@ -770,7 +779,7 @@ describe('challenges between players', () => {
     expect((await send(ali, { username: 'sara', levelId: 'tehran' })).body.error).toBe('player_not_found');
   });
 
-  it('pay three prizes a day at most, and one from the same rival', async () => {
+  it('count three wins a day at most, and one against the same rival', async () => {
     const champ = await signUp('champ');
     const names = ['r_one', 'r_two', 'r_three', 'r_four'];
     const rivals = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await signUp(n)] as const)));
@@ -780,16 +789,18 @@ describe('challenges between players', () => {
       expect(c.status).toBe(201);
       await answer(champ, c.body.id, 'accept');
       const [win] = (await drive(champ, 'tehran', 1000)).body.challenges ?? [];
-      return win?.prize;
+      return win?.counted;
     };
-    expect(await beat('r_one')).toBe(CHALLENGE_PRIZE);
-    expect(await beat('r_one')).toBe(0); // the same rival again today
-    expect(await beat('r_two')).toBe(CHALLENGE_PRIZE);
-    expect(await beat('r_three')).toBe(CHALLENGE_PRIZE);
-    expect(await beat('r_four')).toBe(0); // three today already
+    expect(await beat('r_one')).toBe(true);
+    expect(await beat('r_one')).toBe(false); // the same rival again today: still a win, but it doesn't count
+    expect(await beat('r_two')).toBe(true);
+    expect(await beat('r_three')).toBe(true);
+    expect(await beat('r_four')).toBe(false); // three today already
     later(24 * HOUR);
-    expect(await beat('r_four')).toBe(CHALLENGE_PRIZE);
-    expect(await bankOf(champ)).toBe(4 * CHALLENGE_PRIZE);
+    expect(await beat('r_four')).toBe(true);
+    const mine = await list(champ);
+    expect(mine.body.wins).toBe(4);
+    expect(mine.body.challenges.filter((c) => c.winnerId === userId('champ')).map((c) => c.counted)).toEqual([true, false, true, true, false, true]);
   });
 
   it("let the challenged player drive a player's level they haven't bought, while the challenge is on", async () => {
@@ -804,7 +815,7 @@ describe('challenges between players', () => {
     expect((await startRun()).status).toBe(404); // not before she accepts
     const accepted = await answer(sara, c.body.id, 'accept');
     expect(accepted.body.level).toMatchObject({ id: level.id, unlocked: false });
-    expect((await drive(sara, level.id, 650)).body.challenges).toEqual([{ id: c.body.id, rival: 'maker', prize: CHALLENGE_PRIZE }]);
+    expect((await drive(sara, level.id, 650)).body.challenges).toEqual([{ id: c.body.id, rival: 'maker', counted: true }]);
     expect((await startRun()).status).toBe(404); // and not once it's over
     // A level its maker hid can't be used for new ones.
     await call('PUT', `/api/race/levels/${level.id}`, { name: level.name, price: level.price, status: 'hidden' }, maker);

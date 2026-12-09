@@ -7,11 +7,10 @@ import { CHALLENGE_HOURS, CHALLENGE_REQUEST_DAYS, MAX_OPEN_CHALLENGES } from '@r
 import type { RaceChallenge, RaceChallengeLevels, RaceChallengeList } from '@race/net/types';
 import type { Deps } from '../app';
 import { userAuth } from '../auth';
-import { challengeInfo, challengeLevel, findChallenge, HOUR_MS, playerChallenges, settleChallenges } from '../challenges';
+import { challengeInfo, challengeLevel, challengeWins, findChallenge, HOUR_MS, playerChallenges, settleChallenges } from '../challenges';
 import { HttpError, invalid } from '../errors';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { int, obj, routeId, str } from '../validate';
-import { readSave } from '../wallet';
 
 export const challengeLimits = {
   sends: new RateLimiter(30, 3600 * 1000),
@@ -36,7 +35,7 @@ export function raceChallengeRoutes(deps: Deps): Router {
     await settleChallenges(db, u.id, t);
     const out: RaceChallengeList = {
       challenges: await challengeInfo(db, await playerChallenges(db, u.id, t), u.id),
-      save: await readSave(db, u.id),
+      wins: await challengeWins(db, u.id),
     };
     res.setHeader('Cache-Control', 'no-store');
     res.json(out);

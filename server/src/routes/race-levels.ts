@@ -7,6 +7,7 @@ import { CREATOR_SHARE, cleanLevelName, cleanSettings, isLevelPrice, LEVEL_PRICE
 import type { RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked } from '@race/net/types';
 import type { Deps } from '../app';
 import { userAuth } from '../auth';
+import { challengeWins } from '../challenges';
 import { HttpError, invalid } from '../errors';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { Serial } from '../serial';
@@ -185,6 +186,7 @@ export function raceCreatorRoutes(deps: Deps): Router {
         rating: averageStars(rows.reduce((n, l) => n + Number(l.rating_sum), 0), ratings),
         ratings,
       },
+      wins: await challengeWins(db, user.id),
     };
     res.json(out);
   });

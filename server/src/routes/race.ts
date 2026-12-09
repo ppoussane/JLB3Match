@@ -8,7 +8,7 @@ import { cleanProgress, MAX_DISTANCE } from '@race/net/progress';
 import type { RaceEndReason, RacePerks, RaceRunResult, RaceRunStarted, RaceSaveResponse } from '@race/net/types';
 import type { Deps } from '../app';
 import { findAdminSession, userAuth } from '../auth';
-import { challengeRun, inChallenge } from '../challenges';
+import { boardWithWins, challengeRun, challengeWins, inChallenge } from '../challenges';
 import type { Queryable } from '../db';
 import { HttpError, conflict, invalid, isDuplicateKey } from '../errors';
 import { ADMIN_COOKIE, readCookie } from '../gate';
@@ -199,8 +199,8 @@ export function raceRoutes(deps: Deps): Router {
       const best = Math.max(before, distance);
       const rank = best > 0 ? await raceRank(q, run.level_id, best) : null;
       // Challenges the player is taking on here: this run may beat one.
-      const { wins, save } = await challengeRun(q, u.id, run.level_id, distance, new Date(run.started_at), t);
-      return { best, newBest, rank, ...(wins.length > 0 ? { challenges: wins } : {}), ...(save ? { save } : {}) };
+      const won = await challengeRun(q, u.id, run.level_id, distance, new Date(run.started_at), t);
+      return { best, newBest, rank, ...(won.length > 0 ? { challenges: won, wins: await challengeWins(q, u.id) } : {}) };
     });
     res.json(result);
   });
@@ -213,7 +213,7 @@ export function raceRoutes(deps: Deps): Router {
     } else if (!raceLevel(levelId)) {
       throw new HttpError(404, 'level_not_found', 'Level not found.');
     }
-    res.json(await raceBoard(db, levelId, parseLimit(req.query.limit), req.user?.id ?? null));
+    res.json(await boardWithWins(db, await raceBoard(db, levelId, parseLimit(req.query.limit), req.user?.id ?? null)));
   });
 
   return r;

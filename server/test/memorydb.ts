@@ -108,7 +108,7 @@ export interface MemChallenge {
   finished_at: Date | null;
   best: number | null;
   winner_id: number | null;
-  prize: number;
+  counted: number;
 }
 
 const duplicate = (): Error => Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY', errno: 1062 });
@@ -569,7 +569,7 @@ export function memoryDb() {
         finished_at: null,
         best: null,
         winner_id: null,
-        prize: 0,
+        counted: 0,
       };
       challenges.push(c);
       return { insertId: c.id, affectedRows: 1 };
@@ -608,14 +608,22 @@ export function memoryDb() {
       Object.assign(c, { status: 'finished', winner_id: c.opponent_id, finished_at: p(params, 0), best: p(params, 1) });
       return changed(1);
     })
-    .on(/^SELECT COUNT\(\*\) AS n, SUM\(challenger_id = \? OR opponent_id = \?\) AS pair FROM race_challenges WHERE winner_id = \? AND prize > 0 AND finished_at > \?$/, (params) => {
-      const won = challenges.filter((c) => c.winner_id === p(params, 2) && c.prize > 0 && c.finished_at !== null && c.finished_at.getTime() > time(p(params, 3)));
+    .on(/^SELECT COUNT\(\*\) AS n, SUM\(challenger_id = \? OR opponent_id = \?\) AS pair FROM race_challenges WHERE winner_id = \? AND counted = 1 AND finished_at > \?$/, (params) => {
+      const won = challenges.filter((c) => c.winner_id === p(params, 2) && c.counted === 1 && c.finished_at !== null && c.finished_at.getTime() > time(p(params, 3)));
       return [{ n: won.length, pair: won.length ? won.filter((c) => involves(c, p(params, 0))).length : null }];
     })
-    .on(/^UPDATE race_challenges SET prize = \? WHERE id = \?$/, (params) => {
-      const c = challengeById(p(params, 1));
-      if (c) c.prize = p(params, 0) as number;
+    .on(/^UPDATE race_challenges SET counted = 1 WHERE id = \?$/, (params) => {
+      const c = challengeById(p(params, 0));
+      if (c) c.counted = 1;
       return changed(c ? 1 : 0);
+    })
+    .on(/^SELECT COUNT\(\*\) AS n FROM race_challenges WHERE winner_id = \? AND counted = 1$/, (params) => [
+      { n: challenges.filter((c) => c.winner_id === p(params, 0) && c.counted === 1).length },
+    ])
+    .on(/^SELECT winner_id, COUNT\(\*\) AS n FROM race_challenges WHERE counted = 1 AND winner_id IN \((\?(?:, \?)*)\) GROUP BY winner_id$/, (params) => {
+      const wins = new Map<unknown, number>();
+      for (const c of challenges) if (c.counted === 1 && params.includes(c.winner_id)) wins.set(c.winner_id, (wins.get(c.winner_id) ?? 0) + 1);
+      return [...wins].map(([winner_id, n]) => ({ winner_id, n }));
     })
     .on(/^UPDATE race_challenges SET best = \? WHERE id = \?$/, (params) => {
       const c = challengeById(p(params, 1));
