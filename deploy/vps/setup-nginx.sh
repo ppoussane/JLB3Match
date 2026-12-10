@@ -1,14 +1,16 @@
 #!/bin/bash
 # nginx for the sites, with HTTPS: chareharch.ir (Laravel; www redirects to it) and the games' site, charehco.ir
 # (www redirects to it): its home page (static files from ~/charehgames, in /var/www/charehco) and, from the games'
-# server (Node.js), Tarkib, Jaddeh, the admin panel and the API. games.chareharch.ir was the games' address before:
-# it sends pages to charehco.ir and still answers the API. Run as root on the server after setup-games.sh and
+# server (Node.js), Tarkib, Jaddeh, the admin panel and the API. Run as root on the server after setup-games.sh and
 # setup-chareharch.sh, as /usr/local/sbin/setup-nginx, after copying update-cdn-ips.sh to
 # /usr/local/sbin/update-cdn-ips (see README.md). Running it again is safe: it keeps the certificates.
 #
-# charehco.ir gets its certificate once both its names point here. Until then it answers on port 80 only,
-# games.chareharch.ir serves the games' site as before, and cron runs this every half hour with
-# --once-charehco-points-here, which does nothing until the names point here (and then gets the certificate).
+# games.chareharch.ir, the games' first address, is gone since 2026-12-10: nginx closes connections for it like for
+# any name it doesn't know, and this deletes its old certificate.
+#
+# charehco.ir gets its certificate once both its names point here. Until then it answers on port 80 only, and cron
+# runs this every half hour with --once-charehco-points-here, which does nothing until the names point here (and
+# then gets the certificate).
 #
 # The names go through ArvanCloud's CDN. nginx takes the visitor's address and protocol from the CDN's headers, but
 # only on requests from the CDN's own addresses (update-cdn-ips). Through the CDN, port 80 serves the sites as asked,
@@ -179,25 +181,11 @@ location = /.well-known/assetlinks.json {
 }
 EOF
 
-cat > /etc/nginx/snippets/games-moved.conf <<'EOF'
-# games.chareharch.ir, since the games moved to charehco.ir: pages go there. The API and uploaded pictures still
-# answer here, for game pages and app builds opened at the old address.
-client_max_body_size 20m;
-location ^~ /api/ {
-    include snippets/games-proxy.conf;
-}
-location ^~ /uploads/ {
-    include snippets/games-proxy.conf;
-}
-location / {
-    return 301 https://charehco.ir$request_uri;
-}
-EOF
-rm -f /etc/nginx/snippets/games-app.conf # the games' old snippet (everything to the games' server)
+# games.chareharch.ir's snippets, from when the games were there.
+rm -f /etc/nginx/snippets/games-moved.conf /etc/nginx/snippets/games-app.conf
 
-# Once charehco.ir has its certificate: HTTPS there, and the old address sends people to it.
-moved() { [ -s /etc/letsencrypt/live/charehco.ir/fullchain.pem ]; }
-games_old() { if moved; then echo games-moved; else echo games-site; fi; }
+# Once charehco.ir has its certificate: HTTPS there.
+charehco_https() { [ -s /etc/letsencrypt/live/charehco.ir/fullchain.pem ]; }
 
 http_sites() {
   cat <<'EOF'
@@ -230,17 +218,8 @@ server {
     if ($via_cdn = 0) { return 301 https://chareharch.ir$request_uri; }
     location / { return 301 $visitor_scheme://chareharch.ir$request_uri; }
 }
-
-server {
-    listen 80;
-    listen [::]:80;
-    server_name games.chareharch.ir;
-    include snippets/acme.conf;
-    if ($via_cdn = 0) { return 301 https://games.chareharch.ir$request_uri; }
 EOF
-  echo "    include snippets/$(games_old).conf;"
-  echo "}"
-  if moved; then
+  if charehco_https; then
     cat <<'EOF'
 
 server {
@@ -320,19 +299,8 @@ server {
     include snippets/acme.conf;
     location / { return 301 $visitor_scheme://chareharch.ir$request_uri; }
 }
-
-server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    http2 on;
-    server_name games.chareharch.ir;
-    ssl_certificate     /etc/letsencrypt/live/games.chareharch.ir/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/games.chareharch.ir/privkey.pem;
-    include snippets/acme.conf;
 EOF
-  echo "    include snippets/$(games_old).conf;"
-  echo "}"
-  if moved; then
+  if charehco_https; then
     cat <<'EOF'
 
 server {
@@ -361,7 +329,7 @@ EOF
 }
 
 have_certs() {
-  [ -s /etc/letsencrypt/live/chareharch.ir/fullchain.pem ] && [ -s /etc/letsencrypt/live/games.chareharch.ir/fullchain.pem ]
+  [ -s /etc/letsencrypt/live/chareharch.ir/fullchain.pem ]
 }
 
 rm -f /etc/nginx/sites-enabled/default
@@ -394,7 +362,6 @@ cert() { # cert NAME DOMAIN...
     --agree-tos --register-unsafely-without-email --non-interactive --keep-until-expiring --expand
 }
 cert chareharch.ir chareharch.ir www.chareharch.ir
-cert games.chareharch.ir games.chareharch.ir
 # charehco.ir only once both names have an address (Let's Encrypt can't check them before). A failure (the names
 # don't point here yet) leaves everything else as it is.
 if getent ahostsv4 charehco.ir > /dev/null && getent ahostsv4 www.charehco.ir > /dev/null; then
@@ -403,12 +370,12 @@ else
   echo "!! charehco.ir: its names have no address yet, so no certificate. Run this again once they point here." >&2
 fi
 # Without it, cron tries again every half hour (see the top).
-if moved; then
+if charehco_https; then
   rm -f /etc/cron.d/charehco-https
 elif [ -x /usr/local/sbin/setup-nginx ]; then
   cat > /etc/cron.d/charehco-https <<'EOF'
-# Until charehco.ir has its certificate: setup-nginx gets it once both names point at this server, turns on HTTPS and
-# the move from games.chareharch.ir, and removes this file (setup-nginx.sh in the Games repository, deploy/vps).
+# Until charehco.ir has its certificate: setup-nginx gets it once both names point at this server, turns on HTTPS
+# and removes this file (setup-nginx.sh in the Games repository, deploy/vps).
 */30 * * * * root /usr/local/sbin/setup-nginx --once-charehco-points-here 2>&1 | logger -t setup-nginx
 EOF
   echo "== cron tries again every half hour (/etc/cron.d/charehco-https)"
@@ -418,17 +385,23 @@ echo "== both ports"
 { http_sites; https_sites; } > /etc/nginx/sites-available/sites.conf
 apply
 
+# games.chareharch.ir's certificate, from when the games were there: nothing uses it any more.
+if [ -d /etc/letsencrypt/live/games.chareharch.ir ]; then
+  echo "== deleting games.chareharch.ir's old certificate"
+  certbot delete --cert-name games.chareharch.ir --non-interactive || echo "!! games.chareharch.ir's certificate is still there (see above)" >&2
+fi
+
 echo "== checks (on this server, straight in, not through the CDN)"
-names="chareharch.ir www.chareharch.ir games.chareharch.ir"
-if moved; then names="$names charehco.ir www.charehco.ir"; fi
+names="chareharch.ir www.chareharch.ir"
+if charehco_https; then names="$names charehco.ir www.charehco.ir"; fi
 for h in $names; do
   printf "%-20s http  " "$h"; curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" -H "Host: $h" http://127.0.0.1/
   printf "%-20s https " "$h"; curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" --resolve "$h:443:127.0.0.1" "https://$h/"
 done
-if moved; then site=https://charehco.ir port=443; else site=http://charehco.ir port=80; fi
+if charehco_https; then site=https://charehco.ir port=443; else site=http://charehco.ir port=80; fi
 for p in / /en/ /tarkib/ /jaddeh/ /admin/ /aadmin /race/ /api/health /nothing-here; do
   printf "%-34s " "$site$p"; curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" --resolve "charehco.ir:$port:127.0.0.1" "$site$p"
 done
-printf "%-34s " "https://games.chareharch.ir/api/health"; curl -s -o /dev/null -w "%{http_code}\n" --resolve "games.chareharch.ir:443:127.0.0.1" https://games.chareharch.ir/api/health
+printf "%-34s " "games.chareharch.ir (gone), http"; curl -s -o /dev/null -w "%{http_code}\n" -H "Host: games.chareharch.ir" http://127.0.0.1/ || echo "closed"
 printf "%-34s " "unknown name, https"; curl -sk -o /dev/null -w "%{http_code}\n" --resolve "example.com:443:127.0.0.1" https://example.com/ || echo "closed"
 certbot certificates 2>/dev/null | grep -E "Certificate Name|Domains|Expiry"
