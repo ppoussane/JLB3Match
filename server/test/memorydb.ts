@@ -8,13 +8,27 @@ export interface MemUser {
   id: number;
   username: string;
   password_hash: string;
+  /** When an admin set the password, until the player picks their own. */
+  password_reset_at?: Date | null;
   email?: string | null;
   phone?: string | null;
+  /** When a texted code proved `phone` (users.verified_phone is the number then). */
+  phone_verified_at?: Date | null;
   google_id?: string | null;
   team_id: number | null;
   banned: number;
   created_at: Date;
   last_seen_at: Date | null;
+}
+
+export interface MemPasswordRequest {
+  id: number;
+  user_id: number;
+  phone: string;
+  created_at: Date;
+  closed_at: Date | null;
+  closed_by: number | null;
+  outcome: 'reset' | 'dismissed' | null;
 }
 
 export interface MemCode {
@@ -129,6 +143,7 @@ export function memoryDb() {
   const purchases: MemPurchase[] = [];
   const wallet: { user_id: number; delta: number; kind: string; ref: string; created_at: Date }[] = [];
   const challenges: MemChallenge[] = [];
+  const passwordRequests: MemPasswordRequest[] = [];
   const time = (d: unknown) => (d as Date).getTime();
   const challengeById = (id: unknown) => challenges.find((c) => c.id === id);
   /** A challenge with its players' names, as challenges.ts selects it. */
@@ -182,26 +197,126 @@ export function memoryDb() {
   const purchaseRow = (x: MemPurchase) => ({ ...x, username: x.user_id === null ? null : (userById(x.user_id)?.username ?? null) });
   const changed = (n: number) => ({ insertId: 0, affectedRows: n });
   const userById = (id: unknown) => users.find((u) => u.id === id);
+  /** A players' row as the admin panel selects it (routes/admin.ts). */
+  const adminUserRow = (u: MemUser) => ({
+    ...u,
+    email: u.email ?? null,
+    phone: u.phone ?? null,
+    phone_verified_at: u.phone_verified_at ?? null,
+    has_password: u.password_hash ? 1 : 0,
+    password_reset_at: u.password_reset_at ?? null,
+    runs: 0,
+    wins: 0,
+  });
+  /** The players an admin search finds: params are the search's (three LIKEs, then maybe a phone and an id). */
+  const adminUsers = (params: unknown[]) => {
+    if (params.length === 0) return users;
+    const text = String(p(params, 0)).slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase();
+    const rest = params.slice(3);
+    return users.filter(
+      (u) => u.username.toLowerCase().includes(text) || (u.email ?? '').includes(text) || (u.phone ?? '').includes(text) || rest.includes(u.phone) || rest.includes(u.id),
+    );
+  };
   const boardRow = (b: MemBest) => ({ user_id: b.user_id, username: userById(b.user_id)!.username, distance: b.distance, car_id: b.car_id });
   const visible = (b: MemBest) => userById(b.user_id)?.banned === 0;
 
   db.on(/^SELECT 1 AS ok$/, [{ ok: 1 }])
     // ---- accounts
-    .on(/^SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = \?$/, (params) =>
-      users.filter((u) => u.username.toLowerCase() === String(p(params, 0)).toLowerCase()).map((u) => ({ ...u })),
+    .on(/^SELECT id, username, password_hash(, password_reset_at)?, team_id, banned, created_at FROM users WHERE username = \?$/, (params) =>
+      users.filter((u) => u.username.toLowerCase() === String(p(params, 0)).toLowerCase()).map((u) => ({ ...u, password_reset_at: u.password_reset_at ?? null })),
     )
-    .on(/^SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE email = \?$/, (params) =>
-      users.filter((u) => u.email === p(params, 0)).map((u) => ({ ...u })),
+    .on(/^SELECT id, username, password_hash(, password_reset_at)?, team_id, banned, created_at FROM users WHERE email = \?$/, (params) =>
+      users.filter((u) => u.email === p(params, 0)).map((u) => ({ ...u, password_reset_at: u.password_reset_at ?? null })),
     )
-    // Accounts made with an email address and a password.
-    .on(/^INSERT INTO users \(username, password_hash, email, team_id, created_at, last_seen_at\) VALUES \(\?, \?, \?, \?, \?, \?\)$/, (params) => {
-      const [username, hash, email, teamId, created, seen] = params as [string, string, string, number | null, Date, Date];
+    // Accounts made with a username and a password (and a mobile number, if they gave one).
+    .on(/^INSERT INTO users \(username, password_hash, phone, team_id, created_at, last_seen_at\) VALUES \(\?, \?, \?, \?, \?, \?\)$/, (params) => {
+      const [username, hash, phone, teamId, created, seen] = params as [string, string, string | null, number | null, Date, Date];
       if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) throw duplicate();
-      if (users.some((u) => u.email === email)) throw Object.assign(duplicate(), { message: `Duplicate entry '${email}' for key 'users.uq_users_email'` });
-      const user: MemUser = { id: users.length + 1, username, password_hash: hash, email, phone: null, google_id: null, team_id: teamId, banned: 0, created_at: created, last_seen_at: seen };
+      const user: MemUser = { id: users.length + 1, username, password_hash: hash, email: null, phone, google_id: null, team_id: teamId, banned: 0, created_at: created, last_seen_at: seen };
       users.push(user);
       return { insertId: user.id, affectedRows: 1 };
     })
+    // ---- account settings and forgotten passwords (routes/account.ts)
+    .on(/^SELECT phone, phone_verified_at, password_hash, password_reset_at FROM users WHERE id = \?$/, (params) =>
+      users
+        .filter((u) => u.id === p(params, 0))
+        .map((u) => ({ phone: u.phone ?? null, phone_verified_at: u.phone_verified_at ?? null, password_hash: u.password_hash, password_reset_at: u.password_reset_at ?? null })),
+    )
+    .on(/^UPDATE users SET phone = \?, phone_verified_at = NULL WHERE id = \?$/, (params) => {
+      const u = userById(p(params, 1));
+      if (u) Object.assign(u, { phone: p(params, 0), phone_verified_at: null });
+      return changed(u ? 1 : 0);
+    })
+    .on(/^UPDATE users SET password_hash = \?, password_reset_at = (NULL|\?) WHERE id = \?$/, (params) => {
+      const u = userById(params[params.length - 1]);
+      if (u) Object.assign(u, { password_hash: p(params, 0), password_reset_at: params.length === 3 ? p(params, 1) : null });
+      return changed(u ? 1 : 0);
+    })
+    .on(/^DELETE FROM sessions WHERE kind = 'user' AND subject_id = \?( AND token_hash <> \?)?$/, (params) => {
+      const gone = sessions.filter((x) => x.kind === 'user' && x.subject_id === p(params, 0) && x.token_hash !== p(params, 1));
+      for (const x of gone) sessions.splice(sessions.indexOf(x), 1);
+      return changed(gone.length);
+    })
+    .on(/^SELECT id, banned FROM users WHERE username = \?$/, (params) =>
+      users.filter((u) => u.username.toLowerCase() === String(p(params, 0)).toLowerCase()).map((u) => ({ id: u.id, banned: u.banned })),
+    )
+    .on(/^SELECT id FROM password_requests WHERE user_id = \? AND closed_at IS NULL$/, (params) =>
+      passwordRequests.filter((r) => r.user_id === p(params, 0) && r.closed_at === null).map((r) => ({ id: r.id })),
+    )
+    .on(/^UPDATE password_requests SET phone = \?, created_at = \? WHERE id = \?$/, (params) => {
+      const r = passwordRequests.find((x) => x.id === p(params, 2));
+      if (r) Object.assign(r, { phone: p(params, 0), created_at: p(params, 1) });
+      return changed(r ? 1 : 0);
+    })
+    .on(/^INSERT INTO password_requests \(user_id, phone, created_at\) VALUES \(\?, \?, \?\)$/, (params) => {
+      const r: MemPasswordRequest = {
+        id: passwordRequests.length + 1,
+        user_id: p(params, 0) as number,
+        phone: p(params, 1) as string,
+        created_at: p(params, 2) as Date,
+        closed_at: null,
+        closed_by: null,
+        outcome: null,
+      };
+      passwordRequests.push(r);
+      return { insertId: r.id, affectedRows: 1 };
+    })
+    // ---- the admin panel's players and their forgotten passwords (routes/admin.ts; runs are Tarkib's, so none here)
+    .on(/^SELECT u\.id, u\.username, u\.email, u\.phone, u\.phone_verified_at, .* FROM users u( WHERE .*)? ORDER BY u\.created_at DESC, u\.id DESC LIMIT \? OFFSET \?$/, (params) => {
+      const [limit, offset] = params.slice(-2) as number[];
+      return adminUsers(params.slice(0, -2))
+        .sort((a, b) => time(b.created_at) - time(a.created_at) || b.id - a.id)
+        .slice(offset, offset + limit)
+        .map(adminUserRow);
+    })
+    .on(/^SELECT COUNT\(\*\) AS n FROM users u( WHERE .*)?$/, (params) => [{ n: adminUsers(params).length }])
+    .on(/^SELECT u\.id, u\.username, u\.email, u\.phone, u\.phone_verified_at, .* FROM users u WHERE u\.id = \?$/, (params) =>
+      users.filter((u) => u.id === p(params, 0)).map(adminUserRow),
+    )
+    .on(/^UPDATE users SET banned = (0|1) WHERE id = \?$/, (params) => {
+      const u = userById(p(params, 0));
+      if (u) u.banned = db.calls[db.calls.length - 1].sql.includes('banned = 1') ? 1 : 0;
+      return changed(u ? 1 : 0);
+    })
+    .on(/^UPDATE password_requests SET closed_at = \?, closed_by = \?, outcome = 'reset' WHERE user_id = \? AND closed_at IS NULL$/, (params) => {
+      const open = passwordRequests.filter((r) => r.user_id === p(params, 2) && r.closed_at === null);
+      for (const r of open) Object.assign(r, { closed_at: p(params, 0), closed_by: p(params, 1), outcome: 'reset' });
+      return changed(open.length);
+    })
+    .on(/^UPDATE password_requests SET closed_at = \?, closed_by = \?, outcome = 'dismissed' WHERE id = \? AND closed_at IS NULL$/, (params) => {
+      const r = passwordRequests.find((x) => x.id === p(params, 2) && x.closed_at === null);
+      if (r) Object.assign(r, { closed_at: p(params, 0), closed_by: p(params, 1), outcome: 'dismissed' });
+      return changed(r ? 1 : 0);
+    })
+    .on(/^SELECT p\.id, p\.user_id, p\.phone, p\.created_at, u\.username, u\.phone AS account_phone, u\.banned FROM password_requests p JOIN users u ON u\.id = p\.user_id WHERE p\.closed_at IS NULL/, () =>
+      passwordRequests
+        .filter((r) => r.closed_at === null)
+        .sort((a, b) => time(b.created_at) - time(a.created_at) || b.id - a.id)
+        .map((r) => {
+          const u = userById(r.user_id)!;
+          return { id: r.id, user_id: r.user_id, phone: r.phone, created_at: r.created_at, username: u.username, account_phone: u.phone ?? null, banned: u.banned };
+        }),
+    )
     .on(/^SELECT id, username, banned, created_at FROM users WHERE id = \?$/, (params) => users.filter((u) => u.id === p(params, 0)).map((u) => ({ ...u })))
     .on(/^UPDATE users SET last_seen_at = \? WHERE id = \?$/, (params) => {
       const u = userById(p(params, 1));
@@ -295,9 +410,10 @@ export function memoryDb() {
       if (c) c.used_at = p(params, 0) as Date;
       return changed(c ? 1 : 0);
     })
-    .on(/^SELECT id, username, team_id, banned, created_at(, google_id, password_hash)? FROM users WHERE (phone|email|google_id) = \?$/, (params) => {
-      const column = /WHERE (\w+)/.exec(db.calls[db.calls.length - 1].sql)![1] as 'phone' | 'email' | 'google_id';
-      return users.filter((u) => u[column] === p(params, 0)).map((u) => ({ ...u, google_id: u.google_id ?? null }));
+    .on(/^SELECT id, username, team_id, banned, created_at(, google_id, password_hash)? FROM users WHERE (verified_phone|email|google_id) = \?$/, (params) => {
+      const column = /WHERE (\w+)/.exec(db.calls[db.calls.length - 1].sql)![1] as 'verified_phone' | 'email' | 'google_id';
+      const has = (u: MemUser) => (column === 'verified_phone' ? !!u.phone_verified_at && u.phone === p(params, 0) : u[column] === p(params, 0));
+      return users.filter(has).map((u) => ({ ...u, google_id: u.google_id ?? null }));
     })
     .on(/^UPDATE users SET google_id = \? WHERE id = \? AND google_id IS NULL$/, (params) => {
       const u = users.find((x) => x.id === p(params, 1) && !x.google_id);
@@ -305,13 +421,14 @@ export function memoryDb() {
       if (u) u.google_id = p(params, 0) as string;
       return changed(u ? 1 : 0);
     })
-    // Accounts made with a texted code, and with Google.
-    .on(/^INSERT INTO users \(username, password_hash, (phone|email, google_id), team_id, created_at, last_seen_at\) VALUES \(\?, '', \?,( \?,)? NULL, \?, \?\)$/, (params) => {
+    // Accounts made with a texted code (the number proved), and with Google.
+    .on(/^INSERT INTO users \(username, password_hash, (phone, phone_verified_at|email, google_id), team_id, created_at, last_seen_at\) VALUES \(\?, '', \?, \?, NULL, \?, \?\)$/, (params) => {
       const google = db.calls[db.calls.length - 1].sql.includes('google_id');
       const [username, phone, email, googleId] = google ? [p(params, 0), null, p(params, 1), p(params, 2)] : [p(params, 0), p(params, 1), null, null];
       const [created, seen] = params.slice(-2) as Date[];
       const name = String(username);
-      if (users.some((u) => u.username.toLowerCase() === name.toLowerCase() || (email && u.email === email) || (phone && u.phone === phone) || (googleId && u.google_id === googleId)))
+      const provedHere = (u: MemUser) => !!phone && !!u.phone_verified_at && u.phone === phone;
+      if (users.some((u) => u.username.toLowerCase() === name.toLowerCase() || (email && u.email === email) || provedHere(u) || (googleId && u.google_id === googleId)))
         throw duplicate();
       const user: MemUser = {
         id: users.length + 1,
@@ -319,6 +436,7 @@ export function memoryDb() {
         password_hash: '',
         email: email as string | null,
         phone: phone as string | null,
+        phone_verified_at: google ? null : (p(params, 2) as Date),
         google_id: googleId as string | null,
         team_id: null,
         banned: 0,
@@ -677,5 +795,5 @@ export function memoryDb() {
       return changed(1);
     });
 
-  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges };
+  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges, passwordRequests };
 }

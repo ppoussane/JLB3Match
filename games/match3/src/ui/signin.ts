@@ -1,8 +1,9 @@
 /**
  * Signing in or up, as an HTML form over the game (real inputs: phones show the right keyboard, and password
- * managers fill them in). An email address and a password, or "Continue with Google" when the server has it set
- * up. Codes by text message to a mobile number show only while the server has them on (SMS_SIGN_IN). A forgotten
- * password can't be reset yet: that waits for the server to send email.
+ * managers fill them in). A username and a password; a new account may add a mobile number, to get a new password
+ * at if the player forgets theirs. "Forgot your password?" asks the admins for one, sent to a mobile number (by
+ * hand, until the server can text). "Continue with Google" shows when the server has it set up, and codes by text
+ * message only while the server has them on (SMS_SIGN_IN).
  */
 import type { AuthResponse, GoogleSignIn, GoogleUsernameRequired } from '../content/types';
 import { digits, isFa, t } from '../i18n';
@@ -10,16 +11,15 @@ import { ApiFailure, api } from '../state/api';
 import { GoogleCodeError, googleReady, loadGoogle, requestGoogleCode, signInOptions } from '../state/google';
 import { type FormHandle, addFormStyles } from './dom';
 
-type Method = 'signin' | 'signup' | 'sms';
+type Method = 'signin' | 'signup' | 'forgot' | 'sms';
 /** Signing in with a texted code: the number, then the code, then a username for a new number. */
 type Step = 'address' | 'code' | 'username';
 /** A Google account new here, picking its username: the server's ticket, and the Google account's address. */
 type GoogleSignup = Pick<GoogleUsernameRequired, 'ticket' | 'email'>;
 
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-/** The shortest password the server takes for a new account. */
-const PASSWORD_MIN = 8;
+/** The shortest password the server takes. */
+export const PASSWORD_MIN = 8;
 
 /** Google's four-colour "G", which its branding puts on the button unchanged. */
 const GOOGLE_G = `<svg viewBox="0 0 48 48" aria-hidden="true">
@@ -38,18 +38,22 @@ export interface SignInOpts {
   onSignedIn: (res: AuthResponse) => Promise<void>;
 }
 
-type Props<K extends keyof HTMLElementTagNameMap> = Partial<Omit<HTMLElementTagNameMap[K], 'style'>>;
+export type Props<K extends keyof HTMLElementTagNameMap> = Partial<Omit<HTMLElementTagNameMap[K], 'style'>>;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props<K> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
+/** An element with these properties and children (also for ui/settings.ts). */
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props<K> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   Object.assign(e, props);
   e.append(...children);
   return e;
 }
 
-/** Persian and Arabic digits typed in a code, as 0-9. */
+/** Persian and Arabic digits typed in a code or a number, as 0-9. */
 const westernDigits = (s: string): string =>
   s.replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+
+/** Enough digits for a mobile number (the server checks the rest): 0912 345 6789, +44 7700 900123. */
+export const looksLikePhone = (s: string): boolean => westernDigits(s).replace(/\D/g, '').length >= 10;
 
 const message = (e: unknown): string => (e instanceof ApiFailure || e instanceof GoogleCodeError ? e.message : t('Something went wrong. Try again.'));
 
@@ -83,9 +87,12 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
   /** Goes back with the code: only this device has it. */
   let challenge = '';
   let code = '';
-  let email = '';
   let username = '';
   let password = '';
+  /** A new account's mobile number (optional), or where a forgotten password's new one goes. */
+  let phone = '';
+  /** The number a forgotten-password request was sent with: the form then says so. */
+  let requested: string | null = null;
   let error = '';
   let busy = false;
   let resendAt = 0;
@@ -121,6 +128,7 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
     method = next;
     step = 'address';
     signup = null;
+    requested = null;
     error = '';
     googleError = '';
     render(true);
@@ -154,26 +162,39 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
       nodes.push(label(t('Pick a username for your new account'), u), u, el('small', { textContent: t('Your username is shown on the tables. Only English letters, digits and _ are allowed.') }));
       main = u;
     } else if (method === 'signin') {
-      // An account made before emails signs in with its username here too.
-      const e = input('email', email, (v) => (email = v), { type: 'email', inputMode: 'email', autocomplete: 'username', maxLength: 190 });
+      // Accounts made with an email address can sign in with it too: room for one.
+      const u = input('username', username, (v) => (username = v), { type: 'text', autocomplete: 'username', maxLength: 190 });
       const p = input('password', password, (v) => (password = v), { type: 'password', autocomplete: 'current-password', maxLength: 200 });
-      nodes.push(label(t('Email'), e), e, label(t('Password'), p), p);
-      main = e;
+      nodes.push(label(t('Username'), u), u, label(t('Password'), p), p);
+      main = u;
     } else if (method === 'signup') {
-      const e = input('email', email, (v) => (email = v), { type: 'email', inputMode: 'email', autocomplete: 'email', maxLength: 190 });
       const u = input('username', username, (v) => (username = v), { type: 'text', autocomplete: 'username', maxLength: 20 });
       const p = input('password', password, (v) => (password = v), { type: 'password', autocomplete: 'new-password', maxLength: 200 });
+      const ph = input('phone', phone, (v) => (phone = v), { type: 'tel', inputMode: 'tel', autocomplete: 'tel', maxLength: 24, placeholder: digits('0912 345 6789') });
       nodes.push(
-        label(t('Email'), e),
-        e,
         label(t('Username'), u),
         u,
         el('small', { textContent: t('Your username is shown on the tables. Only English letters, digits and _ are allowed.') }),
         label(t('Password'), p),
         p,
-        el('small', { textContent: t("At least {n} characters. Keep it safe: it can't be reset yet.", { n: PASSWORD_MIN }) }),
+        el('small', { textContent: t('At least {n} characters.', { n: PASSWORD_MIN }) }),
+        label(t('Mobile number (optional)'), ph),
+        ph,
+        el('small', { textContent: t("If you forget your password, we'll send a new one to this number.") }),
       );
-      main = e;
+      main = u;
+    } else if (method === 'forgot') {
+      if (requested) {
+        const shownTo = el('b', { dir: 'ltr', textContent: digits(requested) });
+        const [before, after] = t("Request sent. We'll send a new password to {phone} soon. Sign in with it, then pick your own in your account.").split('{phone}');
+        nodes.push(el('p', { className: 'md-msg' }, before, shownTo, after ?? ''));
+      } else {
+        nodes.push(el('p', { className: 'md-msg', textContent: t("Forgot your password? Give us your username and a mobile number: we'll send a new password there.") }));
+        const u = input('username', username, (v) => (username = v), { type: 'text', autocomplete: 'username', maxLength: 20 });
+        const ph = input('phone', phone, (v) => (phone = v), { type: 'tel', inputMode: 'tel', autocomplete: 'tel', maxLength: 24, placeholder: digits('0912 345 6789') });
+        nodes.push(label(t('Username'), u), u, label(t('Mobile number'), ph), ph);
+        main = u;
+      }
     } else if (step === 'address') {
       const a = input('address', address, (v) => (address = v), { type: 'tel', inputMode: 'tel', autocomplete: 'tel', maxLength: 24, placeholder: digits('0912 345 6789') });
       nodes.push(label(t('Mobile number'), a), a);
@@ -197,10 +218,14 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
       ? t('One moment…')
       : signup || method === 'signup' || (method === 'sms' && step === 'username')
         ? t('CREATE ACCOUNT')
-        : method === 'signin' || step === 'code'
-          ? t('SIGN IN')
-          : t('SEND CODE');
-    nodes.push(el('button', { type: 'submit', textContent: submitText, disabled: busy }), el('div', { className: 'md-error', textContent: error }));
+        : method === 'forgot'
+          ? t('SEND REQUEST')
+          : method === 'signin' || step === 'code'
+            ? t('SIGN IN')
+            : t('SEND CODE');
+    // A sent request leaves nothing to send: only the way back to signing in.
+    if (!requested) nodes.push(el('button', { type: 'submit', textContent: submitText, disabled: busy }));
+    nodes.push(el('div', { className: 'md-error', textContent: error }));
 
     if (method === 'sms' && step !== 'address') {
       const resend = link('', () => void send());
@@ -215,12 +240,14 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
     } else if (!signup) {
       renderGoogle();
       const links: Node[] = [];
-      if (method === 'signin') links.push(link(t('New here? Create an account'), () => go('signup')));
+      if (method === 'signin') links.push(link(t('Forgot your password?'), () => go('forgot')), link(t('New here? Create an account'), () => go('signup')));
       else if (method === 'signup') links.push(link(t('Have an account? Sign in'), () => go('signin')));
-      else links.push(link(t('Sign in with your email'), () => go('signin')));
+      else links.push(link(t('Back to sign in'), () => go('signin')));
       renderSms();
       if (method === 'sms') nodes.push(el('small', { className: 'md-center', textContent: t('New here? The code makes your account. No password to remember.') }));
-      nodes.push(googleBox, el('div', { className: 'md-links' }, ...links), smsBox);
+      // Asking for a new password is about this one account: no other ways in next to it.
+      if (method === 'forgot') nodes.push(el('div', { className: 'md-links' }, ...links));
+      else nodes.push(googleBox, el('div', { className: 'md-links' }, ...links), smsBox);
     }
     form.replaceChildren(...nodes);
     place();
@@ -275,8 +302,8 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
   }
 
   async function signInWithPassword(): Promise<void> {
-    const login = email.trim();
-    if (!login || !password) return fail(t('Enter your email and password.'));
+    const login = username.trim();
+    if (!login || !password) return fail(t('Enter your username and password.'));
     error = '';
     working(true);
     try {
@@ -290,16 +317,35 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
   }
 
   async function createAccount(): Promise<void> {
-    const mail = email.trim();
     const name = username.trim();
-    if (!EMAIL_RE.test(mail)) return fail(t('Enter a valid email address.'));
+    const mobile = phone.trim();
     if (!USERNAME_RE.test(name)) return fail(t('Usernames are 3 to 20 English letters, digits or underscores.'));
     if (password.length < PASSWORD_MIN) return fail(t('Passwords need at least {n} characters.', { n: PASSWORD_MIN }));
+    if (mobile && !looksLikePhone(mobile)) return fail(t('Enter your mobile number, like 0912 345 6789.'));
     error = '';
     working(true);
     try {
-      await opts.onSignedIn(await api.register({ email: mail, username: name, password }));
+      await opts.onSignedIn(await api.register({ username: name, password, ...(mobile ? { phone: mobile } : {}) }));
       return;
+    } catch (e) {
+      error = message(e);
+    }
+    busy = false;
+    render();
+  }
+
+  /** A forgotten password: the request goes to the admins, and the form says where the new one will come. */
+  async function askForPassword(): Promise<void> {
+    if (requested) return go('signin');
+    const name = username.trim();
+    const mobile = phone.trim();
+    if (!name) return fail(t('Enter your username.'));
+    if (!looksLikePhone(mobile)) return fail(t('Enter your mobile number, like 0912 345 6789.'));
+    error = '';
+    working(true);
+    try {
+      await api.forgotPassword({ username: name, phone: mobile });
+      requested = mobile;
     } catch (e) {
       error = message(e);
     }
@@ -384,7 +430,17 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
     e.preventDefault();
     if (busy) return;
     googleError = '';
-    void (signup ? pickGoogleUsername(signup.ticket) : method === 'signin' ? signInWithPassword() : method === 'signup' ? createAccount() : step === 'address' ? send() : verify());
+    void (signup
+      ? pickGoogleUsername(signup.ticket)
+      : method === 'signin'
+        ? signInWithPassword()
+        : method === 'signup'
+          ? createAccount()
+          : method === 'forgot'
+            ? askForPassword()
+            : step === 'address'
+              ? send()
+              : verify());
   });
   render();
   document.body.appendChild(form);

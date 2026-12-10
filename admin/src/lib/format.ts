@@ -49,3 +49,9 @@ export const slugify = (name: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'team';
+
+/** An Iranian mobile number as people write it (+989121234567 → 0912 123 4567); any other number as it is. */
+export function phone(p: string): string {
+  const m = /^\+98(9\d{2})(\d{3})(\d{4})$/.exec(p);
+  return m ? `0${m[1]} ${m[2]} ${m[3]}` : p;
+}

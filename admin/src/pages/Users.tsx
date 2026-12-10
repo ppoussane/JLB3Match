@@ -1,13 +1,21 @@
 import { useState } from 'react';
-import type { AdminUser, UsersResponse } from '@server/admin-api';
+import type { AdminPasswordRequest, AdminUser, UsersResponse } from '@server/admin-api';
 import { api } from '../api';
 import { Crest } from '../components/art';
-import { Button, ErrorBox, PageHeader, Spinner, confirmDialog, toast, toastError } from '../components/ui';
-import { ago, date, num } from '../lib/format';
+import { Button, Card, ErrorBox, Field, Modal, PageHeader, Spinner, confirmDialog, toast, toastError } from '../components/ui';
+import { ago, date, num, phone } from '../lib/format';
 import { useDebounced, useLoad } from '../lib/hooks';
-import { useTeams } from '../lib/store';
+import { passwordRequestsStore, usePasswordRequests, useTeams } from '../lib/store';
 
 const PAGE = 50;
+
+/** Who gets a new password: a player, and the request they sent if they asked for it. */
+interface Resetting {
+  userId: number;
+  username: string;
+  accountPhone: string | null;
+  request: AdminPasswordRequest | null;
+}
 
 export function Users() {
   const [search, setSearch] = useState('');
@@ -17,6 +25,7 @@ export function Users() {
   const teams = useTeams();
   const teamById = new Map((teams ?? []).map((t) => [t.id, t]));
   const [busy, setBusy] = useState<number | null>(null);
+  const [resetting, setResetting] = useState<Resetting | null>(null);
 
   const replace = (u: AdminUser): void => users.setData((d) => ({ total: d?.total ?? 0, users: (d?.users ?? []).map((x) => (x.id === u.id ? u : x)) }));
 
@@ -40,6 +49,7 @@ export function Users() {
     try {
       await api.del(`/users/${u.id}`);
       users.setData((d) => ({ total: Math.max(0, (d?.total ?? 1) - 1), users: (d?.users ?? []).filter((x) => x.id !== u.id) }));
+      passwordRequestsStore.refresh().catch(() => undefined);
       toast(`${u.username} deleted`);
     } catch (e) {
       toastError(e);
@@ -52,11 +62,12 @@ export function Users() {
   return (
     <>
       <PageHeader title="Players" />
+      <PasswordRequests onAnswer={(r) => setResetting({ userId: r.userId, username: r.username, accountPhone: r.accountPhone, request: r })} />
       <div className="toolbar">
         <input
           type="search"
           className="search"
-          placeholder="Search by username, email, phone or id"
+          placeholder="Search by username, mobile number, email or id"
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -92,7 +103,21 @@ export function Users() {
                     <td className="nowrap">
                       <strong>{u.username}</strong> <span className="muted">#{u.id}</span>
                       {u.banned && <span className="pill pill-banned">Banned</span>}
-                      {(u.email || u.phone) && <div className="muted small">{u.email ?? u.phone}</div>}
+                      {u.passwordReset && (
+                        <span className="pill pill-draft" title="An admin set their password and they haven't picked their own yet">
+                          New password sent
+                        </span>
+                      )}
+                      {!u.hasPassword && (
+                        <span className="pill" title="Made with a texted code or Google: no password until an admin sets one">
+                          No password
+                        </span>
+                      )}
+                      {(u.phone || u.email) && (
+                        <div className="muted small">
+                          {[u.phone && `${phone(u.phone)}${u.phoneVerified ? ' ✓' : ''}`, u.email].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
                     </td>
                     <td className="nowrap">
                       <span className="team-cell">
@@ -105,6 +130,9 @@ export function Users() {
                     <td className="num">{num(u.runs)}</td>
                     <td className="num">{num(u.wins)}</td>
                     <td className="actions">
+                      <Button small disabled={busy === u.id} onClick={() => setResetting({ userId: u.id, username: u.username, accountPhone: u.phone, request: null })}>
+                        Set password
+                      </Button>
                       <Button small busy={busy === u.id} onClick={() => ban(u, !u.banned)}>
                         {u.banned ? 'Unban' : 'Ban'}
                       </Button>
@@ -132,6 +160,198 @@ export function Users() {
           </Button>
         </div>
       )}
+      {resetting && (
+        <SetPassword
+          who={resetting}
+          onClose={() => setResetting(null)}
+          onDone={(u) => {
+            replace(u);
+            passwordRequestsStore.refresh().catch(() => undefined);
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** How the number a player asked at compares with the one on their account: the same is a good sign it's them. */
+function numberCheck(r: AdminPasswordRequest): { text: string; ok: boolean } {
+  if (r.accountPhone === r.phone) return { text: 'the number on their account', ok: true };
+  if (r.accountPhone === null) return { text: 'their account has no number: make sure it is them', ok: false };
+  return { text: `their account has ${phone(r.accountPhone)}: make sure it is them`, ok: false };
+}
+
+/** Forgotten passwords waiting for an answer, at the top of the page (nothing when there are none). */
+function PasswordRequests({ onAnswer }: { onAnswer: (r: AdminPasswordRequest) => void }) {
+  const requests = usePasswordRequests();
+  const [busy, setBusy] = useState<number | null>(null);
+  if (!requests?.length) return null;
+
+  const dismiss = async (r: AdminPasswordRequest): Promise<void> => {
+    if (!(await confirmDialog({ title: `Close ${r.username}'s request?`, message: 'Their password stays as it is. Do this for a request they did not send.', confirm: 'Close request' }))) return;
+    setBusy(r.id);
+    try {
+      await api.post(`/password-requests/${r.id}/dismiss`);
+      passwordRequestsStore.set(requests.filter((x) => x.id !== r.id));
+      toast('Request closed');
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card title={`Forgotten passwords (${requests.length})`} className="requests-card">
+      <p className="muted small">
+        These players asked for a new password in a game. Set one, then send it to the number they gave (texts can't go out from here yet). After they sign in with it, the
+        game asks them to pick their own.
+      </p>
+      <div className="list">
+        {requests.map((r) => {
+          const check = numberCheck(r);
+          return (
+            <div key={r.id} className="list-row">
+              <div className="grow">
+                <div className="row-title">
+                  {r.username} <span className="muted">#{r.userId}</span>
+                  {r.banned && <span className="pill pill-banned">Banned</span>}
+                </div>
+                <div className="row-meta">
+                  <span>asked {ago(r.createdAt)}</span>
+                  <span>
+                    send to <strong dir="ltr">{phone(r.phone)}</strong>
+                  </span>
+                  <span className={check.ok ? 'ok-text' : 'warning-text'}>{check.text}</span>
+                </div>
+              </div>
+              <div className="row-actions">
+                <Button small kind="primary" disabled={busy === r.id} onClick={() => onAnswer(r)}>
+                  Set new password
+                </Button>
+                <Button small kind="ghost" busy={busy === r.id} onClick={() => dismiss(r)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+/** Easy to read out and type: no 0/o or 1/l/i. Two groups of four, like "kq7m-4tzp". */
+function newPassword(): string {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  const chars = [...bytes].map((b) => letters[b % letters.length]);
+  return `${chars.slice(0, 4).join('')}-${chars.slice(4).join('')}`;
+}
+
+/** The text to send the player with their new password, in Persian (the players' language); the password on a line of its own, so it never wraps. */
+const messageFor = (username: string, password: string): string =>
+  `رمز تازه‌ی حساب «${username}» در بازی‌های چاره:\n${password}\nبا آن وارد شو و بعد در تنظیمات حساب، رمز خودت را بگذار.`;
+
+async function copy(text: string, what: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`${what} copied`);
+  } catch {
+    toast("Couldn't copy: select it and copy it yourself", 'error');
+  }
+}
+
+/** Sets a player's password, then shows it with a message to send them. */
+function SetPassword({ who, onClose, onDone }: { who: Resetting; onClose: () => void; onDone: (u: AdminUser) => void }) {
+  const [password, setPassword] = useState(newPassword);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const sendTo = who.request?.phone ?? who.accountPhone;
+  const tooShort = password.trim().length < 8;
+
+  const save = async (): Promise<void> => {
+    if (tooShort) return;
+    setBusy(true);
+    try {
+      const r = await api.put<{ user: AdminUser }>(`/users/${who.userId}/password`, { password: password.trim() });
+      onDone(r.user);
+      setDone(password.trim());
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (done) {
+    const message = messageFor(who.username, done);
+    return (
+      <Modal title={`${who.username}'s new password`} onClose={onClose} small>
+        <p>
+          The password is set and {who.username} is signed out everywhere. Send it to them
+          {sendTo ? (
+            <>
+              {' '}
+              at <strong dir="ltr">{phone(sendTo)}</strong>
+            </>
+          ) : (
+            ' (their account has no number)'
+          )}
+          :
+        </p>
+        <div className="new-password">
+          <code dir="ltr">{done}</code>
+          <Button small onClick={() => copy(done, 'Password')}>
+            Copy
+          </Button>
+        </div>
+        <Field label="A message to send with it" hint="After signing in with it, the game asks them to pick their own password.">
+          <textarea className="message-box" dir="rtl" readOnly rows={4} value={message} onFocus={(e) => e.currentTarget.select()} />
+        </Field>
+        <div className="modal-actions">
+          {sendTo && (
+            <a className="btn btn-secondary btn-small" href={`sms:${sendTo}?&body=${encodeURIComponent(message)}`}>
+              Open in Messages
+            </a>
+          )}
+          <Button small onClick={() => copy(message, 'Message')}>
+            Copy message
+          </Button>
+          <Button kind="primary" onClick={onClose}>
+            Done
+          </Button>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal title={`New password for ${who.username}`} onClose={onClose} small>
+      {who.request ? (
+        <p>
+          {who.username} asked {ago(who.request.createdAt)} for a new password at <strong dir="ltr">{phone(who.request.phone)}</strong>:{' '}
+          <span className={numberCheck(who.request).ok ? 'ok-text' : 'warning-text'}>{numberCheck(who.request).text}</span>.
+        </p>
+      ) : (
+        <p>For when {who.username} has forgotten their password and you know it's really them.</p>
+      )}
+      <Field label="New password" hint="At least 8 characters. They're signed out everywhere, and the game asks them to pick their own after signing in with it.">
+        <div className="password-row">
+          <input value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" spellCheck={false} dir="ltr" maxLength={200} />
+          <Button small onClick={() => setPassword(newPassword())}>
+            Make another
+          </Button>
+        </div>
+      </Field>
+      <div className="modal-actions">
+        <Button kind="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button kind="primary" busy={busy} disabled={tooShort} onClick={save}>
+          Set password
+        </Button>
+      </div>
+    </Modal>
   );
 }

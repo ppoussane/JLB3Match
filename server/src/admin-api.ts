@@ -40,7 +40,10 @@
  * DELETE /levels/:id[?force=1]                -> { ok }        (409 level_has_runs without force)
  * GET    /users?search=&offset=&limit=        -> UsersResponse
  * POST   /users/:id/ban | /unban              -> { user }
+ * PUT    /users/:id/password {password}       -> { user }        (signs them out; closes their open password requests)
  * DELETE /users/:id                           -> { ok }
+ * GET    /password-requests                   -> PasswordRequestsResponse (forgotten passwords still open, newest first)
+ * POST   /password-requests/:id/dismiss       -> { ok }          (closed without a new password)
  * POST   /uploads (raw image body)            -> { url }
  *
  * Road Atlas:
@@ -133,9 +136,16 @@ export interface AdminSeason extends Omit<SeasonDef, 'levels'> {
 export interface AdminUser {
   id: number;
   username: string;
-  /** How they sign in with a code (accounts made with a password have neither). */
+  /** Accounts made on 2026-12-09 and 10 have an email address (nothing checked it), and Google accounts their Google one. */
   email: string | null;
+  /** The mobile number the player gave, if any (for a new password when they forget theirs). */
   phone: string | null;
+  /** Whether a texted code proved `phone`. Numbers players type in aren't checked yet. */
+  phoneVerified: boolean;
+  /** False for an account made with a texted code or Google, until an admin sets a password. */
+  hasPassword: boolean;
+  /** An admin set the password and the player hasn't picked their own since. */
+  passwordReset: boolean;
   /** null: no club yet (an account made in Road Atlas). */
   teamId: number | null;
   banned: boolean;
@@ -148,6 +158,23 @@ export interface AdminUser {
 export interface UsersResponse {
   users: AdminUser[];
   total: number;
+}
+
+/** A player who has forgotten their password and asked for a new one in a game. */
+export interface AdminPasswordRequest {
+  id: number;
+  userId: number;
+  username: string;
+  /** Where they asked for the new password to go. */
+  phone: string;
+  /** The number on their account, if any. The same as `phone`: most likely the player. Different: check first. */
+  accountPhone: string | null;
+  banned: boolean;
+  createdAt: string;
+}
+
+export interface PasswordRequestsResponse {
+  requests: AdminPasswordRequest[];
 }
 
 export type StadiumInput = Omit<StadiumDef, 'id'>;

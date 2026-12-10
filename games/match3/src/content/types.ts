@@ -135,9 +135,11 @@ export type Status = 'draft' | 'published';
 // GET  /api/health                         -> { ok: true }
 // GET  /api/content                        -> Content
 // GET  /api/auth/options                   -> AuthOptions      (the ways to sign in this server offers)
-// POST /api/auth/register  RegisterRequest -> AuthResponse     (a new account with an email and a password: 201;
-//                                                              409 email_taken / username_taken, 400 invalid)
-// POST /api/auth/login     LoginRequest    -> AuthResponse     (email or username and password; 401 bad_credentials)
+// POST /api/auth/register  RegisterRequest -> AuthResponse     (a new account with a username and a password: 201;
+//                                                              409 username_taken, 400 invalid)
+// POST /api/auth/login     LoginRequest    -> AuthResponse     (username and password; 401 bad_credentials)
+// POST /api/auth/forgot    ForgotPasswordRequest -> { ok: true } (a forgotten password: an admin sends a new one; 201;
+//                                                              404 no_account, 403 banned, 429 rate_limited)
 // POST /api/auth/code      CodeRequest     -> CodeSent         (texts a one-time code; 429 rate_limited; 403 sms_off
 //                                                              while SMS_SIGN_IN is off, as for /verify)
 // POST /api/auth/verify    VerifyRequest   -> AuthResponse     (signs in, or signs up with `username`: 201; 401 bad_code /
@@ -148,6 +150,10 @@ export type Status = 'draft' | 'published';
 //                                                              banned, 400 invalid, 429 rate_limited, 502 google_unreachable,
 //                                                              503 google_unavailable)
 // POST /api/auth/logout                    -> { ok: true }
+// GET  /api/account                        -> AccountSettings  (the player's own mobile number and password)
+// PUT  /api/account/phone  PhoneUpdate     -> AccountSettings  (adds, changes or removes the number)
+// PUT  /api/account/password PasswordChange -> AccountSettings (403 bad_credentials: the current one is wrong; signs
+//                                                              the account out everywhere else)
 // GET  /api/me                             -> MeResponse
 // PUT  /api/me             { teamId }      -> { user: UserInfo }
 // POST /api/runs           RunStartRequest -> RunStartResponse
@@ -163,22 +169,61 @@ export interface ApiError {
 
 /** Signing in with a password. Games from before email sign-in send `username` instead of `login`. */
 export interface LoginRequest {
-  /** The account's email address, or the username of an account made before emails. */
+  /** The account's username (an account made with an email address on 2026-12-09 or 10 may use that). */
   login: string;
   password: string;
 }
 
-/** A new account. Nothing checks the email address yet, and a forgotten password can't be reset yet. */
+/** A new account. Only the username has to be unique. */
 export interface RegisterRequest {
-  email: string;
   /** 3 to 20 English letters, digits or underscores: shown on the tables. */
   username: string;
   /** 8 characters at least. */
   password: string;
+  /**
+   * A mobile number, if the player gives one, for getting back into the account once the server can send texts.
+   * Nothing checks it yet, and another account may have the same one.
+   */
+  phone?: string | null;
   teamId?: number | null;
 }
 
-/** Which ways to sign in the server offers (GET /api/auth/options). Email and password are always there. */
+/**
+ * A forgotten password. Until the server can send texts, an admin sets a new password in the admin panel and sends it
+ * to `phone` by hand; the player then signs in with it and picks their own (AuthResponse.passwordReset).
+ */
+export interface ForgotPasswordRequest {
+  username: string;
+  /** Where to send the new password: Iranian mobile numbers the local way (0912...), others with + and the country. */
+  phone: string;
+}
+
+/** The signed-in player's account settings (GET /api/account). */
+export interface AccountSettings {
+  /** Their mobile number as the server keeps it (+98912...), or null. */
+  phone: string | null;
+  /** Whether a texted code proved the number. Numbers players type in aren't checked yet. */
+  phoneVerified: boolean;
+  /** False for an account made with a texted code or Google: it sets a password without a current one. */
+  hasPassword: boolean;
+  /** An admin set the password (after a forgotten-password request): the player should pick their own. */
+  passwordReset: boolean;
+}
+
+/** PUT /api/account/phone: null or '' removes the number. */
+export interface PhoneUpdate {
+  phone: string | null;
+}
+
+/** PUT /api/account/password. */
+export interface PasswordChange {
+  /** Needed when the account has a password. */
+  currentPassword?: string;
+  /** 8 characters at least. */
+  newPassword: string;
+}
+
+/** Which ways to sign in the server offers (GET /api/auth/options). Username and password are always there. */
 export interface AuthOptions {
   /** The OAuth client id for "Continue with Google" (Google Identity Services), or null while it isn't set up. */
   googleClientId: string | null;
@@ -242,6 +287,8 @@ export interface UserInfo {
 export interface AuthResponse {
   token: string;
   user: UserInfo;
+  /** Signed in with a password an admin set (POST /api/auth/login): the game asks the player to pick their own. */
+  passwordReset?: boolean;
 }
 
 export interface LevelProgress {

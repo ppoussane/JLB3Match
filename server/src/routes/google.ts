@@ -93,7 +93,7 @@ export function googleRoutes(deps: Deps & { google: GoogleAuth | null }): Router
       const byEmail = await db.one<UserRow>('SELECT id, username, team_id, banned, created_at, google_id, password_hash FROM users WHERE email = ?', [who.email]);
       // Another Google account had this address before (addresses can move between Google accounts).
       if (byEmail?.google_id) throw new HttpError(409, 'email_taken', "That Google account's email address belongs to another account.");
-      if (byEmail?.password_hash) throw new HttpError(409, 'email_taken', 'That email address has an account with a password. Sign in with your email and password.');
+      if (byEmail?.password_hash) throw new HttpError(409, 'email_taken', 'That email address has an account with a password. Sign in with your username and password.');
       if (byEmail && !byEmail.banned) await db.run('UPDATE users SET google_id = ? WHERE id = ? AND google_id IS NULL', [who.sub, byEmail.id]);
       user = byEmail;
     }

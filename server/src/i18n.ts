@@ -8,7 +8,7 @@ import type { Request } from 'express';
 
 const FA: Readonly<Record<string, string>> = {
   // Sign-in codes (routes/codes.ts)
-  'Signing in by text message is off for now. Use your email and password.': 'ورود با پیامک فعلاً خاموش است. با ایمیل و رمز عبورت وارد شو.',
+  'Signing in by text message is off for now. Use your username and password.': 'ورود با پیامک فعلاً خاموش است. با نام کاربری و رمز عبورت وارد شو.',
   'Enter a valid mobile number, like 0912 345 6789.': 'یک شماره موبایل درست وارد کن، مثل ۰۹۱۲ ۳۴۵ ۶۷۸۹.',
   'Codes by text message go to Iranian mobile numbers only.': 'کد پیامکی فقط به شماره‌های موبایل ایرانی فرستاده می‌شود.',
   'Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.':
@@ -35,13 +35,13 @@ const FA: Readonly<Record<string, string>> = {
   'Your Google account has no verified email address.': 'حساب Google تو ایمیل تأییدشده ندارد.',
   'That Google sign-in has expired. Sign in with Google again.': 'مهلت ورود با Google تمام شد. دوباره با Google وارد شو.',
   "That Google account's email address belongs to another account.": 'ایمیل این حساب Google مال حساب دیگری است.',
-  'That email address has an account with a password. Sign in with your email and password.': 'این ایمیل حسابی با رمز عبور دارد. با ایمیل و رمز عبورت وارد شو.',
+  'That email address has an account with a password. Sign in with your username and password.': 'این ایمیل حسابی با رمز عبور دارد. با نام کاربری و رمز عبورت وارد شو.',
 
-  // Accounts (routes/public.ts, auth.ts, gate.ts)
-  'Enter a valid email address.': 'یک ایمیل درست وارد کن.',
-  'That email address already has an account. Sign in with it.': 'با این ایمیل قبلاً حساب ساخته شده. با همان وارد شو.',
+  // Accounts (routes/public.ts, routes/account.ts, auth.ts, gate.ts)
   'This account has been suspended.': 'این حساب مسدود شده است.',
-  'Wrong email or password.': 'ایمیل یا رمز عبور اشتباه است.',
+  'Wrong username or password.': 'نام کاربری یا رمز عبور اشتباه است.',
+  "There's no account with that username.": 'حسابی با این نام کاربری نیست.',
+  'Your current password is wrong.': 'رمز عبور فعلی‌ات اشتباه است.',
   'Sign in first.': 'اول وارد حسابت شو.',
   'Your session has expired. Sign in again.': 'زمان ورودت تمام شده. دوباره وارد شو.',
   'The games are not open to everyone yet: sign in to the admin panel first.': 'بازی‌ها هنوز برای همه باز نشده‌اند؛ اول وارد پنل مدیریت شو.',
@@ -102,7 +102,7 @@ const PATTERNS: readonly [RegExp, (...parts: string[]) => string][] = [
   // validate.ts's checks of the sign-in form
   [/^Username is required\.$/, () => 'نام کاربری را وارد کن.'],
   [/^Password is required\.$/, () => 'رمز عبور را وارد کن.'],
-  [/^Email or username is required\.$/, () => 'ایمیل یا نام کاربری را وارد کن.'],
+  [/^Current password is required\.$/, () => 'رمز عبور فعلی‌ات را وارد کن.'],
   [/^Password must be at least (\d+) characters\.$/, (n) => `رمز عبور باید دست‌کم ${persianNumbers(n)} حرف باشد.`],
   [/^A code was just sent\. You can ask for another one in (\d+) s\.$/, (s) => `همین الان یک کد فرستادیم. تا ${persianNumbers(s)} ثانیه‌ی دیگر می‌توانی کد تازه بخواهی.`],
   [/^Too many requests\. Try again in (\d+) s\.$/, (s) => `درخواست‌ها زیاد شد. تا ${persianNumbers(s)} ثانیه‌ی دیگر دوباره امتحان کن.`],

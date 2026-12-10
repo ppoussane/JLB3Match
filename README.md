@@ -83,7 +83,7 @@ Other commands: `npm test` runs every test (engine, server, admin, Jaddeh's save
 
   A slower win loses nothing, and the game doesn't mention it. While you play, the clock's colour shows the best reward still within reach. Stars are based on the total. The times start as estimates from simulated players; once a level has 20 verified wins, the server uses real players' times.
 - **Fair scores.** When you're signed in, the server picks the board (the seed) and replays your moves when you finish, so the score in the tables is the one it counted itself.
-- **Accounts.** Sign up with a texted code or with Google to compete. Guests can play everything offline.
+- **Accounts.** Sign up with a username and a password to compete; a mobile number is optional, for getting a new password from the admins if you forget yours. Guests can play everything offline.
 - **Boosters:** Red Card (remove a piece, or hit a stone or the bus), Substitution (swap any two neighbours), Extra Moves (+5 moves). Using a booster doesn't cost a move. Every win earns coins, and a first win also gives a booster.
 - **Fits the phone's shape:** the game is always 1080 units wide and grows taller to match the screen, from 9:16 up to about 9:21. The top bar and booster buttons stay clear of the camera notch and home indicator, and move apart to make room for a tall board.
 

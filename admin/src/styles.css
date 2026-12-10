@@ -184,6 +184,19 @@ p {
   opacity: 0.85;
 }
 
+/* Forgotten passwords waiting, on the Players link. */
+.nav-count {
+  margin-inline-start: auto;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-align: center;
+}
+
 .nav-heading {
   margin: 14px 12px 4px;
   font-size: 0.72rem;
@@ -899,6 +912,52 @@ select:disabled {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+
+/* Players: forgotten passwords and setting a new one (pages/Users.tsx). */
+.requests-card {
+  margin-bottom: 18px;
+  border-color: var(--amber);
+  background: var(--amber-bg);
+}
+
+.requests-card .list-row {
+  background: #fff;
+}
+
+.password-row {
+  display: flex;
+  gap: 8px;
+}
+
+.password-row input {
+  flex: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.04em;
+}
+
+.new-password {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+
+.new-password code {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--green-bg);
+  color: var(--green);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.message-box {
+  width: 100%;
+  resize: none;
+  line-height: 1.6;
 }
 
 .confirm-message {

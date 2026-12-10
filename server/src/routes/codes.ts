@@ -2,8 +2,9 @@
  * Signing up and in with a one-time code texted to an Iranian mobile number (POST /api/auth/code and
  * /api/auth/verify; see the contract in @game/content/types). Off unless SMS_SIGN_IN is on: the games then
  * hide it (GET /api/auth/options) and these answer 403 sms_off. A new account still picks a username, which the
- * games show; it has no password. The same number always signs in to the same account. Players without an
- * Iranian number sign in with Google (google.ts), when the server has it set up; the messages say so only then.
+ * games show; it has no password. A number a code proved always signs in to the same account (users.verified_phone);
+ * numbers players type in for their account aren't proved, so a code never signs in to those accounts. Players
+ * without an Iranian number sign in with Google (google.ts), when the server has it set up; the messages say so only then.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { Router, type RequestHandler, type Response } from 'express';
@@ -80,7 +81,7 @@ export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAu
   // One code request per number at a time, so two sent at once can't both pass the limits below.
   const perAddress = new Serial();
   const smsOn: RequestHandler = (_req, _res, next) =>
-    next(config.smsSignIn ? undefined : new HttpError(403, 'sms_off', 'Signing in by text message is off for now. Use your email and password.'));
+    next(config.smsSignIn ? undefined : new HttpError(403, 'sms_off', 'Signing in by text message is off for now. Use your username and password.'));
 
   /** Sends a new code to a number, if its limits allow one. */
   const issue = async (channel: CodeChannel, to: string, res: Response): Promise<CodeSent> => {
@@ -163,7 +164,7 @@ export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAu
     // The right code: that try doesn't count (picking a free username may take a few).
     await db.run('UPDATE auth_codes SET attempts = attempts - 1 WHERE id = ? AND attempts > 0', [row.id]);
 
-    const user = await db.one<UserRow>('SELECT id, username, team_id, banned, created_at FROM users WHERE phone = ?', [to]);
+    const user = await db.one<UserRow>('SELECT id, username, team_id, banned, created_at FROM users WHERE verified_phone = ?', [to]);
     if (user?.banned) throw new HttpError(403, 'banned', 'This account has been suspended.');
     let username: string | null = null;
     if (!user) {
@@ -186,12 +187,10 @@ export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAu
       await db.run('UPDATE users SET last_seen_at = ? WHERE id = ?', [t, user.id]);
     } else {
       try {
-        const { insertId } = await db.run(`INSERT INTO users (username, password_hash, phone, team_id, created_at, last_seen_at) VALUES (?, '', ?, NULL, ?, ?)`, [
-          username,
-          to,
-          t,
-          t,
-        ]);
+        const { insertId } = await db.run(
+          `INSERT INTO users (username, password_hash, phone, phone_verified_at, team_id, created_at, last_seen_at) VALUES (?, '', ?, ?, NULL, ?, ?)`,
+          [username, to, t, t, t],
+        );
         info = { id: insertId, username: username!, teamId: null, createdAt: t.toISOString() };
         status = 201;
       } catch (e) {

@@ -137,6 +137,8 @@ The update that added players' levels, coin packs and sign-in codes brings migra
 
 The update that added Google sign-in brings migration `005_google_sign_in.sql`: the Google account an account signs in with. Nothing existing changes. Email codes and password sign-ups are gone (the `SMTP_*` settings are no longer read). To offer "Continue with Google", add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to `.env` (see `.env.example`) and restart the server.
 
+The update that made sign-in a username and a password brings migration `008_username_sign_in.sql`: a mobile number on an account no longer has to be unique (only numbers proven by a texted code are, for signing in with codes), a mark on passwords an admin set, and the forgotten-password requests the admin panel answers. Nothing existing changes, and accounts made with an email address still sign in with it.
+
 ## Without Docker
 
 Needs Node.js 24 and MySQL 8.4.

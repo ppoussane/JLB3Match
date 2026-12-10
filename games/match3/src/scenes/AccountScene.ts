@@ -8,20 +8,27 @@ import { contentOnline, homeStadium, teamById } from '../state/content';
 import { refreshAccount, save, setAccount } from '../state/save';
 import type { FormHandle } from '../ui/dom';
 import { syncLayout } from '../ui/layout';
+import { showAccountSettings } from '../ui/settings';
 import { showSignInForm } from '../ui/signin';
 import { Button, fadeIn, goTo, panel } from '../ui/ui';
 
-/** Sign in or up, so a player's wins count in the season tables. Signed in: who you are and sign out. */
+/**
+ * Sign in or up, so a player's wins count in the season tables. Signed in: who you are, the account's settings
+ * (mobile number, password) and sign out.
+ */
 export class AccountScene extends Phaser.Scene {
   private form?: FormHandle;
   private back = 'Map';
+  /** Open the settings at once: signed in with a password an admin set, which the player should change. */
+  private settings = false;
 
   constructor() {
     super('Account');
   }
 
-  init(data: { back?: string }): void {
+  init(data: { back?: string; settings?: boolean }): void {
     this.back = data.back ?? 'Map';
+    this.settings = data.settings === true;
   }
 
   create(): void {
@@ -48,8 +55,9 @@ export class AccountScene extends Phaser.Scene {
       this.add
         .text(GAME_W / 2, 920 + L.mid, t('Your wins count in the season tables'), textStyle(32, '#ffe066', { font: FONT_BODY, strokeThickness: 0, shadow: false }))
         .setOrigin(0.5);
-      new Button(this, GAME_W / 2, 1180 + L.mid, { texture: 'btn-green', label: t('PLAY'), fontSize: 64, onClick: () => goTo(this, 'Map') });
-      new Button(this, GAME_W / 2, 1360 + L.mid, {
+      new Button(this, GAME_W / 2, 1150 + L.mid, { texture: 'btn-green', label: t('PLAY'), fontSize: 64, onClick: () => goTo(this, 'Map') });
+      new Button(this, GAME_W / 2, 1310 + L.mid, { texture: 'btn-blue', label: t('SETTINGS'), fontSize: 52, onClick: () => this.openSettings() });
+      new Button(this, GAME_W / 2, 1470 + L.mid, {
         texture: 'btn-navy',
         label: t('SIGN OUT'),
         fontSize: 52,
@@ -59,6 +67,7 @@ export class AccountScene extends Phaser.Scene {
           goTo(this, 'Account', { back: this.back });
         },
       });
+      if (this.settings) this.openSettings();
       return;
     }
 
@@ -99,11 +108,28 @@ export class AccountScene extends Phaser.Scene {
       at: (1060 + L.mid) / L.H,
       minTop: (change.y + 50) / L.H,
       onSignedIn: async (res) => {
-        setAccount(res);
+        setAccount({ token: res.token, user: res.user });
         // A new account (or one made in Road Atlas) gets the club picked on this device.
         await refreshAccount();
         sfx.whistle(1);
-        goTo(this, 'Map');
+        // A password an admin set (the player had forgotten theirs): first, one of their own.
+        if (res.passwordReset) goTo(this, 'Account', { back: this.back, settings: true });
+        else goTo(this, 'Map');
+      },
+    });
+  }
+
+  /** The account's settings over this screen. A sign-in the server no longer takes comes back here signed out. */
+  private openSettings(): void {
+    if (!save.account) return;
+    this.form?.close();
+    this.form = showAccountSettings({
+      username: save.account.user.username,
+      onClose: () => (this.form = undefined),
+      onExpired: () => {
+        this.form = undefined;
+        setAccount(null);
+        goTo(this, 'Account', { back: this.back });
       },
     });
   }

@@ -1,7 +1,7 @@
 /** Admin API under /api/admin: everything but /login needs an admin Bearer token. */
 import express, { Router } from 'express';
 import type { Deps } from '../app';
-import type { AdminInfo, AdminUser, DashboardResponse, LevelStats, UsersResponse } from '../admin-api';
+import type { AdminInfo, AdminPasswordRequest, AdminUser, DashboardResponse, LevelStats, PasswordRequestsResponse, UsersResponse } from '../admin-api';
 import { adminAuth, createSession, deleteSession } from '../auth';
 import { normalizePhone } from '../contact';
 import { HttpError, invalid, isDuplicateKey, notFound } from '../errors';
@@ -11,7 +11,7 @@ import { iso } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { fakeVerify, hashPassword, hashToken, verifyPassword } from '../security';
 import { IMAGE_TYPES, MAX_UPLOAD_BYTES, saveImage, sniffImage } from '../uploads';
-import { idOf, obj, parseAdminCreate, parseLogin, str } from '../validate';
+import { idOf, obj, parseAdminCreate, parseLogin, parseNewPassword, str } from '../validate';
 import { adminContentRoutes } from './admin-content';
 import { adminRaceRoutes } from './admin-race';
 
@@ -169,7 +169,8 @@ export function adminRoutes(deps: Deps): Router {
     }
     const [rows, total] = await Promise.all([
       db.rows<UserRow>(
-        `SELECT u.id, u.username, u.email, u.phone, u.team_id, u.banned, u.created_at, u.last_seen_at,
+        `SELECT u.id, u.username, u.email, u.phone, u.phone_verified_at, u.password_hash <> '' AS has_password, u.password_reset_at,
+                u.team_id, u.banned, u.created_at, u.last_seen_at,
                 (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
                 (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
            FROM users u ${where}
@@ -185,7 +186,8 @@ export function adminRoutes(deps: Deps): Router {
 
   const loadUser = async (id: number): Promise<AdminUser> => {
     const u = await db.one<UserRow>(
-      `SELECT u.id, u.username, u.email, u.phone, u.team_id, u.banned, u.created_at, u.last_seen_at,
+      `SELECT u.id, u.username, u.email, u.phone, u.phone_verified_at, u.password_hash <> '' AS has_password, u.password_reset_at,
+              u.team_id, u.banned, u.created_at, u.last_seen_at,
               (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
               (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
          FROM users u WHERE u.id = ?`,
@@ -208,6 +210,46 @@ export function adminRoutes(deps: Deps): Router {
     await loadUser(id);
     await db.run('UPDATE users SET banned = 0 WHERE id = ?', [id]);
     res.json({ user: await loadUser(id) });
+  });
+
+  /**
+   * Sets a player's password, for one who has forgotten theirs: the admin then sends it to them (to the number in their
+   * request), and the game asks them to pick their own. Signs them out everywhere and closes their open requests.
+   */
+  r.put('/users/:id/password', async (req, res) => {
+    const id = idOf(req.params, 'Player');
+    const password = parseNewPassword(obj(req.body).password);
+    await loadUser(id);
+    const t = now();
+    await db.run('UPDATE users SET password_hash = ?, password_reset_at = ? WHERE id = ?', [await hashPassword(password), t, id]);
+    await db.run("DELETE FROM sessions WHERE kind = 'user' AND subject_id = ?", [id]);
+    await db.run("UPDATE password_requests SET closed_at = ?, closed_by = ?, outcome = 'reset' WHERE user_id = ? AND closed_at IS NULL", [t, req.admin!.id, id]);
+    res.json({ user: await loadUser(id) });
+  });
+
+  /** Players who have forgotten their password and asked for a new one (still open), newest first. */
+  r.get('/password-requests', async (_req, res) => {
+    const rows = await db.rows<PasswordRequestRow>(
+      `SELECT p.id, p.user_id, p.phone, p.created_at, u.username, u.phone AS account_phone, u.banned
+         FROM password_requests p JOIN users u ON u.id = p.user_id
+        WHERE p.closed_at IS NULL
+        ORDER BY p.created_at DESC, p.id DESC
+        LIMIT 200`,
+    );
+    const out: PasswordRequestsResponse = { requests: rows.map(passwordRequest) };
+    res.json(out);
+  });
+
+  /** Closes a request without a new password (one the player didn't send, say). */
+  r.post('/password-requests/:id/dismiss', async (req, res) => {
+    const id = idOf(req.params, 'Request');
+    const { affectedRows } = await db.run("UPDATE password_requests SET closed_at = ?, closed_by = ?, outcome = 'dismissed' WHERE id = ? AND closed_at IS NULL", [
+      now(),
+      req.admin!.id,
+      id,
+    ]);
+    if (!affectedRows) throw notFound('Request');
+    res.json({ ok: true });
   });
 
   r.delete('/users/:id', async (req, res) => {
@@ -249,6 +291,9 @@ interface UserRow {
   username: string;
   email: string | null;
   phone: string | null;
+  phone_verified_at: Date | null;
+  has_password: number;
+  password_reset_at: Date | null;
   team_id: number | null;
   banned: number;
   created_at: Date;
@@ -263,6 +308,9 @@ function adminUser(u: UserRow): AdminUser {
     username: u.username,
     email: u.email ?? null,
     phone: u.phone ?? null,
+    phoneVerified: !!u.phone && !!u.phone_verified_at,
+    hasPassword: !!Number(u.has_password),
+    passwordReset: !!u.password_reset_at,
     teamId: u.team_id,
     banned: !!Number(u.banned),
     createdAt: iso(u.created_at)!,
@@ -271,3 +319,23 @@ function adminUser(u: UserRow): AdminUser {
     wins: Number(u.wins),
   };
 }
+
+interface PasswordRequestRow {
+  id: number;
+  user_id: number;
+  phone: string;
+  created_at: Date;
+  username: string;
+  account_phone: string | null;
+  banned: number;
+}
+
+const passwordRequest = (p: PasswordRequestRow): AdminPasswordRequest => ({
+  id: p.id,
+  userId: p.user_id,
+  username: p.username,
+  phone: p.phone,
+  accountPhone: p.account_phone ?? null,
+  banned: !!Number(p.banned),
+  createdAt: iso(p.created_at)!,
+});

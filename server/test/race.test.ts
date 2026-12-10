@@ -101,17 +101,24 @@ describe('accounts made in Road Atlas', () => {
     expect(mem.users[0].team_id).toBeNull();
   });
 
-  it('sign up with an email address and a password, and sign in with them', async () => {
-    const made = await call<AuthResponse>('POST', '/api/auth/register', { email: 'rider@example.com', username: 'New_Rider', password: 'secret12' });
+  it('sign up with a username and a password, and sign in with them', async () => {
+    const made = await call<AuthResponse>('POST', '/api/auth/register', { username: 'New_Rider', password: 'secret12', phone: '09121234567' });
     expect(made.status).toBe(201);
     expect(made.body.user).toMatchObject({ username: 'New_Rider', teamId: null });
-    const login = await call<AuthResponse>('POST', '/api/auth/login', { login: 'RIDER@example.com', password: 'secret12' });
+    const login = await call<AuthResponse>('POST', '/api/auth/login', { login: 'new_rider', password: 'secret12' });
     expect(login.status).toBe(200);
     expect(login.body.user.id).toBe(made.body.user.id);
-    const again = await call('POST', '/api/auth/register', { email: 'rider@example.com', username: 'Other_Rider', password: 'secret12' });
+    const again = await call('POST', '/api/auth/register', { username: 'NEW_RIDER', password: 'secret12' });
     expect(again.status).toBe(409);
-    expect(again.body.error).toBe('email_taken');
+    expect(again.body.error).toBe('username_taken');
     expect(mem.users).toHaveLength(1);
+  });
+
+  it('sign in to accounts made with an email address (2026-12-09 and 10) with it, or with the username', async () => {
+    mem.users.push({ id: 1, username: 'Mail_Rider', password_hash: await hashPassword('secret12'), email: 'rider@example.com', team_id: null, banned: 0, created_at: clock, last_seen_at: null });
+    for (const login of ['RIDER@example.com', 'mail_rider']) {
+      expect((await call<AuthResponse>('POST', '/api/auth/login', { login, password: 'secret12' })).body.user?.id).toBe(1);
+    }
   });
 
   it('sign in to accounts made with a username and password before emails', async () => {

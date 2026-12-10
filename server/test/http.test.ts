@@ -147,47 +147,46 @@ describe('accounts', () => {
     expect(none.status).toBe(400);
     const empty = await call('POST', '/api/auth/login', { login: 'code@example.com', password: 'anything' }, { 'accept-language': 'fa' });
     expect(empty.status).toBe(401);
-    expect((await read(empty)).message).toBe('ایمیل یا رمز عبور اشتباه است.');
+    expect((await read(empty)).message).toBe('نام کاربری یا رمز عبور اشتباه است.');
   });
 
-  it('makes an account with an email address and a password, keeping only a hash of the password', async () => {
-    db.on(/FROM users WHERE (email|username) = \?/, [])
+  it('makes an account with a username and a password, and a mobile number if given, keeping only a hash of the password', async () => {
+    db.on(/FROM users WHERE username = \?/, [])
       .on(/^INSERT INTO users/, { insertId: 51, affectedRows: 1 })
       .on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 });
-    const res = await call('POST', '/api/auth/register', { email: ' Kim@Example.COM', username: 'Kim_9', password: 'secret12' });
+    const res = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret12', phone: '0912 123 4567' });
     expect(res.status).toBe(201);
     const body = await read<AuthResponse>(res);
     expect(body.user).toEqual({ id: 51, username: 'Kim_9', teamId: null, createdAt: NOW.toISOString() });
     const insert = db.sqlMatching(/^INSERT INTO users/)[0];
-    expect(insert.sql).toContain('(username, password_hash, email, team_id, created_at, last_seen_at)');
-    const [username, hash, email] = insert.params as string[];
-    expect([username, email]).toEqual(['Kim_9', 'kim@example.com']);
+    expect(insert.sql).toContain('(username, password_hash, phone, team_id, created_at, last_seen_at)');
+    const [username, hash, phone] = insert.params as string[];
+    expect([username, phone]).toEqual(['Kim_9', '+989121234567']);
     expect(hash).toMatch(/^scrypt\$/);
     expect(hash).not.toContain('secret12');
+
+    // The number is optional.
+    expect((await call('POST', '/api/auth/register', { username: 'Kim_8', password: 'secret12', phone: '' })).status).toBe(201);
+    expect(db.sqlMatching(/^INSERT INTO users/)[1].params[2]).toBeNull();
   });
 
-  it('says which of the email address and the username is taken, and checks the form, in the game\'s language', async () => {
-    db.on(/FROM users WHERE email = \?/, [{ id: 1, username: 'Someone', team_id: null, banned: 0, created_at: NOW }]);
-    const email = await call('POST', '/api/auth/register', { email: 'kim@example.com', username: 'Kim_9', password: 'secret12' });
-    expect(email.status).toBe(409);
-    expect(await read(email)).toEqual({ error: 'email_taken', message: 'That email address already has an account. Sign in with it.' });
-
-    db = new FakeDb().on(/FROM users WHERE email = \?/, []).on(/FROM users WHERE username = \?/, [{ id: 1, username: 'kim_9', password_hash: '', team_id: null, banned: 0, created_at: NOW }]);
-    const name = await call('POST', '/api/auth/register', { email: 'kim@example.com', username: 'Kim_9', password: 'secret12' }, { 'accept-language': 'fa' });
+  it("says when the username is taken, and checks the form, in the game's language", async () => {
+    db.on(/FROM users WHERE username = \?/, [{ id: 1, username: 'kim_9', password_hash: '', team_id: null, banned: 0, created_at: NOW }]);
+    const name = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret12' }, { 'accept-language': 'fa' });
     expect(name.status).toBe(409);
     expect(await read(name)).toEqual({ error: 'username_taken', message: 'این نام کاربری قبلاً گرفته شده. یکی دیگر امتحان کن.' });
 
     // Taken a moment ago, between the check and the insert.
     db = new FakeDb()
-      .on(/FROM users WHERE (email|username) = \?/, [])
-      .on(/^INSERT INTO users/, () => Promise.reject(Object.assign(new Error("Duplicate entry 'kim@example.com' for key 'users.uq_users_email'"), { code: 'ER_DUP_ENTRY', errno: 1062 })));
-    expect((await read(await call('POST', '/api/auth/register', { email: 'kim@example.com', username: 'Kim_9', password: 'secret12' }))).error).toBe('email_taken');
+      .on(/FROM users WHERE username = \?/, [])
+      .on(/^INSERT INTO users/, () => Promise.reject(Object.assign(new Error("Duplicate entry 'Kim_9' for key 'users.uq_users_username'"), { code: 'ER_DUP_ENTRY', errno: 1062 })));
+    expect((await read(await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret12' }))).error).toBe('username_taken');
 
     db = new FakeDb();
     const bad = async (body: unknown) => read(await call('POST', '/api/auth/register', body, { 'accept-language': 'fa' }));
-    expect((await bad({ email: 'kim@example', username: 'Kim_9', password: 'secret12' })).message).toBe('یک ایمیل درست وارد کن.');
-    expect((await bad({ email: 'kim@example.com', username: 'K', password: 'secret12' })).message).toBe('نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد.');
-    expect((await bad({ email: 'kim@example.com', username: 'Kim_9', password: 'short' })).message).toBe('رمز عبور باید دست‌کم ۸ حرف باشد.');
+    expect((await bad({ username: 'K', password: 'secret12' })).message).toBe('نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد.');
+    expect((await bad({ username: 'Kim_9', password: 'short' })).message).toBe('رمز عبور باید دست‌کم ۸ حرف باشد.');
+    expect((await bad({ username: 'Kim_9', password: 'secret12', phone: '0912' })).message).toBe('یک شماره موبایل درست وارد کن، مثل ۰۹۱۲ ۳۴۵ ۶۷۸۹.');
     expect(db.sqlMatching(/^INSERT INTO users/)).toHaveLength(0);
   });
 
@@ -195,10 +194,10 @@ describe('accounts', () => {
     expect(await read(await call('GET', '/api/auth/options'))).toEqual({ googleClientId: null, sms: false });
     const code = await call('POST', '/api/auth/code', { channel: 'sms', to: '09121234567' });
     expect(code.status).toBe(403);
-    expect(await read(code)).toEqual({ error: 'sms_off', message: 'Signing in by text message is off for now. Use your email and password.' });
+    expect(await read(code)).toEqual({ error: 'sms_off', message: 'Signing in by text message is off for now. Use your username and password.' });
     const verify = await call('POST', '/api/auth/verify', { channel: 'sms', to: '09121234567', code: '123456', challenge: 'x'.repeat(24) }, { 'accept-language': 'fa' });
     expect(verify.status).toBe(403);
-    expect((await read(verify)).message).toBe('ورود با پیامک فعلاً خاموش است. با ایمیل و رمز عبورت وارد شو.');
+    expect((await read(verify)).message).toBe('ورود با پیامک فعلاً خاموش است. با نام کاربری و رمز عبورت وارد شو.');
     expect(db.calls).toHaveLength(0);
   });
 

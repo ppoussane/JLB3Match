@@ -1,6 +1,6 @@
 /**
- * HTML forms floating over the game (ui/signin.ts): real inputs give phones their own keyboard, autofill and
- * texted codes. Styled to match the game.
+ * HTML forms floating over the game (ui/signin.ts, ui/settings.ts): real inputs give phones their own keyboard,
+ * autofill and texted codes. Styled to match the game.
  */
 import { FONT_BODY, FONT_DISPLAY } from '../art/fonts';
 
@@ -10,7 +10,7 @@ export interface FormHandle {
 
 let styled = false;
 
-/** The forms' look (shared with ui/signin.ts). */
+/** The forms' look (ui/signin.ts and ui/settings.ts). */
 export function addFormStyles(): void {
   if (styled) return;
   styled = true;
@@ -47,6 +47,17 @@ export function addFormStyles(): void {
 .md-form > button.md-link{display:block;margin:10px auto 0}
 .md-form .md-msg button.md-link{display:inline;margin:0;padding:0 4px;font-size:14px}
 .md-form button.md-link:disabled{color:#6f84ab;text-decoration:none;opacity:1}
+.md-form .md-ok{min-height:20px;margin-top:10px;font-size:15px;font-weight:600;color:#8ff0a4;text-align:center}
+.md-backdrop{position:fixed;inset:0;background:rgba(2,7,19,.6);z-index:9;touch-action:none}
+.md-form.md-settings{top:50%;max-height:calc(100% - 16px)}
+.md-form .md-title{margin:0 2px 4px;font:30px ${FONT_DISPLAY};letter-spacing:.5px;color:#ffcf3a;text-align:center;
+  text-shadow:0 2px 0 rgba(0,0,0,.35)}
+.md-form .md-sub{margin:4px 2px 0;font:22px ${FONT_DISPLAY};letter-spacing:.5px;color:#fff}
+.md-form .md-part > button.md-link{display:block;margin:10px auto 0}
+.md-form .md-part + .md-part{margin-top:10px;padding-top:12px;border-top:1px solid rgba(255,255,255,.14)}
+.md-form .md-note{margin:6px 0 10px;padding:10px 12px;border-radius:14px;background:rgba(255,207,58,.14);
+  border:1px solid rgba(255,207,58,.45);font-size:15px;font-weight:600;color:#ffe9a8;line-height:1.5;text-align:center}
+.md-form input.md-hidden{position:absolute;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
 `;
   document.head.appendChild(css);
 }

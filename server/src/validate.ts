@@ -6,7 +6,7 @@ import { DIFFICULTIES } from '@game/content/board';
 import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
 import type { PlayerFace, Venue } from '@game/content/types';
 import type { BoardDef, BoardItem, Difficulty, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
-import { normalizeEmail } from './contact';
+import { normalizePhone } from './contact';
 import { invalid, notFound } from './errors';
 
 export type Obj = Record<string, unknown>;
@@ -117,27 +117,42 @@ export function parseLogin(body: unknown): { username: string; password: string 
   return { username: str(b.username, 'Username', { min: 1, max: 40 }), password: str(b.password, 'Password', { min: 1, max: 200, trim: false }) };
 }
 
-/** A player signing in with a password: an email address, or the username of an account made before emails. Games from before email sign-in send `username`. */
+/**
+ * A player signing in with a password: their username, or the email address of an account made with one (sign-up
+ * asked for an email address on 2026-12-09 and 10). Games from before email sign-in send `username`.
+ */
 export function parseSignIn(body: unknown): { login: string; password: string } {
   const b = obj(body);
   return {
-    login: str(b.login ?? b.username, 'Email or username', { min: 1, max: 190 }),
+    login: str(b.login ?? b.username, 'Username', { min: 1, max: 190 }),
     password: str(b.password, 'Password', { min: 1, max: 200, trim: false }),
   };
 }
 
-/** The shortest password a new account may have. */
+/** The shortest password an account may have. */
 export const PASSWORD_MIN = 8;
 
-/** A new account with an email address and a password (POST /api/auth/register). */
-export function parseRegister(body: unknown): { email: string; username: string; password: string; teamId: number | null } {
+/** A password a player (or an admin, for a player) picks. */
+export const parseNewPassword = (v: unknown): string => str(v, 'Password', { min: PASSWORD_MIN, max: 200, trim: false });
+
+/**
+ * A mobile number a player gives, as +98912... (or another country's +...). Optional unless `required`: nothing, or an
+ * empty box, is null. Nothing checks yet that the number is theirs.
+ */
+export function parsePhone(v: unknown, required = false): string | null {
+  if (!required && (v === undefined || v === null || (typeof v === 'string' && v.trim() === ''))) return null;
+  const phone = normalizePhone(v);
+  if (!phone) throw invalid('Enter a valid mobile number, like 0912 345 6789.');
+  return phone;
+}
+
+/** A new account (POST /api/auth/register): a username and a password, and a mobile number if the player gives one. */
+export function parseRegister(body: unknown): { username: string; password: string; phone: string | null; teamId: number | null } {
   const b = obj(body);
-  const email = normalizeEmail(b.email);
-  if (!email) throw invalid('Enter a valid email address.');
   return {
-    email,
     username: parseUsername(b.username),
-    password: str(b.password, 'Password', { min: PASSWORD_MIN, max: 200, trim: false }),
+    password: parseNewPassword(b.password),
+    phone: parsePhone(b.phone),
     teamId: b.teamId === undefined || b.teamId === null ? null : int(b.teamId, 'Team', 1, 2 ** 31 - 1),
   };
 }

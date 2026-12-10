@@ -1,14 +1,18 @@
 import type {
+  AccountSettings,
   ApiError,
   AuthOptions,
   AuthResponse,
   CodeChannel,
   CodeSent,
   Content,
+  ForgotPasswordRequest,
   GoogleSignIn,
   LeaderboardKind,
   LeaderboardResponse,
   MeResponse,
+  PasswordChange,
+  PhoneUpdate,
   RegisterRequest,
   RunFinishResponse,
   RunStartResponse,
@@ -78,11 +82,19 @@ export const api = {
     token = t;
   },
   content: (): Promise<Content> => call<Content>('GET', '/content', undefined, 4000),
-  /** Signs in with an email address (or an old account's username) and password. */
+  /** Signs in with a username (or the email address of an account made with one) and a password. */
   login: (login: string, password: string): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/login', { login, password }),
-  /** Makes an account with an email address and a password (a 201). */
+  /** Makes an account with a username, a password and, if the player gives one, a mobile number (a 201). */
   register: (req: RegisterRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/register', req),
-  /** The ways to sign in the server offers besides email and password (Google, texted codes). */
+  /** A forgotten password: the admins send a new one to the number (a 201). */
+  forgotPassword: (req: ForgotPasswordRequest): Promise<{ ok: true }> => call<{ ok: true }>('POST', '/auth/forgot', req),
+  /** The signed-in player's mobile number and password (whether they have one, and whether an admin set it). */
+  account: (): Promise<AccountSettings> => call<AccountSettings>('GET', '/account'),
+  /** Adds, changes or (null) removes the signed-in player's mobile number. */
+  setPhone: (phone: string | null): Promise<AccountSettings> => call<AccountSettings>('PUT', '/account/phone', { phone } satisfies PhoneUpdate),
+  /** A new password, with the current one if the account has one. Signs the account out on its other devices. */
+  changePassword: (req: PasswordChange): Promise<AccountSettings> => call<AccountSettings>('PUT', '/account/password', req),
+  /** The ways to sign in the server offers besides a username and a password (Google, texted codes). */
   authOptions: (): Promise<AuthOptions> => call<AuthOptions>('GET', '/auth/options', undefined, 6000),
   /** Texts a sign-in code (see content/types.ts). */
   sendCode: (channel: CodeChannel, to: string): Promise<CodeSent> => call<CodeSent>('POST', '/auth/code', { channel, to }, 15000),

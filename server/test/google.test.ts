@@ -11,6 +11,7 @@ import { GOOGLE_TOKEN_URL, createGoogleAuth, identityFrom, type GoogleAuth, type
 import { silentLogger } from '../src/log';
 import { codeLimits } from '../src/routes/codes';
 import { googleLimits } from '../src/routes/google';
+import { hashPassword } from '../src/security';
 import { memoryDb } from './memorydb';
 
 const CLIENT_ID = '1234-test.apps.googleusercontent.com';
@@ -169,12 +170,12 @@ describe('signing in with Google', () => {
   });
 
   it('leave an account made with a password alone: nobody has checked its address', async () => {
-    const made = await call<AuthResponse>('POST', '/api/auth/register', { email: 'Victim@Gmail.com', username: 'early_bird', password: 'secret12' });
-    expect(made.status).toBe(201);
+    // Made with an email address and a password on 2026-12-09 or 10, when sign-up asked for one.
+    mem.users.push({ id: 1, username: 'early_bird', password_hash: await hashPassword('secret12'), email: 'victim@gmail.com', google_id: null, team_id: null, banned: 0, created_at: clock, last_seen_at: null });
     accounts.set('code-victim-1234', { sub: '5005', email: 'victim@gmail.com' });
     const google = await call('POST', '/api/auth/google', { code: 'code-victim-1234' });
     expect(google.status).toBe(409);
-    expect(google.body).toEqual({ error: 'email_taken', message: 'That email address has an account with a password. Sign in with your email and password.' });
+    expect(google.body).toEqual({ error: 'email_taken', message: 'That email address has an account with a password. Sign in with your username and password.' });
     expect(mem.users[0]).toMatchObject({ username: 'early_bird', email: 'victim@gmail.com', google_id: null });
     // Its owner signs in with the password, by email or username.
     expect((await call('POST', '/api/auth/login', { login: 'victim@gmail.com', password: 'secret12' })).status).toBe(200);

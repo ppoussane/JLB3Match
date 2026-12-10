@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AdminInfo } from '@server/admin-api';
 import { api, auth } from '../api';
+import { passwordRequestsStore, usePasswordRequests } from '../lib/store';
 import { Link } from '../router';
 
 const NAV: { to: string; label: string; icon: string; match: string[] }[] = [
@@ -14,7 +15,7 @@ const NAV: { to: string; label: string; icon: string; match: string[] }[] = [
   { to: 'admins', label: 'Admins', icon: '⚿', match: ['admins'] },
 ];
 
-/** The games on this server (while only admins can open them, the panel's sign-in opens them too). */
+/** The games on this server. */
 const GAMES = [
   { href: '/tarkib/', label: 'Tarkib' },
   { href: '/jaddeh/', label: 'Jaddeh' },
@@ -24,6 +25,11 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
   const section = path.split('/')[0];
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
+  // How many players wait for a new password, checked again on every page.
+  const requests = usePasswordRequests();
+  useEffect(() => {
+    passwordRequestsStore.refresh().catch(() => undefined);
+  }, [path]);
   const logout = async (): Promise<void> => {
     try {
       await api.post('/logout');
@@ -53,6 +59,11 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
                 {n.icon}
               </span>
               {n.label}
+              {n.to === 'users' && !!requests?.length && (
+                <span className="nav-count" title={`${requests.length} forgotten password${requests.length === 1 ? '' : 's'} to answer`}>
+                  {requests.length}
+                </span>
+              )}
             </Link>
           ))}
           <div className="nav-heading">Play</div>

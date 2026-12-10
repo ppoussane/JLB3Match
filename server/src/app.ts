@@ -10,6 +10,7 @@ import { adminOnly } from './gate';
 import { createGoogleAuth, type GoogleAuth } from './google';
 import type { Logger } from './log';
 import { createMessenger, type Messenger } from './messaging';
+import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
 import { codeRoutes } from './routes/codes';
 import { googleRoutes } from './routes/google';
@@ -140,6 +141,7 @@ export function createApp(deps: Deps): express.Express {
   // Google sign-in, if set up: off, the games hide its button and no message points players to it.
   const google = deps.google !== undefined ? deps.google : config.google && createGoogleAuth(config.google, log, deps.now);
   app.use('/api/auth', codeRoutes({ ...deps, google, messenger: deps.messenger ?? createMessenger(config, log) }), googleRoutes({ ...deps, google }));
+  app.use('/api', accountRoutes(deps));
   app.use('/api', publicRoutes(deps));
   app.use('/api', (req, _res, next) => next(new HttpError(404, 'not_found', `No API endpoint ${req.method} ${req.originalUrl}.`)));
 
