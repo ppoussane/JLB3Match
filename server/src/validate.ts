@@ -4,7 +4,7 @@
  */
 import { DIFFICULTIES } from '@game/content/board';
 import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
-import type { PlayerFace, Venue } from '@game/content/types';
+import type { PlayerFace, SignupGame, Venue } from '@game/content/types';
 import type { BoardDef, BoardItem, Difficulty, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
 import { normalizePhone } from './contact';
 import { invalid, notFound } from './errors';
@@ -144,6 +144,18 @@ export function parsePhone(v: unknown, required = false): string | null {
   const phone = normalizePhone(v);
   if (!phone) throw invalid('Enter a valid mobile number, like 0912 345 6789.');
   return phone;
+}
+
+/**
+ * The game an account is being made in: the one the request names (`game`), else the game's page it was sent from
+ * (this server serves both games, so browsers send it as the referrer), else null.
+ */
+export function signupGame(body: Record<string, unknown>, referer: string | undefined): SignupGame | null {
+  if (body.game === 'tarkib' || body.game === 'jaddeh') return body.game;
+  const path = /^https?:\/\/[^/]+(\/[^?#]*)/.exec(referer ?? '')?.[1] ?? '';
+  if (/^\/tarkib(\/|$)/.test(path)) return 'tarkib';
+  if (/^\/(jaddeh|race)(\/|$)/.test(path)) return 'jaddeh';
+  return null;
 }
 
 /** A new account (POST /api/auth/register): a username and a password, and a mobile number if the player gives one. */

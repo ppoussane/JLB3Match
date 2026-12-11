@@ -44,6 +44,14 @@ describe('migrations', () => {
     expect(sql[2]).toMatch(/^CREATE TABLE IF NOT EXISTS builtin_updates \(/);
     expect(sql[2]).toMatch(/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci$/);
   });
+
+  it('adds the game each account signed up in, and works it out for older accounts', async () => {
+    const sql = splitSql(await readFile(path.join(migrations, '009_signup_game.sql'), 'utf8'));
+    expect(sql).toHaveLength(2);
+    expect(sql[0]).toBe("ALTER TABLE users ADD COLUMN signup_game ENUM('tarkib', 'jaddeh') NULL AFTER team_id");
+    expect(sql[1]).toMatch(/^UPDATE users u\s+SET u\.signup_game = CASE/);
+    expect(sql[1].split('(').length).toBe(sql[1].split(')').length);
+  });
 });
 
 describe('config', () => {

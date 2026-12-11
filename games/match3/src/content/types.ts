@@ -174,6 +174,9 @@ export interface LoginRequest {
   password: string;
 }
 
+/** The games accounts are made in (the admin panel shows where each player signed up). */
+export type SignupGame = 'tarkib' | 'jaddeh';
+
 /** A new account. Only the username has to be unique. */
 export interface RegisterRequest {
   /** 3 to 20 English letters, digits or underscores: shown on the tables. */
@@ -186,6 +189,8 @@ export interface RegisterRequest {
    */
   phone?: string | null;
   teamId?: number | null;
+  /** The game the account is made in (without it, the server goes by the page the request came from). */
+  game?: SignupGame;
 }
 
 /**
@@ -258,6 +263,8 @@ export interface VerifyRequest {
   challenge: string;
   /** For a new account: answered with 409 username_required when it's missing (the code still works). */
   username?: string;
+  /** For a new account: the game it's made in (as RegisterRequest's). */
+  game?: SignupGame;
 }
 
 /**
@@ -265,7 +272,7 @@ export interface VerifyRequest {
  * which the server exchanges with Google). A Google account with no account here yet gets 409
  * username_required with a ticket; the player then picks a username and sends `{ ticket, username }`.
  */
-export type GoogleSignIn = { code: string } | { ticket: string; username: string };
+export type GoogleSignIn = ({ code: string } | { ticket: string; username: string }) & { game?: SignupGame };
 
 /** The 409 username_required answer to a new Google account. */
 export interface GoogleUsernameRequired extends ApiError {

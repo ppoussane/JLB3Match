@@ -91,6 +91,8 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
   let password = '';
   /** A new account's mobile number (optional), or where a forgotten password's new one goes. */
   let phone = '';
+  /** A new account's number box shows only after "Add a mobile number", so nobody takes it for a box they must fill in. */
+  let withPhone = false;
   /** The number a forgotten-password request was sent with: the form then says so. */
   let requested: string | null = null;
   let error = '';
@@ -170,7 +172,6 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
     } else if (method === 'signup') {
       const u = input('username', username, (v) => (username = v), { type: 'text', autocomplete: 'username', maxLength: 20 });
       const p = input('password', password, (v) => (password = v), { type: 'password', autocomplete: 'new-password', maxLength: 200 });
-      const ph = input('phone', phone, (v) => (phone = v), { type: 'tel', inputMode: 'tel', autocomplete: 'tel', maxLength: 24, placeholder: digits('0912 345 6789') });
       nodes.push(
         label(t('Username'), u),
         u,
@@ -178,11 +179,24 @@ export function showSignInForm(opts: SignInOpts): FormHandle {
         label(t('Password'), p),
         p,
         el('small', { textContent: t('At least {n} characters.', { n: PASSWORD_MIN }) }),
-        label(t('Mobile number (optional)'), ph),
-        ph,
-        el('small', { textContent: t("If you forget your password, we'll send a new one to this number.") }),
       );
       main = u;
+      if (withPhone || phone) {
+        const ph = input('phone', phone, (v) => (phone = v), { type: 'tel', inputMode: 'tel', autocomplete: 'tel', maxLength: 24, placeholder: digits('0912 345 6789') });
+        nodes.push(label(t('Mobile number (optional)'), ph), ph, el('small', { textContent: t("If you forget your password, we'll send a new one to this number.") }));
+      } else {
+        nodes.push(
+          el(
+            'div',
+            { className: 'md-links' },
+            link(t('Add a mobile number (optional)'), () => {
+              withPhone = true;
+              render();
+              form.querySelector<HTMLInputElement>('#md-phone')?.focus();
+            }),
+          ),
+        );
+      }
     } else if (method === 'forgot') {
       if (requested) {
         const shownTo = el('b', { dir: 'ltr', textContent: digits(requested) });

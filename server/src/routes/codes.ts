@@ -17,7 +17,7 @@ import type { GoogleAuth } from '../google';
 import { MessagingError, type Messenger } from '../messaging';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { Serial } from '../serial';
-import { obj, oneOf, parseUsername, str } from '../validate';
+import { obj, oneOf, parseUsername, signupGame, str } from '../validate';
 
 export const codeLimits = {
   /** Codes asked for per address (IP). */
@@ -188,8 +188,8 @@ export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAu
     } else {
       try {
         const { insertId } = await db.run(
-          `INSERT INTO users (username, password_hash, phone, phone_verified_at, team_id, created_at, last_seen_at) VALUES (?, '', ?, ?, NULL, ?, ?)`,
-          [username, to, t, t, t],
+          `INSERT INTO users (username, password_hash, phone, phone_verified_at, team_id, signup_game, created_at, last_seen_at) VALUES (?, '', ?, ?, NULL, ?, ?, ?)`,
+          [username, to, t, signupGame(body, req.get('referer')), t, t],
         );
         info = { id: insertId, username: username!, teamId: null, createdAt: t.toISOString() };
         status = 201;

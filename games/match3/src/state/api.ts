@@ -16,6 +16,7 @@ import type {
   RegisterRequest,
   RunFinishResponse,
   RunStartResponse,
+  SignupGame,
   UserInfo,
   VerifyRequest,
 } from '../content/types';
@@ -27,6 +28,9 @@ import { lang, t } from '../i18n';
  * so requests go to the same address; a build for an app store sets VITE_API_URL to the server instead.
  */
 const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+
+/** This game, as sign-ups name it to the server (accounts are shared with Jaddeh). */
+const GAME: SignupGame = 'tarkib';
 
 export class ApiFailure extends Error {
   constructor(
@@ -84,8 +88,11 @@ export const api = {
   content: (): Promise<Content> => call<Content>('GET', '/content', undefined, 4000),
   /** Signs in with a username (or the email address of an account made with one) and a password. */
   login: (login: string, password: string): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/login', { login, password }),
-  /** Makes an account with a username, a password and, if the player gives one, a mobile number (a 201). */
-  register: (req: RegisterRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/register', req),
+  /**
+   * Makes an account with a username, a password and, if the player gives one, a mobile number (a 201). The server
+   * notes it was made in Tarkib, for the admin panel; so do the sign-ups with a code or Google below.
+   */
+  register: (req: RegisterRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/register', { ...req, game: GAME }),
   /** A forgotten password: the admins send a new one to the number (a 201). */
   forgotPassword: (req: ForgotPasswordRequest): Promise<{ ok: true }> => call<{ ok: true }>('POST', '/auth/forgot', req),
   /** The signed-in player's mobile number and password (whether they have one, and whether an admin set it). */
@@ -99,9 +106,9 @@ export const api = {
   /** Texts a sign-in code (see content/types.ts). */
   sendCode: (channel: CodeChannel, to: string): Promise<CodeSent> => call<CodeSent>('POST', '/auth/code', { channel, to }, 15000),
   /** Signs in with the code, or signs up with `username` (a 201 then). */
-  verifyCode: (req: VerifyRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/verify', req),
+  verifyCode: (req: VerifyRequest): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/verify', { ...req, game: GAME }),
   /** Signs in with Google's code, or signs up with the ticket and a username (a 201 then). The server asks Google first, which can take a while. */
-  googleSignIn: (req: GoogleSignIn): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/google', req, 20000),
+  googleSignIn: (req: GoogleSignIn): Promise<AuthResponse> => call<AuthResponse>('POST', '/auth/google', { ...req, game: GAME }, 20000),
   logout: (): Promise<unknown> => call('POST', '/auth/logout'),
   me: (): Promise<MeResponse> => call<MeResponse>('GET', '/me'),
   setTeam: (teamId: number): Promise<{ user: UserInfo }> => call<{ user: UserInfo }>('PUT', '/me', { teamId }),

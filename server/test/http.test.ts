@@ -159,7 +159,7 @@ describe('accounts', () => {
     const body = await read<AuthResponse>(res);
     expect(body.user).toEqual({ id: 51, username: 'Kim_9', teamId: null, createdAt: NOW.toISOString() });
     const insert = db.sqlMatching(/^INSERT INTO users/)[0];
-    expect(insert.sql).toContain('(username, password_hash, phone, team_id, created_at, last_seen_at)');
+    expect(insert.sql).toContain('(username, password_hash, phone, team_id, signup_game, created_at, last_seen_at)');
     const [username, hash, phone] = insert.params as string[];
     expect([username, phone]).toEqual(['Kim_9', '+989121234567']);
     expect(hash).toMatch(/^scrypt\$/);

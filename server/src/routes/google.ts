@@ -15,7 +15,7 @@ import { createSession, userInfo } from '../auth';
 import { HttpError, isDuplicateKey } from '../errors';
 import type { GoogleAuth, GoogleIdentity } from '../google';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
-import { obj, parseUsername, str } from '../validate';
+import { obj, parseUsername, signupGame, str } from '../validate';
 
 export const googleLimits = {
   /** Google sign-ins per address (IP). */
@@ -116,13 +116,10 @@ export function googleRoutes(deps: Deps & { google: GoogleAuth | null }): Router
     if (taken) throw new HttpError(409, 'username_taken', 'That username is taken. Try another one.');
     let id: number;
     try {
-      ({ insertId: id } = await db.run(`INSERT INTO users (username, password_hash, email, google_id, team_id, created_at, last_seen_at) VALUES (?, '', ?, ?, NULL, ?, ?)`, [
-        username,
-        who.email,
-        who.sub,
-        t,
-        t,
-      ]));
+      ({ insertId: id } = await db.run(
+        `INSERT INTO users (username, password_hash, email, google_id, team_id, signup_game, created_at, last_seen_at) VALUES (?, '', ?, ?, NULL, ?, ?, ?)`,
+        [username, who.email, who.sub, signupGame(body, req.get('referer')), t, t],
+      ));
     } catch (e) {
       if (!isDuplicateKey(e)) throw e;
       // Someone took the name a moment ago (or the same ticket was sent twice at once).

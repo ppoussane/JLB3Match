@@ -51,13 +51,13 @@
  * PUT    /race/levels/:id {status}            -> { level: AdminRaceLevel }   (removed: gone for everyone)
  * GET    /race/purchases?store=&offset=&limit= -> AdminPurchasesResponse      (coins bought, newest first)
  */
-import type { LeaderboardResponse, PlayerDef, SeasonDef, StadiumDef, Status, TeamDef } from '@game/content/types';
+import type { LeaderboardResponse, PlayerDef, SeasonDef, SignupGame, StadiumDef, Status, TeamDef } from '@game/content/types';
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { UserLevelSettings } from '@race/game/userLevels';
 import type { CoinStore } from '@race/net/store';
 import type { RaceLevelStatus } from '@race/net/types';
 
-export type { LeaderboardResponse };
+export type { LeaderboardResponse, SignupGame };
 
 export interface AdminInfo {
   id: number;
@@ -146,13 +146,18 @@ export interface AdminUser {
   hasPassword: boolean;
   /** An admin set the password and the player hasn't picked their own since. */
   passwordReset: boolean;
-  /** null: no club yet (an account made in Road Atlas). */
+  /** Tarkib's club. null: no club yet (an account made in Jaddeh that hasn't played Tarkib). */
   teamId: number | null;
+  /** The game the account was made in (accounts from before 2026-12-11: the one they played first). */
+  signupGame: SignupGame | null;
   banned: boolean;
   createdAt: string;
   lastSeenAt: string | null;
+  /** Tarkib's runs, and the ones won. */
   runs: number;
   wins: number;
+  /** Jaddeh: whether they have played it (a save or a run), their finished runs, and the levels they made. */
+  jaddeh: { played: boolean; runs: number; levels: number };
 }
 
 export interface UsersResponse {

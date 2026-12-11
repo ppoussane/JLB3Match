@@ -61,6 +61,7 @@ export const FA: Record<string, string> = {
   'Enter your username and password.': 'نام کاربری و رمز عبورت را وارد کن.',
   'Enter your username.': 'نام کاربری‌ات را وارد کن.',
   'Mobile number (optional)': 'شماره موبایل (اختیاری)',
+  'Add a mobile number (optional)': 'افزودن شماره موبایل (اختیاری)',
   "If you forget your password, we'll send a new one to this number.": 'اگر رمز عبورت را فراموش کنی، رمز تازه را به این شماره می‌فرستیم.',
   'At least {n} characters.': 'دست‌کم {n} حرف.',
   "Forgot your password? Give us your username and a mobile number: we'll send a new password there.":

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AdminPasswordRequest, AdminUser, UsersResponse } from '@server/admin-api';
+import type { AdminPasswordRequest, AdminUser, SignupGame, UsersResponse } from '@server/admin-api';
 import { api } from '../api';
 import { Crest } from '../components/art';
 import { Button, Card, ErrorBox, Field, Modal, PageHeader, Spinner, confirmDialog, toast, toastError } from '../components/ui';
@@ -8,6 +8,16 @@ import { useDebounced, useLoad } from '../lib/hooks';
 import { passwordRequestsStore, usePasswordRequests, useTeams } from '../lib/store';
 
 const PAGE = 50;
+
+const GAME_NAME: Record<SignupGame, string> = { tarkib: 'Tarkib', jaddeh: 'Jaddeh' };
+/** The tabs over the list: everyone, or the players who made their account in one game. */
+const GAME_TABS: { key: SignupGame | ''; label: string }[] = [
+  { key: '', label: 'All' },
+  { key: 'tarkib', label: 'Joined in Tarkib' },
+  { key: 'jaddeh', label: 'Joined in Jaddeh' },
+];
+
+const count = (n: number, one: string, many = `${one}s`): string => `${num(n)} ${n === 1 ? one : many}`;
 
 /** Who gets a new password: a player, and the request they sent if they asked for it. */
 interface Resetting {
@@ -20,8 +30,12 @@ interface Resetting {
 export function Users() {
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
+  const [game, setGame] = useState<SignupGame | ''>('');
   const q = useDebounced(search.trim(), 300);
-  const users = useLoad(() => api.get<UsersResponse>(`/users?search=${encodeURIComponent(q)}&offset=${offset}&limit=${PAGE}`), [q, offset]);
+  const users = useLoad(
+    () => api.get<UsersResponse>(`/users?search=${encodeURIComponent(q)}&offset=${offset}&limit=${PAGE}${game ? `&game=${game}` : ''}`),
+    [q, offset, game],
+  );
   const teams = useTeams();
   const teamById = new Map((teams ?? []).map((t) => [t.id, t]));
   const [busy, setBusy] = useState<number | null>(null);
@@ -74,7 +88,24 @@ export function Users() {
             setOffset(0);
           }}
         />
-        {d && <span className="muted">{num(d.total)} player{d.total === 1 ? '' : 's'}</span>}
+        <div className="tabs" role="tablist" aria-label="Game the account was made in">
+          {GAME_TABS.map((g) => (
+            <button
+              key={g.key}
+              type="button"
+              role="tab"
+              aria-selected={game === g.key}
+              className={`tab${game === g.key ? ' active' : ''}`}
+              onClick={() => {
+                setGame(g.key);
+                setOffset(0);
+              }}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+        {d && <span className="muted">{count(d.total, 'player')}</span>}
       </div>
       {users.error && <ErrorBox error={users.error} onRetry={users.reload} />}
       {!d ? (
@@ -87,11 +118,11 @@ export function Users() {
             <thead>
               <tr>
                 <th>Player</th>
-                <th>Club</th>
+                <th title="The game the account was made in (for accounts from before 11 Dec 2026: the one they played first)">Joined in</th>
+                <th>Tarkib</th>
+                <th>Jaddeh</th>
                 <th>Joined</th>
                 <th>Last seen</th>
-                <th className="num">Runs</th>
-                <th className="num">Wins</th>
                 <th />
               </tr>
             </thead>
@@ -120,15 +151,35 @@ export function Users() {
                       )}
                     </td>
                     <td className="nowrap">
-                      <span className="team-cell">
-                        {team && <Crest team={team} size={20} />}
-                        {team?.name ?? (u.teamId === null ? <span className="muted">No club yet</span> : u.teamId)}
-                      </span>
+                      {u.signupGame ? <span className={`pill pill-${u.signupGame}`}>{GAME_NAME[u.signupGame]}</span> : <span className="muted">—</span>}
+                    </td>
+                    <td className="nowrap">
+                      {u.teamId === null && u.runs === 0 ? (
+                        <span className="muted">Not played</span>
+                      ) : (
+                        <>
+                          <span className="team-cell">
+                            {team && <Crest team={team} size={20} />}
+                            {team?.name ?? (u.teamId === null ? <span className="muted">No club yet</span> : u.teamId)}
+                          </span>
+                          <div className="muted small">
+                            {count(u.runs, 'run')} · {num(u.wins)} won
+                          </div>
+                        </>
+                      )}
+                    </td>
+                    <td className="nowrap">
+                      {u.jaddeh.played ? (
+                        <>
+                          {count(u.jaddeh.runs, 'drive')}
+                          {u.jaddeh.levels > 0 && <div className="muted small">{count(u.jaddeh.levels, 'level')} made</div>}
+                        </>
+                      ) : (
+                        <span className="muted">Not played</span>
+                      )}
                     </td>
                     <td className="nowrap">{date(u.createdAt)}</td>
                     <td className="nowrap">{ago(u.lastSeenAt)}</td>
-                    <td className="num">{num(u.runs)}</td>
-                    <td className="num">{num(u.wins)}</td>
                     <td className="actions">
                       <Button small disabled={busy === u.id} onClick={() => setResetting({ userId: u.id, username: u.username, accountPhone: u.phone, request: null })}>
                         Set password

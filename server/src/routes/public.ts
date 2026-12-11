@@ -17,7 +17,7 @@ import { json, toLevel } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { inWindow, mergeBest, verifyRun } from '../runs';
 import { bearerToken, fakeVerify, hashPassword, newSeed, verifyPassword } from '../security';
-import { int, obj, parseFinish, parseRegister, parseSignIn, routeId } from '../validate';
+import { int, obj, parseFinish, parseRegister, parseSignIn, routeId, signupGame } from '../validate';
 
 export const limits = {
   register: new RateLimiter(10, 60 * 60 * 1000),
@@ -93,11 +93,12 @@ export function publicRoutes(deps: Deps): Router {
     const t = now();
     let id: number;
     try {
-      ({ insertId: id } = await db.run('INSERT INTO users (username, password_hash, phone, team_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)', [
+      ({ insertId: id } = await db.run('INSERT INTO users (username, password_hash, phone, team_id, signup_game, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
         body.username,
         hash,
         body.phone,
         body.teamId,
+        signupGame(obj(req.body), req.get('referer')),
         t,
         t,
       ]));

@@ -114,6 +114,56 @@ describe('signing up with a username', () => {
     const wrong = await call('POST', '/api/auth/login', { login: 'kim_9', password: 'nope-nope' }, undefined, 'fa');
     expect(wrong).toEqual({ status: 401, body: { error: 'bad_credentials', message: 'نام کاربری یا رمز عبور اشتباه است.' } });
   });
+
+  it('records the game the account is made in, which the admin panel shows and filters by', async () => {
+    await signUp('from_tarkib', { game: 'tarkib' });
+    await signUp('from_jaddeh', { game: 'jaddeh' });
+    // A game from before says nothing: the page the request came from tells.
+    const old = await fetch(`${base}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', referer: 'https://charehco.ir/jaddeh/l/u4?d=120' },
+      body: JSON.stringify({ username: 'old_jaddeh', password: 'first-pass-1' }),
+    });
+    expect(old.status).toBe(201);
+    await signUp('unknown', { game: 'chess' });
+    expect(mem.users.map((u) => [u.username, u.signup_game])).toEqual([
+      ['from_tarkib', 'tarkib'],
+      ['from_jaddeh', 'jaddeh'],
+      ['old_jaddeh', 'jaddeh'],
+      ['unknown', null],
+    ]);
+
+    // What each has done in Jaddeh: a save, finished runs, levels.
+    const id = mem.users.find((u) => u.username === 'from_jaddeh')!.id;
+    mem.saves.set(id, { progress: '{}', revision: 1, updated_at: clock });
+    for (const status of ['finished', 'finished', 'rejected'] as const)
+      mem.runs.push({
+        id: mem.runs.length + 1,
+        user_id: id,
+        level_id: 'tehran',
+        car_id: 'toyota-corolla-cross',
+        started_at: clock,
+        finished_at: clock,
+        status,
+        distance: 100,
+        coins: 0,
+        reason: 'fuel',
+      });
+    const admin = await adminToken();
+    const list = async (query: string) => (await call<{ users: AdminUser[]; total: number }>('GET', `/api/admin/users?${query}`, undefined, admin)).body;
+    const all = await list('');
+    expect(all.users.map((u) => [u.username, u.signupGame, u.jaddeh])).toEqual([
+      ['unknown', null, { played: false, runs: 0, levels: 0 }],
+      ['old_jaddeh', 'jaddeh', { played: false, runs: 0, levels: 0 }],
+      ['from_jaddeh', 'jaddeh', { played: true, runs: 2, levels: 0 }],
+      ['from_tarkib', 'tarkib', { played: false, runs: 0, levels: 0 }],
+    ]);
+    const jaddeh = await list('game=jaddeh');
+    expect([jaddeh.total, jaddeh.users.map((u) => u.username)]).toEqual([2, ['old_jaddeh', 'from_jaddeh']]);
+    const search = await list('game=jaddeh&search=from');
+    expect([search.total, search.users.map((u) => u.username)]).toEqual([1, ['from_jaddeh']]);
+    expect((await list('game=tarkib')).users.map((u) => u.username)).toEqual(['from_tarkib']);
+  });
 });
 
 describe('account settings', () => {

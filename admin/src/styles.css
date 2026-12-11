@@ -791,6 +791,17 @@ select:disabled {
   margin-left: 6px;
 }
 
+/* The game a player's account was made in. */
+.pill-tarkib {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.pill-jaddeh {
+  background: #e6efff;
+  color: var(--blue);
+}
+
 .error-box {
   background: var(--red-bg);
   color: #a3242c;

@@ -16,6 +16,7 @@ import {
   parseTeam,
   parseUsername,
   routeId,
+  signupGame,
 } from '../src/validate';
 
 /** The 400 message a parser throws. */
@@ -51,6 +52,17 @@ describe('usernames and login', () => {
   it('keeps passwords exactly as typed', () => {
     expect(parseLogin({ username: 'kim', password: '  spaced  ' }).password).toBe('  spaced  ');
     expect(rejects(() => parseLogin({ username: 'kim', password: '' }))).toMatch(/required/);
+  });
+
+  it('tells the game an account is made in: the one named, else the page the request came from', () => {
+    expect(signupGame({ game: 'tarkib' }, 'https://charehco.ir/jaddeh/')).toBe('tarkib');
+    expect(signupGame({}, 'https://charehco.ir/jaddeh/')).toBe('jaddeh');
+    expect(signupGame({ game: 'chess' }, 'https://charehco.ir/tarkib/?x=1')).toBe('tarkib');
+    expect(signupGame({}, 'http://localhost:3000/race/l/u1')).toBe('jaddeh');
+    expect(signupGame({}, 'https://charehco.ir/tarkibx/')).toBeNull();
+    expect(signupGame({}, 'https://charehco.ir/')).toBeNull();
+    expect(signupGame({}, 'https://localhost')).toBeNull();
+    expect(signupGame({}, undefined)).toBeNull();
   });
 });
 

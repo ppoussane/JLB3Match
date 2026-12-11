@@ -8,7 +8,7 @@ import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse, CodeChannel, CodeSent } from '@game/content/types';
 import { DEFAULT_SETTINGS, type UserLevelSettings } from '@race/game/userLevels';
 import { freshProgress } from '@race/net/progress';
-import type { RaceBoard, RaceChallenge, RaceChallengeLevels, RaceChallengeList, RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked, RacePurchaseResult, RaceRunResult, RaceRunStarted, RaceSaveResponse, RaceStoreInfo } from '@race/net/types';
+import type { RaceBoard, RaceChallenge, RaceChallengeLevels, RaceChallengeList, RaceChallengePlayers, RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked, RacePurchaseResult, RaceRunResult, RaceRunStarted, RaceSaveResponse, RaceStoreInfo } from '@race/net/types';
 import type { AdminPurchasesResponse, AdminRaceLevel, AdminRaceLevelsResponse } from '../src/admin-api';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
@@ -829,5 +829,28 @@ describe('challenges between players', () => {
     const res = await call<RaceRunResult>('POST', `/api/race/runs/${start.body.runId}/finish`, { distance: 320, coins: 40, reason: 'quit' }, ali);
     expect(res.body).toEqual({ best: 320, newBest: true, rank: 1 });
     expect(mem.runs.at(-1)).toMatchObject({ status: 'finished', reason: 'quit', distance: 320 });
+  });
+
+  it('suggest players from the 4th letter typed: the exact name, then names that start with it, then the rest', async () => {
+    const me = await signUp('mehdi_me');
+    for (const name of ['xmehdi', 'mehdi', 'mehdi2009', 'mehdi_old', 'sara_k']) await signUp(name);
+    later(60);
+    // The most recently seen comes first among the names that start the same.
+    mem.users.find((u) => u.username === 'mehdi_old')!.last_seen_at = clock;
+    const find = (q: string, token = me) => call<RaceChallengePlayers>('GET', `/api/race/challenges/players?q=${encodeURIComponent(q)}`, undefined, token);
+    const names = async (q: string) => (await find(q)).body.players.map((x) => x.username);
+
+    expect(await names('meh')).toEqual([]);
+    expect(await names('mehd')).toEqual(['mehdi_old', 'mehdi', 'mehdi2009', 'xmehdi']);
+    expect(await names('MEHDI')).toEqual(['mehdi', 'mehdi_old', 'mehdi2009', 'xmehdi']);
+    expect((await find('@mehdi2')).body.players).toEqual([{ id: userId('mehdi2009'), username: 'mehdi2009' }]);
+    // _ is a letter in usernames, not a wildcard; and anything that can't be in one finds nobody.
+    expect(await names('di_o')).toEqual(['mehdi_old']);
+    expect(await names('مهدی مهدی')).toEqual([]);
+    expect(await names('meh%')).toEqual([]);
+    // Not the player themselves, nor banned players.
+    mem.users.find((u) => u.username === 'mehdi')!.banned = 1;
+    expect(await names('mehdi')).toEqual(['mehdi_old', 'mehdi2009', 'xmehdi']);
+    expect((await call('GET', '/api/race/challenges/players?q=mehdi')).status).toBe(401);
   });
 });

@@ -24,6 +24,7 @@ export function addFormStyles(): void {
 .md-form input{display:block;width:100%;box-sizing:border-box;font:600 18px ${FONT_BODY};color:#0b1630;
   padding:12px 14px;border-radius:14px;border:3px solid #33497f;background:#f4f7ff;outline:none}
 .md-form input:focus{border-color:#ffcf3a}
+.md-form input::placeholder{font-weight:400;color:#9aa6bf;opacity:1}
 .md-form small{display:block;font-size:13px;color:#8ea3c9;margin:5px 2px 0}
 .md-form button{display:block;width:100%;margin-top:18px;padding:13px;border:0;border-radius:999px;cursor:pointer;
   font:24px ${FONT_DISPLAY};letter-spacing:.5px;color:#fff;background:linear-gradient(#7cf27c,#1ea83c);

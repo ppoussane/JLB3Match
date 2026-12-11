@@ -16,6 +16,8 @@ export interface MemUser {
   phone_verified_at?: Date | null;
   google_id?: string | null;
   team_id: number | null;
+  /** The game the account was made in. */
+  signup_game?: 'tarkib' | 'jaddeh' | null;
   banned: number;
   created_at: Date;
   last_seen_at: Date | null;
@@ -197,7 +199,7 @@ export function memoryDb() {
   const purchaseRow = (x: MemPurchase) => ({ ...x, username: x.user_id === null ? null : (userById(x.user_id)?.username ?? null) });
   const changed = (n: number) => ({ insertId: 0, affectedRows: n });
   const userById = (id: unknown) => users.find((u) => u.id === id);
-  /** A players' row as the admin panel selects it (routes/admin.ts). */
+  /** A players' row as the admin panel selects it (routes/admin.ts; `runs` here are Jaddeh's, Tarkib's aren't kept). */
   const adminUserRow = (u: MemUser) => ({
     ...u,
     email: u.email ?? null,
@@ -205,18 +207,34 @@ export function memoryDb() {
     phone_verified_at: u.phone_verified_at ?? null,
     has_password: u.password_hash ? 1 : 0,
     password_reset_at: u.password_reset_at ?? null,
+    signup_game: u.signup_game ?? null,
     runs: 0,
     wins: 0,
+    race_runs: runs.filter((r) => r.user_id === u.id && r.status === 'finished').length,
+    race_levels: levels.filter((l) => l.creator_id === u.id && l.status !== 'removed').length,
+    race_save: saves.has(u.id) ? 1 : 0,
   });
-  /** The players an admin search finds: params are the search's (three LIKEs, then maybe a phone and an id). */
-  const adminUsers = (params: unknown[]) => {
-    if (params.length === 0) return users;
-    const text = String(p(params, 0)).slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase();
-    const rest = params.slice(3);
-    return users.filter(
+  /**
+   * The players an admin list asks for (`sql`, the query being answered): a search's params (three LIKEs, then maybe a
+   * phone and an id), then maybe the game they signed up in.
+   */
+  const adminUsers = (sql: string, params: unknown[]) => {
+    let list = users;
+    let search = params;
+    if (sql.includes('u.signup_game = ?')) {
+      const game = search[search.length - 1];
+      search = search.slice(0, -1);
+      list = list.filter((u) => u.signup_game === game);
+    }
+    if (!sql.includes('LIKE ?')) return list;
+    const text = String(p(search, 0)).slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase();
+    const rest = search.slice(3);
+    return list.filter(
       (u) => u.username.toLowerCase().includes(text) || (u.email ?? '').includes(text) || (u.phone ?? '').includes(text) || rest.includes(u.phone) || rest.includes(u.id),
     );
   };
+  /** The SQL of the query being answered (FakeDb records it just before calling the handler). */
+  const currentSql = () => db.calls[db.calls.length - 1].sql;
   const boardRow = (b: MemBest) => ({ user_id: b.user_id, username: userById(b.user_id)!.username, distance: b.distance, car_id: b.car_id });
   const visible = (b: MemBest) => userById(b.user_id)?.banned === 0;
 
@@ -229,10 +247,22 @@ export function memoryDb() {
       users.filter((u) => u.email === p(params, 0)).map((u) => ({ ...u, password_reset_at: u.password_reset_at ?? null })),
     )
     // Accounts made with a username and a password (and a mobile number, if they gave one).
-    .on(/^INSERT INTO users \(username, password_hash, phone, team_id, created_at, last_seen_at\) VALUES \(\?, \?, \?, \?, \?, \?\)$/, (params) => {
-      const [username, hash, phone, teamId, created, seen] = params as [string, string, string | null, number | null, Date, Date];
+    .on(/^INSERT INTO users \(username, password_hash, phone, team_id, signup_game, created_at, last_seen_at\) VALUES \(\?, \?, \?, \?, \?, \?, \?\)$/, (params) => {
+      const [username, hash, phone, teamId, game, created, seen] = params as [string, string, string | null, number | null, MemUser['signup_game'], Date, Date];
       if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) throw duplicate();
-      const user: MemUser = { id: users.length + 1, username, password_hash: hash, email: null, phone, google_id: null, team_id: teamId, banned: 0, created_at: created, last_seen_at: seen };
+      const user: MemUser = {
+        id: users.length + 1,
+        username,
+        password_hash: hash,
+        email: null,
+        phone,
+        google_id: null,
+        team_id: teamId,
+        signup_game: game,
+        banned: 0,
+        created_at: created,
+        last_seen_at: seen,
+      };
       users.push(user);
       return { insertId: user.id, affectedRows: 1 };
     })
@@ -281,15 +311,34 @@ export function memoryDb() {
       passwordRequests.push(r);
       return { insertId: r.id, affectedRows: 1 };
     })
-    // ---- the admin panel's players and their forgotten passwords (routes/admin.ts; runs are Tarkib's, so none here)
+    // ---- the admin panel's players and their forgotten passwords (routes/admin.ts; Tarkib's runs aren't kept here)
     .on(/^SELECT u\.id, u\.username, u\.email, u\.phone, u\.phone_verified_at, .* FROM users u( WHERE .*)? ORDER BY u\.created_at DESC, u\.id DESC LIMIT \? OFFSET \?$/, (params) => {
       const [limit, offset] = params.slice(-2) as number[];
-      return adminUsers(params.slice(0, -2))
+      return adminUsers(currentSql(), params.slice(0, -2))
         .sort((a, b) => time(b.created_at) - time(a.created_at) || b.id - a.id)
         .slice(offset, offset + limit)
         .map(adminUserRow);
     })
-    .on(/^SELECT COUNT\(\*\) AS n FROM users u( WHERE .*)?$/, (params) => [{ n: adminUsers(params).length }])
+    .on(/^SELECT COUNT\(\*\) AS n FROM users u( WHERE .*)?$/, (params) => [{ n: adminUsers(currentSql(), params).length }])
+    // ---- the players a challenge form suggests (routes/race-challenges.ts)
+    .on(/^SELECT id, username FROM users WHERE username LIKE \? AND id <> \? AND banned = 0 ORDER BY .* LIMIT \d+$/, (params) => {
+      const text = String(p(params, 0)).slice(1, -1).replace(/\\(.)/g, '$1').toLowerCase();
+      const exact = String(p(params, 2)).toLowerCase();
+      const limit = Number(/LIMIT (\d+)$/.exec(currentSql())![1]);
+      const name = (u: MemUser) => u.username.toLowerCase();
+      const seen = (u: MemUser) => (u.last_seen_at ? time(u.last_seen_at) : 0);
+      return users
+        .filter((u) => name(u).includes(text) && u.id !== p(params, 1) && u.banned === 0)
+        .sort(
+          (a, b) =>
+            Number(name(b) === exact) - Number(name(a) === exact) ||
+            Number(name(b).startsWith(text)) - Number(name(a).startsWith(text)) ||
+            seen(b) - seen(a) ||
+            a.username.localeCompare(b.username),
+        )
+        .slice(0, limit)
+        .map((u) => ({ id: u.id, username: u.username }));
+    })
     .on(/^SELECT u\.id, u\.username, u\.email, u\.phone, u\.phone_verified_at, .* FROM users u WHERE u\.id = \?$/, (params) =>
       users.filter((u) => u.id === p(params, 0)).map(adminUserRow),
     )
@@ -422,10 +471,10 @@ export function memoryDb() {
       return changed(u ? 1 : 0);
     })
     // Accounts made with a texted code (the number proved), and with Google.
-    .on(/^INSERT INTO users \(username, password_hash, (phone, phone_verified_at|email, google_id), team_id, created_at, last_seen_at\) VALUES \(\?, '', \?, \?, NULL, \?, \?\)$/, (params) => {
+    .on(/^INSERT INTO users \(username, password_hash, (phone, phone_verified_at|email, google_id), team_id, signup_game, created_at, last_seen_at\) VALUES \(\?, '', \?, \?, NULL, \?, \?, \?\)$/, (params) => {
       const google = db.calls[db.calls.length - 1].sql.includes('google_id');
       const [username, phone, email, googleId] = google ? [p(params, 0), null, p(params, 1), p(params, 2)] : [p(params, 0), p(params, 1), null, null];
-      const [created, seen] = params.slice(-2) as Date[];
+      const [game, created, seen] = params.slice(-3) as [MemUser['signup_game'], Date, Date];
       const name = String(username);
       const provedHere = (u: MemUser) => !!phone && !!u.phone_verified_at && u.phone === phone;
       if (users.some((u) => u.username.toLowerCase() === name.toLowerCase() || (email && u.email === email) || provedHere(u) || (googleId && u.google_id === googleId)))
@@ -439,6 +488,7 @@ export function memoryDb() {
         phone_verified_at: google ? null : (p(params, 2) as Date),
         google_id: googleId as string | null,
         team_id: null,
+        signup_game: game,
         banned: 0,
         created_at: created,
         last_seen_at: seen,

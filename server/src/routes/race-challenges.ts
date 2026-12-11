@@ -3,8 +3,8 @@
  * they can set one on, sending one, and answering it. Everything here is for signed-in players.
  */
 import { Router, type Request, type Response } from 'express';
-import { CHALLENGE_HOURS, CHALLENGE_REQUEST_DAYS, MAX_OPEN_CHALLENGES } from '@race/net/challengeRules';
-import type { RaceChallenge, RaceChallengeLevels, RaceChallengeList } from '@race/net/types';
+import { CHALLENGE_HOURS, CHALLENGE_REQUEST_DAYS, MAX_OPEN_CHALLENGES, PLAYER_SEARCH_MIN, PLAYER_SUGGESTIONS } from '@race/net/challengeRules';
+import type { RaceChallenge, RaceChallengeLevels, RaceChallengeList, RaceChallengePlayers } from '@race/net/types';
 import type { Deps } from '../app';
 import { userAuth } from '../auth';
 import { challengeInfo, challengeLevel, challengeWins, findChallenge, HOUR_MS, playerChallenges, settleChallenges } from '../challenges';
@@ -14,6 +14,8 @@ import { int, obj, routeId, str } from '../validate';
 
 export const challengeLimits = {
   sends: new RateLimiter(30, 3600 * 1000),
+  // Suggestions come as the player types, a letter at a time.
+  searches: new RateLimiter(120, 60 * 1000),
 };
 
 const notHere = () => new HttpError(404, 'challenge_not_found', "That challenge isn't here.");
@@ -50,6 +52,25 @@ export function raceChallengeRoutes(deps: Deps): Router {
       if (Number(b.distance) <= 0) continue;
       const level = await challengeLevel(db, b.level_id, u.id);
       if (level !== undefined) out.levels.push({ levelId: b.level_id, best: Number(b.distance), level });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(out);
+  });
+
+  // Players to suggest as the player types a rival's name: not themselves, nor banned accounts.
+  r.get('/players', signedIn, rateLimit(challengeLimits.searches, (req) => `race-challenge-search:${req.user!.id}`), async (req, res) => {
+    const u = req.user!;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().replace(/^@/, '') : '';
+    const out: RaceChallengePlayers = { players: [] };
+    // Usernames are 3 to 20 English letters, digits or underscores: anything else finds nobody.
+    if (q.length >= PLAYER_SEARCH_MIN && /^[A-Za-z0-9_]{1,20}$/.test(q)) {
+      const like = q.replace(/[\\%_]/g, '\\$&');
+      const rows = await db.rows<{ id: number; username: string }>(
+        `SELECT id, username FROM users WHERE username LIKE ? AND id <> ? AND banned = 0
+          ORDER BY username = ? DESC, username LIKE ? DESC, last_seen_at DESC, username LIMIT ${PLAYER_SUGGESTIONS}`,
+        [`%${like}%`, u.id, q, `${like}%`],
+      );
+      out.players = rows.map((p) => ({ id: p.id, username: p.username }));
     }
     res.setHeader('Cache-Control', 'no-store');
     res.json(out);

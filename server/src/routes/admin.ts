@@ -1,7 +1,7 @@
 /** Admin API under /api/admin: everything but /login needs an admin Bearer token. */
 import express, { Router } from 'express';
 import type { Deps } from '../app';
-import type { AdminInfo, AdminPasswordRequest, AdminUser, DashboardResponse, LevelStats, PasswordRequestsResponse, UsersResponse } from '../admin-api';
+import type { AdminInfo, AdminPasswordRequest, AdminUser, DashboardResponse, LevelStats, PasswordRequestsResponse, SignupGame, UsersResponse } from '../admin-api';
 import { adminAuth, createSession, deleteSession } from '../auth';
 import { normalizePhone } from '../contact';
 import { HttpError, invalid, isDuplicateKey, notFound } from '../errors';
@@ -149,35 +149,33 @@ export function adminRoutes(deps: Deps): Router {
     const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 40) : '';
     const limit = parseLimit(req.query.limit);
     const offset = typeof req.query.offset === 'string' && /^\d{1,7}$/.test(req.query.offset) ? Number(req.query.offset) : 0;
-    let where = '';
+    const conditions: string[] = [];
     const params: unknown[] = [];
     if (search) {
       // Usernames, and the email addresses and phone numbers players sign in with.
       const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
-      where = 'WHERE u.username LIKE ? OR u.email LIKE ? OR u.phone LIKE ?';
+      let found = 'u.username LIKE ? OR u.email LIKE ? OR u.phone LIKE ?';
       params.push(like, like, like);
       // Phones are kept as +98912...: find 0912... (and Persian digits) too.
       const phone = normalizePhone(search);
       if (phone) {
-        where += ' OR u.phone = ?';
+        found += ' OR u.phone = ?';
         params.push(phone);
       }
       if (/^\d{1,10}$/.test(search)) {
-        where += ' OR u.id = ?';
+        found += ' OR u.id = ?';
         params.push(Number(search));
       }
+      conditions.push(`(${found})`);
     }
+    // The players who signed up in one game.
+    if (req.query.game === 'tarkib' || req.query.game === 'jaddeh') {
+      conditions.push('u.signup_game = ?');
+      params.push(req.query.game);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const [rows, total] = await Promise.all([
-      db.rows<UserRow>(
-        `SELECT u.id, u.username, u.email, u.phone, u.phone_verified_at, u.password_hash <> '' AS has_password, u.password_reset_at,
-                u.team_id, u.banned, u.created_at, u.last_seen_at,
-                (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
-                (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
-           FROM users u ${where}
-          ORDER BY u.created_at DESC, u.id DESC
-          LIMIT ? OFFSET ?`,
-        [...params, limit, offset],
-      ),
+      db.rows<UserRow>(`${USER_SELECT} ${where} ORDER BY u.created_at DESC, u.id DESC LIMIT ? OFFSET ?`, [...params, limit, offset]),
       db.one<{ n: number }>(`SELECT COUNT(*) AS n FROM users u ${where}`, params),
     ]);
     const out: UsersResponse = { users: rows.map(adminUser), total: Number(total?.n ?? 0) };
@@ -185,14 +183,7 @@ export function adminRoutes(deps: Deps): Router {
   });
 
   const loadUser = async (id: number): Promise<AdminUser> => {
-    const u = await db.one<UserRow>(
-      `SELECT u.id, u.username, u.email, u.phone, u.phone_verified_at, u.password_hash <> '' AS has_password, u.password_reset_at,
-              u.team_id, u.banned, u.created_at, u.last_seen_at,
-              (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
-              (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins
-         FROM users u WHERE u.id = ?`,
-      [id],
-    );
+    const u = await db.one<UserRow>(`${USER_SELECT} WHERE u.id = ?`, [id]);
     if (!u) throw notFound('Player');
     return adminUser(u);
   };
@@ -286,6 +277,19 @@ export function adminRoutes(deps: Deps): Router {
   return r;
 }
 
+/**
+ * A player as the admin panel lists them: the account, the game they signed up in, and what they have done in each
+ * game (Tarkib's runs and wins; Jaddeh's finished runs, the levels they made, and whether they have a save there).
+ */
+const USER_SELECT = `SELECT u.id, u.username, u.email, u.phone, u.phone_verified_at, u.password_hash <> '' AS has_password, u.password_reset_at,
+       u.team_id, u.signup_game, u.banned, u.created_at, u.last_seen_at,
+       (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
+       (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins,
+       (SELECT COUNT(*) FROM race_runs rr WHERE rr.user_id = u.id AND rr.status = 'finished') AS race_runs,
+       (SELECT COUNT(*) FROM race_levels rl WHERE rl.creator_id = u.id AND rl.status <> 'removed') AS race_levels,
+       EXISTS (SELECT 1 FROM race_saves s WHERE s.user_id = u.id) AS race_save
+  FROM users u`;
+
 interface UserRow {
   id: number;
   username: string;
@@ -295,14 +299,19 @@ interface UserRow {
   has_password: number;
   password_reset_at: Date | null;
   team_id: number | null;
+  signup_game: SignupGame | null;
   banned: number;
   created_at: Date;
   last_seen_at: Date | null;
   runs: number;
   wins: number;
+  race_runs: number;
+  race_levels: number;
+  race_save: number;
 }
 
 function adminUser(u: UserRow): AdminUser {
+  const raceRuns = Number(u.race_runs);
   return {
     id: u.id,
     username: u.username,
@@ -312,11 +321,13 @@ function adminUser(u: UserRow): AdminUser {
     hasPassword: !!Number(u.has_password),
     passwordReset: !!u.password_reset_at,
     teamId: u.team_id,
+    signupGame: u.signup_game ?? null,
     banned: !!Number(u.banned),
     createdAt: iso(u.created_at)!,
     lastSeenAt: iso(u.last_seen_at),
     runs: Number(u.runs),
     wins: Number(u.wins),
+    jaddeh: { played: raceRuns > 0 || !!Number(u.race_save), runs: raceRuns, levels: Number(u.race_levels) },
   };
 }
 
