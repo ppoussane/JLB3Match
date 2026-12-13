@@ -1,6 +1,7 @@
 /** Admin API under /api/admin: everything but /login needs an admin Bearer token. */
 import express, { Router } from 'express';
 import type { Deps } from '../app';
+import { MAX_JADDEH_COINS } from '../admin-api';
 import type { AdminInfo, AdminPasswordRequest, AdminUser, DashboardResponse, LevelStats, PasswordRequestsResponse, SignupGame, UsersResponse } from '../admin-api';
 import { adminAuth, createSession, deleteSession } from '../auth';
 import { normalizePhone } from '../contact';
@@ -11,7 +12,8 @@ import { iso } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { fakeVerify, hashPassword, hashToken, verifyPassword } from '../security';
 import { IMAGE_TYPES, MAX_UPLOAD_BYTES, saveImage, sniffImage } from '../uploads';
-import { idOf, obj, parseAdminCreate, parseLogin, parseNewPassword, str } from '../validate';
+import { idOf, obj, parseAdminCreate, parseCoinGift, parseLogin, parseNewPassword, str } from '../validate';
+import { changeCoins, readSave } from '../wallet';
 import { adminContentRoutes } from './admin-content';
 import { adminRaceRoutes } from './admin-race';
 
@@ -218,6 +220,38 @@ export function adminRoutes(deps: Deps): Router {
     res.json({ user: await loadUser(id) });
   });
 
+  /**
+   * Gives a player coins in one game. Jaddeh's go into their save at once (their devices take them in at their next
+   * sync); Tarkib keeps its coins on the player's device, so a gift there waits until the game asks for it (POST
+   * /api/wallet in routes/public.ts). Every gift is kept in coin_grants, with the admin who gave it.
+   */
+  r.post('/users/:id/coins', async (req, res) => {
+    const id = idOf(req.params, 'Player');
+    const gift = parseCoinGift(req.body);
+    await loadUser(id);
+    const t = now();
+    await db.tx(async (q) => {
+      if (gift.game === 'jaddeh') {
+        const bank = (await readSave(q, id)).progress?.bank ?? 0;
+        const room = MAX_JADDEH_COINS - bank;
+        const n = (x: number) => x.toLocaleString('en');
+        if (room <= 0) throw invalid(`They already have the most coins Jaddeh holds (${n(MAX_JADDEH_COINS)}).`);
+        if (gift.coins > room) throw invalid(`They have ${n(bank)} coins in Jaddeh, which holds at most ${n(MAX_JADDEH_COINS)}: give at most ${n(room)}.`);
+      }
+      const { insertId } = await q.run('INSERT INTO coin_grants (user_id, game, coins, admin_id, note, created_at, delivered_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+        id,
+        gift.game,
+        gift.coins,
+        req.admin!.id,
+        gift.note,
+        t,
+        gift.game === 'jaddeh' ? t : null,
+      ]);
+      if (gift.game === 'jaddeh') await changeCoins(q, id, gift.coins, 'admin_grant', `grant:${insertId}`, t);
+    });
+    res.json({ user: await loadUser(id) });
+  });
+
   /** Players who have forgotten their password and asked for a new one (still open), newest first. */
   r.get('/password-requests', async (_req, res) => {
     const rows = await db.rows<PasswordRequestRow>(
@@ -279,7 +313,8 @@ export function adminRoutes(deps: Deps): Router {
 
 /**
  * A player as the admin panel lists them: the account, the game they signed up in, and what they have done in each
- * game (Tarkib's runs and wins; Jaddeh's finished runs, the levels they made, and whether they have a save there).
+ * game (Tarkib's runs and wins; Jaddeh's finished runs, the levels they made, and whether they have a save there),
+ * with their coins in each (Jaddeh's from their save; Tarkib's as their game last reported them, and gifts waiting).
  */
 const USER_SELECT = `SELECT u.id, u.username, u.email, u.phone, u.phone_verified_at, u.password_hash <> '' AS has_password, u.password_reset_at,
        u.team_id, u.signup_game, u.banned, u.created_at, u.last_seen_at,
@@ -287,7 +322,11 @@ const USER_SELECT = `SELECT u.id, u.username, u.email, u.phone, u.phone_verified
        (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins,
        (SELECT COUNT(*) FROM race_runs rr WHERE rr.user_id = u.id AND rr.status = 'finished') AS race_runs,
        (SELECT COUNT(*) FROM race_levels rl WHERE rl.creator_id = u.id AND rl.status <> 'removed') AS race_levels,
-       EXISTS (SELECT 1 FROM race_saves s WHERE s.user_id = u.id) AS race_save
+       EXISTS (SELECT 1 FROM race_saves s WHERE s.user_id = u.id) AS race_save,
+       (SELECT s.progress->>'$.bank' FROM race_saves s WHERE s.user_id = u.id) AS race_coins,
+       (SELECT w.coins FROM tarkib_wallets w WHERE w.user_id = u.id) AS tarkib_coins,
+       (SELECT w.reported_at FROM tarkib_wallets w WHERE w.user_id = u.id) AS tarkib_coins_at,
+       (SELECT COALESCE(SUM(g.coins), 0) FROM coin_grants g WHERE g.user_id = u.id AND g.game = 'tarkib' AND g.delivered_at IS NULL) AS tarkib_waiting
   FROM users u`;
 
 interface UserRow {
@@ -308,6 +347,11 @@ interface UserRow {
   race_runs: number;
   race_levels: number;
   race_save: number;
+  /** The bank in their Jaddeh save, as text (null: no save). */
+  race_coins: string | number | null;
+  tarkib_coins: number | null;
+  tarkib_coins_at: Date | null;
+  tarkib_waiting: number | string;
 }
 
 function adminUser(u: UserRow): AdminUser {
@@ -327,7 +371,8 @@ function adminUser(u: UserRow): AdminUser {
     lastSeenAt: iso(u.last_seen_at),
     runs: Number(u.runs),
     wins: Number(u.wins),
-    jaddeh: { played: raceRuns > 0 || !!Number(u.race_save), runs: raceRuns, levels: Number(u.race_levels) },
+    tarkibCoins: { coins: u.tarkib_coins == null ? null : Number(u.tarkib_coins), reportedAt: iso(u.tarkib_coins_at), waiting: Number(u.tarkib_waiting ?? 0) },
+    jaddeh: { played: raceRuns > 0 || !!Number(u.race_save), runs: raceRuns, levels: Number(u.race_levels), coins: Math.max(0, Number(u.race_coins ?? 0) || 0) },
   };
 }
 

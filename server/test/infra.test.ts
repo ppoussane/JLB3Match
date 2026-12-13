@@ -52,6 +52,18 @@ describe('migrations', () => {
     expect(sql[1]).toMatch(/^UPDATE users u\s+SET u\.signup_game = CASE/);
     expect(sql[1].split('(').length).toBe(sql[1].split(')').length);
   });
+
+  it("adds admins' coin gifts and Tarkib's reported coins, keeping the wallet log's kinds", async () => {
+    const sql = splitSql(await readFile(path.join(migrations, '010_coin_grants.sql'), 'utf8'));
+    expect(sql).toHaveLength(3);
+    expect(sql[0]).toBe("ALTER TABLE race_wallet_log MODIFY kind ENUM('purchase', 'level_unlock', 'level_earning', 'admin_grant') NOT NULL");
+    expect(sql.slice(1).map((s) => /^CREATE TABLE IF NOT EXISTS (\w+) \(/.exec(s)?.[1])).toEqual(['coin_grants', 'tarkib_wallets']);
+    for (const s of sql.slice(1)) {
+      expect(s).toMatch(/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci$/);
+      expect(s.split('(').length).toBe(s.split(')').length);
+      expect(s).toContain('FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE');
+    }
+  });
 });
 
 describe('config', () => {

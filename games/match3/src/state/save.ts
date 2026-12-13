@@ -32,6 +32,11 @@ export interface SaveData {
   lineups: Record<number, number[]>;
   /** The season last shown on the map. */
   season: number | null;
+  /**
+   * Gifts of coins from the admins this device has added, by account, until the server has heard so (state/wallet.ts):
+   * the server keeps sending a gift until then, and these ids keep it from being added twice.
+   */
+  takenGifts: Record<number, number[]>;
 }
 
 const KEY = 'matchday.save.v2';
@@ -50,6 +55,7 @@ const DEFAULTS: SaveData = {
   remote: {},
   lineups: {},
   season: null,
+  takenGifts: {},
 };
 
 function load(): SaveData {

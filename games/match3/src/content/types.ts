@@ -311,6 +311,29 @@ export interface MeResponse {
   progress: LevelProgress[];
 }
 
+/** Coins the game's team (an admin) sent the player, waiting for the game to add them. */
+export interface CoinGift {
+  id: number;
+  coins: number;
+}
+
+/** The most coins a device reports (the server's column holds no more). */
+export const MAX_REPORTED_COINS = 4_294_967_295;
+
+/**
+ * POST /api/wallet (signed in). Tarkib keeps its coins on the device: it tells the server how many it has (the
+ * admin panel shows them) and which gifts it has added since it last asked (`taken`), so the server stops sending
+ * those. The answer is the gifts still waiting, which the game adds and names as taken next time.
+ */
+export interface WalletReport {
+  coins: number;
+  taken: number[];
+}
+
+export interface WalletResponse {
+  gifts: CoinGift[];
+}
+
 export interface RunStartRequest {
   levelId: number;
 }

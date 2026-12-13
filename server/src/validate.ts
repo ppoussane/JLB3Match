@@ -3,9 +3,10 @@
  * a 400 `invalid` error whose message says what is wrong.
  */
 import { DIFFICULTIES } from '@game/content/board';
-import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
-import type { PlayerFace, SignupGame, Venue } from '@game/content/types';
+import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MAX_REPORTED_COINS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
+import type { PlayerFace, SignupGame, Venue, WalletReport } from '@game/content/types';
 import type { BoardDef, BoardItem, Difficulty, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
+import { MAX_GIFT_COINS } from './admin-api';
 import { normalizePhone } from './contact';
 import { invalid, notFound } from './errors';
 
@@ -200,6 +201,13 @@ export function parseFinish(body: unknown): { history: HistoryEntry[]; seconds: 
   return { history: parseHistory(b.history), seconds: num(b.seconds, 'seconds', 0, 7 * 24 * 3600) };
 }
 
+/** What Tarkib's game says about its coins (POST /api/wallet). */
+export function parseWalletReport(body: unknown): WalletReport {
+  const b = obj(body);
+  if (!Array.isArray(b.taken) || b.taken.length > 200) throw invalid('Taken must be a list of up to 200 gift ids.');
+  return { coins: int(b.coins, 'Coins', 0, MAX_REPORTED_COINS), taken: [...new Set(b.taken.map((id) => int(id, 'A gift id', 1, Number.MAX_SAFE_INTEGER)))] };
+}
+
 // ---------------------------------------------------------------- admin content
 
 export interface StadiumInput {
@@ -380,4 +388,13 @@ export function parseAdminCreate(body: unknown): { username: string; password: s
     username: str(b.username, 'Username', { pattern: /^[A-Za-z0-9_.-]{3,40}$/, hint: 'Admin usernames are 3 to 40 letters, digits, dots, dashes or underscores.' }),
     password: str(b.password, 'Password', { min: 8, max: 200, trim: false }),
   };
+}
+
+/** Coins an admin gives a player in one game (POST /api/admin/users/:id/coins). */
+export function parseCoinGift(body: unknown): { game: SignupGame; coins: number; note: string | null } {
+  const b = obj(body);
+  if (b.game !== 'tarkib' && b.game !== 'jaddeh') throw invalid('Pick the game: tarkib or jaddeh.');
+  const coins = int(b.coins, 'Coins', 1, MAX_GIFT_COINS);
+  const note = b.note === undefined || b.note === null ? '' : str(b.note, 'The note', { max: 200 });
+  return { game: b.game, coins, note: note || null };
 }

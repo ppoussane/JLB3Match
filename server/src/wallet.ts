@@ -1,5 +1,5 @@
 /**
- * Coin changes the server makes itself (coins bought, players' levels bought, creators' shares), written into
+ * Coin changes the server makes itself (coins bought, players' levels bought, creators' shares, admins' gifts), written into
  * the player's saved progress (race_saves) inside the caller's transaction. Every change raises the save's
  * revision, so the player's devices take it in at their next sync (net/sync.ts merges it with their own
  * changes), and is logged in race_wallet_log.
@@ -10,7 +10,8 @@ import type { Queryable } from './db';
 import { HttpError } from './errors';
 import { json } from './model';
 
-export type WalletKind = 'purchase' | 'level_unlock' | 'level_earning';
+/** Why coins changed (race_wallet_log.kind): bought, spent on a player's level, earned from one, or given by an admin. */
+export type WalletKind = 'purchase' | 'level_unlock' | 'level_earning' | 'admin_grant';
 
 /** A player's saved progress as it is (a fresh one when nothing is saved yet). */
 export async function readSave(q: Queryable, userId: number): Promise<RaceSaveResponse> {

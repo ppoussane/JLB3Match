@@ -6,6 +6,7 @@ import type {
   MeResponse,
   RunFinishResponse,
   RunStartResponse,
+  WalletResponse,
 } from '@game/content/types';
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { Deps } from '../app';
@@ -17,12 +18,13 @@ import { json, toLevel } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { inWindow, mergeBest, verifyRun } from '../runs';
 import { bearerToken, fakeVerify, hashPassword, newSeed, verifyPassword } from '../security';
-import { int, obj, parseFinish, parseRegister, parseSignIn, routeId, signupGame } from '../validate';
+import { int, obj, parseFinish, parseRegister, parseSignIn, parseWalletReport, routeId, signupGame } from '../validate';
 
 export const limits = {
   register: new RateLimiter(10, 60 * 60 * 1000),
   login: new RateLimiter(20, 10 * 60 * 1000),
   runs: new RateLimiter(120, 60 * 1000),
+  wallet: new RateLimiter(30, 60 * 1000),
 };
 
 const usernameTaken = () => new HttpError(409, 'username_taken', 'That username is taken. Try another one.');
@@ -166,6 +168,33 @@ export function publicRoutes(deps: Deps): Router {
     await checkTeam(teamId);
     await db.run('UPDATE users SET team_id = ? WHERE id = ?', [teamId, u.id]);
     res.json({ user: { id: u.id, username: u.username, teamId, createdAt: new Date(u.createdAt).toISOString() } });
+  });
+
+  /**
+   * Tarkib's coins, which the game keeps on the device: it says how many it has (for the admin panel) and which gifts
+   * from the admins it has added since it last asked, and gets the gifts still waiting for it (see WalletReport).
+   */
+  r.post('/wallet', signedIn, rateLimit(limits.wallet, (req) => `wallet:${req.user?.id ?? req.ip}`), async (req, res) => {
+    const userId = req.user!.id;
+    const report = parseWalletReport(req.body);
+    const t = now();
+    const gifts = await db.tx(async (q) => {
+      if (report.taken.length) {
+        await q.run(`UPDATE coin_grants SET delivered_at = ? WHERE user_id = ? AND game = 'tarkib' AND delivered_at IS NULL AND id IN (${report.taken.map(() => '?').join(', ')})`, [
+          t,
+          userId,
+          ...report.taken,
+        ]);
+      }
+      await q.run('INSERT INTO tarkib_wallets (user_id, coins, reported_at) VALUES (?, ?, ?) AS w ON DUPLICATE KEY UPDATE coins = w.coins, reported_at = w.reported_at', [
+        userId,
+        report.coins,
+        t,
+      ]);
+      return q.rows<{ id: number; coins: number }>("SELECT id, coins FROM coin_grants WHERE user_id = ? AND game = 'tarkib' AND delivered_at IS NULL ORDER BY id LIMIT 100", [userId]);
+    });
+    const out: WalletResponse = { gifts: gifts.map((g) => ({ id: Number(g.id), coins: Number(g.coins) })) };
+    res.json(out);
   });
 
   r.post('/runs', signedIn, rateLimit(limits.runs, byUser), async (req, res) => {

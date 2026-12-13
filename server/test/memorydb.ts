@@ -74,6 +74,17 @@ export interface MemPurchase {
   created_at: Date;
 }
 
+export interface MemCoinGrant {
+  id: number;
+  user_id: number;
+  game: 'tarkib' | 'jaddeh';
+  coins: number;
+  admin_id: number | null;
+  note: string | null;
+  created_at: Date;
+  delivered_at: Date | null;
+}
+
 interface MemSession {
   token_hash: string;
   kind: string;
@@ -146,6 +157,9 @@ export function memoryDb() {
   const wallet: { user_id: number; delta: number; kind: string; ref: string; created_at: Date }[] = [];
   const challenges: MemChallenge[] = [];
   const passwordRequests: MemPasswordRequest[] = [];
+  const coinGrants: MemCoinGrant[] = [];
+  /** Tarkib's coins as each player's device last reported them. */
+  const tarkibWallets = new Map<number, { coins: number; reported_at: Date }>();
   const time = (d: unknown) => (d as Date).getTime();
   const challengeById = (id: unknown) => challenges.find((c) => c.id === id);
   /** A challenge with its players' names, as challenges.ts selects it. */
@@ -213,6 +227,10 @@ export function memoryDb() {
     race_runs: runs.filter((r) => r.user_id === u.id && r.status === 'finished').length,
     race_levels: levels.filter((l) => l.creator_id === u.id && l.status !== 'removed').length,
     race_save: saves.has(u.id) ? 1 : 0,
+    race_coins: saves.has(u.id) ? ((JSON.parse(saves.get(u.id)!.progress) as { bank?: number }).bank ?? null) : null,
+    tarkib_coins: tarkibWallets.get(u.id)?.coins ?? null,
+    tarkib_coins_at: tarkibWallets.get(u.id)?.reported_at ?? null,
+    tarkib_waiting: coinGrants.filter((g) => g.user_id === u.id && g.game === 'tarkib' && !g.delivered_at).reduce((sum, g) => sum + g.coins, 0),
   });
   /**
    * The players an admin list asks for (`sql`, the query being answered): a search's params (three LIKEs, then maybe a
@@ -613,6 +631,29 @@ export function memoryDb() {
       wallet.push({ user_id: p(params, 0) as number, delta: p(params, 1) as number, kind: p(params, 2) as string, ref: p(params, 3) as string, created_at: p(params, 4) as Date });
       return changed(1);
     })
+    // ---- coins admins give (routes/admin.ts), and Tarkib's coins as its game reports them (routes/public.ts)
+    .on(/^INSERT INTO coin_grants \(user_id, game, coins, admin_id, note, created_at, delivered_at\) VALUES \(\?, \?, \?, \?, \?, \?, \?\)$/, (params) => {
+      const [user_id, game, coins, admin_id, note, created_at, delivered_at] = params as [number, MemCoinGrant['game'], number, number | null, string | null, Date, Date | null];
+      const g: MemCoinGrant = { id: coinGrants.length + 1, user_id, game, coins, admin_id, note, created_at, delivered_at };
+      coinGrants.push(g);
+      return { insertId: g.id, affectedRows: 1 };
+    })
+    .on(/^UPDATE coin_grants SET delivered_at = \? WHERE user_id = \? AND game = 'tarkib' AND delivered_at IS NULL AND id IN \(\?(, \?)*\)$/, (params) => {
+      const [at, userId, ...ids] = params as [Date, number, ...number[]];
+      const hit = coinGrants.filter((g) => g.user_id === userId && g.game === 'tarkib' && !g.delivered_at && ids.includes(g.id));
+      for (const g of hit) g.delivered_at = at;
+      return changed(hit.length);
+    })
+    .on(/^INSERT INTO tarkib_wallets \(user_id, coins, reported_at\) VALUES \(\?, \?, \?\) AS w ON DUPLICATE KEY UPDATE coins = w\.coins, reported_at = w\.reported_at$/, (params) => {
+      tarkibWallets.set(p(params, 0) as number, { coins: p(params, 1) as number, reported_at: p(params, 2) as Date });
+      return changed(1);
+    })
+    .on(/^SELECT id, coins FROM coin_grants WHERE user_id = \? AND game = 'tarkib' AND delivered_at IS NULL ORDER BY id LIMIT (\d+)$/, (params) =>
+      coinGrants
+        .filter((g) => g.user_id === p(params, 0) && g.game === 'tarkib' && !g.delivered_at)
+        .slice(0, Number(/LIMIT (\d+)$/.exec(currentSql())![1]))
+        .map((g) => ({ id: g.id, coins: g.coins })),
+    )
     .on(/^SELECT user_id FROM coin_purchases WHERE store = \? AND token_hash = \?$/, (params) =>
       purchases.filter((x) => x.store === p(params, 0) && x.token_hash === p(params, 1)).map((x) => ({ user_id: x.user_id })),
     )
@@ -845,5 +886,5 @@ export function memoryDb() {
       return changed(1);
     });
 
-  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges, passwordRequests };
+  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges, passwordRequests, coinGrants, tarkibWallets };
 }

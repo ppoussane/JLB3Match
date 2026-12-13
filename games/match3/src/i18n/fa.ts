@@ -208,6 +208,7 @@ export const FA: Record<string, string> = {
   'Tap a row to shoot across it': 'روی یک ردیف بزن تا در طولش شوت بزنی',
   'None left. Win levels to earn coins for more!': 'دیگر نداری. مرحله ببر تا برای خرید بیشتر سکه بگیری!',
   'You have {n} coins': '{n} سکه داری',
+  'You got a gift of {n} coins!': '{n} سکه هدیه گرفتی!',
   'BUY 1 FOR {n}': 'خرید ۱ تا با {n}',
   'NO THANKS': 'نه، ممنون',
 

@@ -791,6 +791,34 @@ select:disabled {
   margin-left: 6px;
 }
 
+/* A player's coins in a game (Players page). */
+.coins {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--amber);
+}
+
+.coins::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: inset 0 0 0 1.5px var(--gold-dark);
+}
+
+.quick-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 12px;
+}
+
 /* The game a player's account was made in. */
 .pill-tarkib {
   background: var(--green-bg);

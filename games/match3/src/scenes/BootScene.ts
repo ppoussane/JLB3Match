@@ -6,6 +6,7 @@ import type { LevelDef } from '../core/types';
 import { t } from '../i18n';
 import { content, homeStadium, loadContent, teamById } from '../state/content';
 import { refreshAccount, save } from '../state/save';
+import { syncWallet } from '../state/wallet';
 import { layout } from '../ui/layout';
 
 /** A level sent by the admin panel's "Play test" button: #playtest=<base64url of the level JSON>[&pitch=rrggbb]. */
@@ -39,6 +40,7 @@ export class BootScene extends Phaser.Scene {
     buildCommonTextures(this);
     await loadContent();
     await refreshAccount();
+    syncWallet();
     const team = teamById(save.team);
     await loadImages(this, [...content.teams.map((t) => t.badge), ...team.players.map((p) => p.photo), homeStadium(team).image]);
     const test = playtestLevel();

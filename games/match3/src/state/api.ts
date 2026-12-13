@@ -19,6 +19,8 @@ import type {
   SignupGame,
   UserInfo,
   VerifyRequest,
+  WalletReport,
+  WalletResponse,
 } from '../content/types';
 import type { HistoryEntry } from '../core/types';
 import { lang, t } from '../i18n';
@@ -115,6 +117,8 @@ export const api = {
   startRun: (levelId: number): Promise<RunStartResponse> => call<RunStartResponse>('POST', '/runs', { levelId }, 5000),
   finishRun: (runId: number, history: HistoryEntry[], seconds: number): Promise<RunFinishResponse> =>
     call<RunFinishResponse>('POST', `/runs/${runId}/finish`, { history, seconds }, 15000),
+  /** Reports the coins on this device and the gifts it has added; answers with the gifts still waiting (state/wallet.ts). */
+  wallet: (report: WalletReport): Promise<WalletResponse> => call<WalletResponse>('POST', '/wallet', report),
   leaderboard: (seasonId: number, kind: LeaderboardKind): Promise<LeaderboardResponse> =>
     call<LeaderboardResponse>('GET', `/seasons/${seasonId}/leaderboard?kind=${kind}&limit=50`),
 };

@@ -6,6 +6,7 @@ import { Effects } from '../game/Effects';
 import { isFa, num, t } from '../i18n';
 import { homeStadium, teamById } from '../state/content';
 import { type BoosterId, save } from '../state/save';
+import { onCoinsChanged } from '../state/wallet';
 import { BOOSTERS, BUNDLE, type BoosterInfo, MATCHDAY_PACK, type ShopOffer, bundleOffer, buy, canAfford, singleOffer } from '../state/shop';
 import { layout, syncLayout } from '../ui/layout';
 import { Scroller } from '../ui/scroll';
@@ -80,6 +81,8 @@ export class ShopScene extends Phaser.Scene {
     fixed(panel(this, GAME_W - 250, 50 + top, 210, 84, { radius: 42 }));
     this.coinIcon = fixed(this.add.image(GAME_W - 206, 92 + top, 'ic-coin').setScale(0.62));
     this.coinText = fixed(this.add.text(GAME_W - 168, 92 + top, num(save.coins), textStyle(42, '#ffe066')).setOrigin(0, 0.5));
+    const stop = onCoinsChanged(() => this.refresh());
+    this.events.once('shutdown', stop);
   }
 
   /** Two of every booster, at the top in gold. */
