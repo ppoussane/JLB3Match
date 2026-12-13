@@ -5,8 +5,7 @@ import { FONT_BODY, GAME_W, textStyle } from '../config';
 import { Effects } from '../game/Effects';
 import { isFa, num, t } from '../i18n';
 import { homeStadium, teamById } from '../state/content';
-import { type BoosterId, save } from '../state/save';
-import { onCoinsChanged } from '../state/wallet';
+import { type BoosterId, coins, onCoinsChanged, save } from '../state/save';
 import { BOOSTERS, BUNDLE, type BoosterInfo, MATCHDAY_PACK, type ShopOffer, bundleOffer, buy, canAfford, singleOffer } from '../state/shop';
 import { layout, syncLayout } from '../ui/layout';
 import { Scroller } from '../ui/scroll';
@@ -80,7 +79,7 @@ export class ShopScene extends Phaser.Scene {
     fixed(this.add.text(GAME_W / 2, 168 + top, t('Boosters for your coins'), textStyle(34, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
     fixed(panel(this, GAME_W - 250, 50 + top, 210, 84, { radius: 42 }));
     this.coinIcon = fixed(this.add.image(GAME_W - 206, 92 + top, 'ic-coin').setScale(0.62));
-    this.coinText = fixed(this.add.text(GAME_W - 168, 92 + top, num(save.coins), textStyle(42, '#ffe066')).setOrigin(0, 0.5));
+    this.coinText = fixed(this.add.text(GAME_W - 168, 92 + top, num(coins()), textStyle(42, '#ffe066')).setOrigin(0, 0.5));
     const stop = onCoinsChanged(() => this.refresh());
     this.events.once('shutdown', stop);
   }
@@ -185,7 +184,7 @@ export class ShopScene extends Phaser.Scene {
 
   /** Coins, boosters owned, and which offers the player can afford now. */
   private refresh(): void {
-    this.coinText.setText(num(save.coins));
+    this.coinText.setText(num(coins()));
     for (const [id, text] of this.owned) text.setText(t('You have {n}', { n: save.boosters[id] }));
     for (const { btn, offer } of this.buttons) btn.setAlpha(canAfford(offer) ? 1 : 0.55);
   }

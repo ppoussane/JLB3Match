@@ -1,28 +1,22 @@
 /**
- * Tarkib keeps its coins on the device (save.coins). Signed in, the game tells the server how many it has (the admin
- * panel shows them) and picks up coins the admins sent the player (POST /api/wallet). It adds each gift once, keeping
- * its id until the server has heard it was added, and tells the server straight away.
+ * Keeps a signed-in player's coins in step with their account (POST /api/coins): sends the changes made on this device
+ * (save.ts keeps each until the server has it), takes the account's balance, and says so on screen when an admin gave
+ * the player coins. The server adds a verified win's coins itself (GameScene takes the balance from its answer).
  */
 import { sfx } from '../audio/sfx';
-import { MAX_REPORTED_COINS, type CoinGift } from '../content/types';
+import type { CoinsResponse } from '../content/types';
 import { t } from '../i18n';
 import { showNotice } from '../ui/notice';
 import { api } from './api';
-import { persist, save } from './save';
+import { coinsChanged, persist, save, takeBalance, walletOf } from './save';
 
-const listeners = new Set<() => void>();
+/** The most changes (and gift ids) a request carries; the server takes no more. */
+const BATCH = 100;
+
 let running = false;
 let again = false;
 
-/** Calls `fn` when gifts change the coins (for a screen showing them); returns the way to stop. */
-export function onCoinsChanged(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
-}
-
-/** Reports the coins and picks up gifts, signed in. Offline or refused, it tries again the next time. */
+/** Sends this device's coin changes and takes the account's balance, signed in. Offline, it tries again the next time. */
 export function syncWallet(): void {
   if (!save.account) return;
   if (running) {
@@ -42,26 +36,28 @@ export function syncWallet(): void {
 async function exchange(): Promise<void> {
   const userId = save.account?.user.id;
   if (userId === undefined) return;
-  const taken = [...(save.takenGifts[userId] ?? [])];
-  let gifts: CoinGift[];
+  const ops = walletOf(userId).pending.slice(0, BATCH);
+  const seen = walletOf(userId).seen.slice(0, BATCH);
+  let res: CoinsResponse;
   try {
-    ({ gifts } = await api.wallet({ coins: Math.min(MAX_REPORTED_COINS, Math.max(0, Math.floor(save.coins))), taken }));
+    res = await api.coins({ ops, seen });
   } catch {
     return;
   }
-  if (save.account?.user.id !== userId) return; // signed out (or in as someone else) meanwhile
-  // The server has noted the ones just reported; it never sends those again.
-  const pending = (save.takenGifts[userId] ?? []).filter((id) => !taken.includes(id));
-  const fresh = gifts.filter((g) => g.coins > 0 && !pending.includes(g.id));
-  const total = fresh.reduce((sum, g) => sum + g.coins, 0);
-  save.coins = Math.min(MAX_REPORTED_COINS, save.coins + total);
-  pending.push(...fresh.map((g) => g.id));
-  if (pending.length) save.takenGifts[userId] = pending;
-  else delete save.takenGifts[userId];
+  // The server has every change sent now, and has noted the gifts (whoever is signed in meanwhile).
+  const w = walletOf(userId);
+  const done = new Set(res.done);
+  w.pending = w.pending.filter((op) => !done.has(op.id));
+  w.seen = w.seen.filter((id) => !seen.includes(id));
+  takeBalance(userId, res);
+  // Gifts are in the balance already: the game says so once, and tells the server it has.
+  const fresh = save.account?.user.id === userId ? res.gifts.filter((g) => !w.seen.includes(g.id) && !seen.includes(g.id)) : [];
+  w.seen.push(...fresh.map((g) => g.id));
   persist();
-  if (!fresh.length) return;
-  for (const fn of listeners) fn();
+  coinsChanged();
+  if (w.pending.length || w.seen.length) again = true;
+  const total = fresh.reduce((sum, g) => sum + g.coins, 0);
+  if (total <= 0) return;
   sfx.coin();
   showNotice(t('You got a gift of {n} coins!', { n: total }));
-  again = true; // tell the server now, so it stops sending them
 }

@@ -64,6 +64,26 @@ describe('migrations', () => {
       expect(s).toContain('FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE');
     }
   });
+
+  it("moves Tarkib's coins into accounts: balances, a log of every change, and the gifts still waiting", async () => {
+    const sql = splitSql(await readFile(path.join(migrations, '011_tarkib_coins_follow_account.sql'), 'utf8'));
+    expect(sql.map((s) => s.split(/\s+/).slice(0, 3).join(' '))).toEqual([
+      'DELETE FROM tarkib_wallets',
+      'ALTER TABLE tarkib_wallets',
+      'CREATE TABLE IF',
+      'ALTER TABLE coin_grants',
+      'UPDATE coin_grants SET',
+      'INSERT INTO tarkib_coin_log',
+      'INSERT INTO tarkib_wallets',
+      'UPDATE coin_grants SET',
+    ]);
+    expect(sql[2]).toMatch(/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci$/);
+    expect(sql[2]).toContain('UNIQUE KEY uq_tarkib_coin_log_op (user_id, op)');
+    // Gifts games already picked up count as shown before the waiting ones are delivered.
+    expect(sql[4]).toContain('SET seen_at = delivered_at');
+    expect(sql[7]).toContain('SET delivered_at = created_at');
+    for (const s of sql) expect(s.split('(').length).toBe(s.split(')').length);
+  });
 });
 
 describe('config', () => {

@@ -41,7 +41,7 @@
  * GET    /users?search=&offset=&limit=        -> UsersResponse
  * POST   /users/:id/ban | /unban              -> { user }
  * PUT    /users/:id/password {password}       -> { user }        (signs them out; closes their open password requests)
- * POST   /users/:id/coins CoinGiftRequest     -> { user }        (Jaddeh: into their save at once; Tarkib: when their game next asks)
+ * POST   /users/:id/coins CoinGiftRequest     -> { user }        (into their account at once; 400 past what the game holds)
  * DELETE /users/:id                           -> { ok }
  * GET    /password-requests                   -> PasswordRequestsResponse (forgotten passwords still open, newest first)
  * POST   /password-requests/:id/dismiss       -> { ok }          (closed without a new password)
@@ -158,19 +158,20 @@ export interface AdminUser {
   runs: number;
   wins: number;
   /**
-   * Tarkib's coins. The game keeps them on the player's device and reports them when it is signed in: `coins` is what
-   * it had at `reportedAt` (null: it hasn't reported yet; games from before 2026-12-13 don't). `waiting`: coins admins
-   * sent that the game hasn't picked up yet.
+   * Tarkib's coins, which follow the account since 2026-12-13, and when their game last synced them. Until it has (null),
+   * coins it kept on the player's device before aren't in `coins` yet: it moves them in at its first sync.
    */
-  tarkibCoins: { coins: number | null; reportedAt: string | null; waiting: number };
+  tarkibCoins: { coins: number; syncedAt: string | null };
   /** Jaddeh: whether they have played it (a save or a run), their finished runs, the levels they made, and their coins. */
   jaddeh: { played: boolean; runs: number; levels: number; coins: number };
 }
 
-/** The most coins an admin can give at once (Jaddeh's bank holds no more than MAX_JADDEH_COINS in all). */
+/** The most coins an admin can give at once (an account holds no more than MAX_JADDEH_COINS or MAX_TARKIB_COINS in all). */
 export const MAX_GIFT_COINS = 100_000_000;
 /** The most coins a Jaddeh account holds (the game's MAX_BANK). */
 export const MAX_JADDEH_COINS = 100_000_000;
+/** The most coins a Tarkib account holds. */
+export { MAX_TARKIB_COINS } from '@game/content/coins';
 
 /** POST /users/:id/coins: coins for a player in one game. */
 export interface CoinGiftRequest {

@@ -6,8 +6,7 @@ import { FONT_BODY, GAME_W, textStyle } from '../config';
 import type { SeasonDef } from '../content/types';
 import { num, t } from '../i18n';
 import { content, homeStadium, playableSeasons, seasonOpen, teamById, venueFor } from '../state/content';
-import { nextIn, persist, save, starsOn } from '../state/save';
-import { onCoinsChanged } from '../state/wallet';
+import { coins, nextIn, onCoinsChanged, persist, save, starsOn } from '../state/save';
 import { layout, syncLayout } from '../ui/layout';
 import { Scroller } from '../ui/scroll';
 import { Button, fadeIn, goTo, panel } from '../ui/ui';
@@ -76,8 +75,8 @@ export class SeasonsScene extends Phaser.Scene {
     fixed(this.add.text(GAME_W / 2, 170 + top, t('Pick a season to play'), textStyle(34, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
     fixed(panel(this, GAME_W - 230, 50 + top, 190, 84, { radius: 42 }));
     fixed(this.add.image(GAME_W - 188, 92 + top, 'ic-coin').setScale(0.6));
-    const coins = fixed(this.add.text(GAME_W - 152, 92 + top, num(save.coins), textStyle(40, '#ffe066')).setOrigin(0, 0.5));
-    const stop = onCoinsChanged(() => coins.setText(num(save.coins)));
+    const coinText = fixed(this.add.text(GAME_W - 152, 92 + top, num(coins()), textStyle(40, '#ffe066')).setOrigin(0, 0.5));
+    const stop = onCoinsChanged(() => coinText.setText(num(coins())));
     this.events.once('shutdown', stop);
   }
 

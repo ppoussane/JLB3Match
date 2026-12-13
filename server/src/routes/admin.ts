@@ -1,6 +1,7 @@
 /** Admin API under /api/admin: everything but /login needs an admin Bearer token. */
 import express, { Router } from 'express';
 import type { Deps } from '../app';
+import { MAX_TARKIB_COINS } from '@game/content/coins';
 import { MAX_JADDEH_COINS } from '../admin-api';
 import type { AdminInfo, AdminPasswordRequest, AdminUser, DashboardResponse, LevelStats, PasswordRequestsResponse, SignupGame, UsersResponse } from '../admin-api';
 import { adminAuth, createSession, deleteSession } from '../auth';
@@ -13,6 +14,7 @@ import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { fakeVerify, hashPassword, hashToken, verifyPassword } from '../security';
 import { IMAGE_TYPES, MAX_UPLOAD_BYTES, saveImage, sniffImage } from '../uploads';
 import { idOf, obj, parseAdminCreate, parseCoinGift, parseLogin, parseNewPassword, str } from '../validate';
+import { creditTarkibCoins } from '../tarkib-coins';
 import { changeCoins, readSave } from '../wallet';
 import { adminContentRoutes } from './admin-content';
 import { adminRaceRoutes } from './admin-race';
@@ -221,9 +223,8 @@ export function adminRoutes(deps: Deps): Router {
   });
 
   /**
-   * Gives a player coins in one game. Jaddeh's go into their save at once (their devices take them in at their next
-   * sync); Tarkib keeps its coins on the player's device, so a gift there waits until the game asks for it (POST
-   * /api/wallet in routes/public.ts). Every gift is kept in coin_grants, with the admin who gave it.
+   * Gives a player coins in one game, straight into their account; their games take them in at their next sync (Tarkib's
+   * also says so on screen). Every gift is kept in coin_grants, with the admin who gave it.
    */
   r.post('/users/:id/coins', async (req, res) => {
     const id = idOf(req.params, 'Player');
@@ -231,13 +232,15 @@ export function adminRoutes(deps: Deps): Router {
     await loadUser(id);
     const t = now();
     await db.tx(async (q) => {
-      if (gift.game === 'jaddeh') {
-        const bank = (await readSave(q, id)).progress?.bank ?? 0;
-        const room = MAX_JADDEH_COINS - bank;
-        const n = (x: number) => x.toLocaleString('en');
-        if (room <= 0) throw invalid(`They already have the most coins Jaddeh holds (${n(MAX_JADDEH_COINS)}).`);
-        if (gift.coins > room) throw invalid(`They have ${n(bank)} coins in Jaddeh, which holds at most ${n(MAX_JADDEH_COINS)}: give at most ${n(room)}.`);
-      }
+      const jaddeh = gift.game === 'jaddeh';
+      const have = jaddeh
+        ? ((await readSave(q, id)).progress?.bank ?? 0)
+        : Number((await q.one<{ coins: number }>('SELECT coins FROM tarkib_wallets WHERE user_id = ?', [id]))?.coins ?? 0);
+      const most = jaddeh ? MAX_JADDEH_COINS : MAX_TARKIB_COINS;
+      const game = jaddeh ? 'Jaddeh' : 'Tarkib';
+      const n = (x: number) => x.toLocaleString('en');
+      if (have >= most) throw invalid(`They already have the most coins ${game} holds (${n(most)}).`);
+      if (gift.coins > most - have) throw invalid(`They have ${n(have)} coins in ${game}, which holds at most ${n(most)}: give at most ${n(most - have)}.`);
       const { insertId } = await q.run('INSERT INTO coin_grants (user_id, game, coins, admin_id, note, created_at, delivered_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
         id,
         gift.game,
@@ -245,9 +248,10 @@ export function adminRoutes(deps: Deps): Router {
         req.admin!.id,
         gift.note,
         t,
-        gift.game === 'jaddeh' ? t : null,
+        t,
       ]);
-      if (gift.game === 'jaddeh') await changeCoins(q, id, gift.coins, 'admin_grant', `grant:${insertId}`, t);
+      if (jaddeh) await changeCoins(q, id, gift.coins, 'admin_grant', `grant:${insertId}`, t);
+      else await creditTarkibCoins(q, id, gift.coins, 'admin_grant', `grant:${insertId}`, t);
     });
     res.json({ user: await loadUser(id) });
   });
@@ -314,7 +318,7 @@ export function adminRoutes(deps: Deps): Router {
 /**
  * A player as the admin panel lists them: the account, the game they signed up in, and what they have done in each
  * game (Tarkib's runs and wins; Jaddeh's finished runs, the levels they made, and whether they have a save there),
- * with their coins in each (Jaddeh's from their save; Tarkib's as their game last reported them, and gifts waiting).
+ * with their coins in each (Jaddeh's from their save, Tarkib's from their account, and when Tarkib last synced them).
  */
 const USER_SELECT = `SELECT u.id, u.username, u.email, u.phone, u.phone_verified_at, u.password_hash <> '' AS has_password, u.password_reset_at,
        u.team_id, u.signup_game, u.banned, u.created_at, u.last_seen_at,
@@ -325,8 +329,7 @@ const USER_SELECT = `SELECT u.id, u.username, u.email, u.phone, u.phone_verified
        EXISTS (SELECT 1 FROM race_saves s WHERE s.user_id = u.id) AS race_save,
        (SELECT s.progress->>'$.bank' FROM race_saves s WHERE s.user_id = u.id) AS race_coins,
        (SELECT w.coins FROM tarkib_wallets w WHERE w.user_id = u.id) AS tarkib_coins,
-       (SELECT w.reported_at FROM tarkib_wallets w WHERE w.user_id = u.id) AS tarkib_coins_at,
-       (SELECT COALESCE(SUM(g.coins), 0) FROM coin_grants g WHERE g.user_id = u.id AND g.game = 'tarkib' AND g.delivered_at IS NULL) AS tarkib_waiting
+       (SELECT w.synced_at FROM tarkib_wallets w WHERE w.user_id = u.id) AS tarkib_synced_at
   FROM users u`;
 
 interface UserRow {
@@ -350,8 +353,7 @@ interface UserRow {
   /** The bank in their Jaddeh save, as text (null: no save). */
   race_coins: string | number | null;
   tarkib_coins: number | null;
-  tarkib_coins_at: Date | null;
-  tarkib_waiting: number | string;
+  tarkib_synced_at: Date | null;
 }
 
 function adminUser(u: UserRow): AdminUser {
@@ -371,7 +373,7 @@ function adminUser(u: UserRow): AdminUser {
     lastSeenAt: iso(u.last_seen_at),
     runs: Number(u.runs),
     wins: Number(u.wins),
-    tarkibCoins: { coins: u.tarkib_coins == null ? null : Number(u.tarkib_coins), reportedAt: iso(u.tarkib_coins_at), waiting: Number(u.tarkib_waiting ?? 0) },
+    tarkibCoins: { coins: Number(u.tarkib_coins ?? 0), syncedAt: iso(u.tarkib_synced_at) },
     jaddeh: { played: raceRuns > 0 || !!Number(u.race_save), runs: raceRuns, levels: Number(u.race_levels), coins: Math.max(0, Number(u.race_coins ?? 0) || 0) },
   };
 }

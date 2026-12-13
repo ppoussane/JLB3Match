@@ -5,7 +5,8 @@
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
-import type { AccountSettings, AuthResponse, CodeChannel, CodeSent, WalletResponse } from '@game/content/types';
+import { MAX_TARKIB_COINS } from '@game/content/coins';
+import type { AccountSettings, AuthResponse, CodeChannel, CodeSent, CoinsResponse } from '@game/content/types';
 import { MAX_BANK } from '@race/net/progress';
 import type { RaceSaveResponse } from '@race/net/types';
 import { MAX_JADDEH_COINS, type AdminUser, type PasswordRequestsResponse } from '../src/admin-api';
@@ -267,11 +268,13 @@ describe('coins from the admins', () => {
     }
 
     const before = await call<{ users: AdminUser[] }>('GET', '/api/admin/users?search=kim', undefined, admin);
-    expect(before.body.users[0]).toMatchObject({ jaddeh: { played: false, coins: 0 }, tarkibCoins: { coins: null, reportedAt: null, waiting: 0 } });
+    expect(before.body.users[0]).toMatchObject({ jaddeh: { played: false, coins: 0 }, tarkibCoins: { coins: 0, syncedAt: null } });
     const gift = await give(admin, 1, { game: 'jaddeh', coins: 500, note: 'Sorry about the crash' });
     expect(gift.status).toBe(200);
-    expect(gift.body.user).toMatchObject({ jaddeh: { played: true, coins: 500 }, tarkibCoins: { waiting: 0 } });
-    expect(mem.coinGrants).toEqual([{ id: 1, user_id: 1, game: 'jaddeh', coins: 500, admin_id: 1, note: 'Sorry about the crash', created_at: clock, delivered_at: clock }]);
+    expect(gift.body.user).toMatchObject({ jaddeh: { played: true, coins: 500 }, tarkibCoins: { coins: 0 } });
+    expect(mem.coinGrants).toEqual([
+      { id: 1, user_id: 1, game: 'jaddeh', coins: 500, admin_id: 1, note: 'Sorry about the crash', created_at: clock, delivered_at: clock, seen_at: null },
+    ]);
     expect(mem.wallet).toEqual([{ user_id: 1, delta: 500, kind: 'admin_grant', ref: 'grant:1', created_at: clock }]);
     // The player's devices take it in at their next sync.
     const saved = await call<RaceSaveResponse>('GET', '/api/race/save', undefined, kim);
@@ -286,38 +289,51 @@ describe('coins from the admins', () => {
     expect(mem.coinGrants).toHaveLength(2);
   });
 
-  it("wait for Tarkib's game, which adds each gift once and reports its coins", async () => {
+  it('go into a Tarkib account at once, where the coins its game sends count once each', async () => {
     const kim = await signUp('kim');
     const lee = await signUp('lee');
     const admin = await adminToken();
-    expect((await give(admin, 1, { game: 'tarkib', coins: 300 })).body.user.tarkibCoins).toEqual({ coins: null, reportedAt: null, waiting: 300 });
-    await give(admin, 1, { game: 'tarkib', coins: 200 });
-    await give(admin, 2, { game: 'tarkib', coins: 50 });
+    expect((await give(admin, 1, { game: 'tarkib', coins: 300 })).body.user.tarkibCoins).toEqual({ coins: 300, syncedAt: null });
+    expect(mem.coinGrants[0]).toMatchObject({ game: 'tarkib', coins: 300, delivered_at: clock, seen_at: null });
 
-    const wallet = (token: string | undefined, body: unknown) => call<WalletResponse & Body>('POST', '/api/wallet', body, token);
-    expect((await wallet(undefined, { coins: 40, taken: [] })).status).toBe(401);
-    for (const bad of [{ coins: -1, taken: [] }, { coins: 40 }, { coins: 40, taken: ['1'] }, { coins: 1.5, taken: [] }]) expect((await wallet(kim, bad)).status).toBe(400);
+    const sync = (token: string | undefined, body: unknown) => call<CoinsResponse & Body>('POST', '/api/coins', body, token);
+    expect((await sync(undefined, { ops: [], seen: [] })).status).toBe(401);
+    for (const bad of [{ ops: [] }, { ops: 'x', seen: [] }, { ops: [{ kind: 'spend', delta: -1 }], seen: [] }, { ops: [], seen: [0] }]) {
+      expect((await sync(kim, bad)).status).toBe(400);
+    }
 
-    expect((await wallet(kim, { coins: 40, taken: [] })).body).toEqual({
-      gifts: [
-        { id: 1, coins: 300 },
-        { id: 2, coins: 200 },
-      ],
-    });
-    // Asking again before saying they were added gets them again (the game adds each id once).
-    expect((await wallet(kim, { coins: 40, taken: [] })).body.gifts).toHaveLength(2);
-    clock = new Date(clock.getTime() + 5_000);
-    // Lee's gift isn't Kim's to take.
-    expect((await wallet(kim, { coins: 540, taken: [1, 2, 3] })).body).toEqual({ gifts: [] });
-    expect(mem.coinGrants.map((g) => g.delivered_at)).toEqual([clock, clock, null]);
-    expect(mem.tarkibWallets.get(1)).toEqual({ coins: 540, reported_at: clock });
-    // Saying so twice (an answer that got lost) changes nothing.
-    expect((await wallet(kim, { coins: 540, taken: [1, 2] })).body).toEqual({ gifts: [] });
+    // The game's first sync moves in the coins the phone had, and gets the gift to show.
+    const moved = { id: 'import-aaaa-1111', kind: 'import', delta: 40 };
+    expect((await sync(kim, { ops: [moved], seen: [] })).body).toEqual({ coins: 340, revision: 2, done: [moved.id], gifts: [{ id: 1, coins: 300 }] });
+    // Sent again (an answer that got lost), it counts once; the gift, shown now, isn't sent again.
+    expect((await sync(kim, { ops: [moved], seen: [1] })).body).toEqual({ coins: 340, revision: 2, done: [moved.id], gifts: [] });
+    expect(mem.coinGrants[0].seen_at).toEqual(clock);
+
+    // Spending stops at nothing left; a change the server can't take is done, and changes nothing.
+    const spend = { id: 'spend-bbbb-2222', kind: 'spend', delta: -500, ref: 'pack' };
+    const odd = { id: 'odd-cccc-3333', kind: 'steal', delta: 1000 };
+    const short = { id: 'short', kind: 'import', delta: 1000 };
+    expect((await sync(kim, { ops: [spend, odd, short], seen: [] })).body).toMatchObject({ coins: 0, revision: 3, done: [spend.id, odd.id, short.id] });
+    expect(mem.tarkibCoinLog.map((l) => [l.kind, l.delta, l.op, l.ref])).toEqual([
+      ['admin_grant', 300, null, 'grant:1'],
+      ['import', 40, moved.id, null],
+      ['spend', -340, spend.id, 'pack'],
+    ]);
+
+    // Wins whose result didn't reach the server count, up to 50 a day (and no more than a win earns).
+    for (let i = 0; i < 49; i++) mem.tarkibCoinLog.push({ id: 100 + i, user_id: 1, op: `win-old-${1000 + i}`, delta: 10, kind: 'win', ref: 'level:1', created_at: clock });
+    const wins = [1, 2].map((i) => ({ id: `win-dddd-000${i}`, kind: 'win', delta: 55, ref: `level:${i}` }));
+    expect((await sync(kim, { ops: wins, seen: [] })).body).toMatchObject({ coins: 55, revision: 4 });
+    expect((await sync(kim, { ops: [{ id: 'win-eeee-0003', kind: 'win', delta: 56 }], seen: [] })).body).toMatchObject({ coins: 55, revision: 4 });
 
     const users = (await call<{ users: AdminUser[] }>('GET', '/api/admin/users', undefined, admin)).body.users;
-    expect(users.find((u) => u.id === 1)?.tarkibCoins).toEqual({ coins: 540, reportedAt: clock.toISOString(), waiting: 0 });
-    expect(users.find((u) => u.id === 2)?.tarkibCoins).toEqual({ coins: null, reportedAt: null, waiting: 50 });
-    expect((await wallet(lee, { coins: 0, taken: [] })).body.gifts).toEqual([{ id: 3, coins: 50 }]);
+    expect(users.find((u) => u.id === 1)?.tarkibCoins).toEqual({ coins: 55, syncedAt: clock.toISOString() });
+    expect(users.find((u) => u.id === 2)?.tarkibCoins).toEqual({ coins: 0, syncedAt: null });
+    expect((await sync(lee, { ops: [], seen: [] })).body).toEqual({ coins: 0, revision: 0, done: [], gifts: [] });
+
+    // An account holds at most 100,000,000.
+    expect((await give(admin, 2, { game: 'tarkib', coins: MAX_TARKIB_COINS })).status).toBe(200);
+    expect((await give(admin, 2, { game: 'tarkib', coins: 1 })).body.message).toBe('They already have the most coins Tarkib holds (100,000,000).');
   });
 });
 

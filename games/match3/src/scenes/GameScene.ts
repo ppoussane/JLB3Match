@@ -13,7 +13,7 @@ import { Hud, goalIcon } from '../game/Hud';
 import { digits, num, t } from '../i18n';
 import { api } from '../state/api';
 import { content, contentOnline, findLevel, homeStadium, pitchFor, teamById, venueFor } from '../state/content';
-import { type BoosterId, type LevelReward, lineupFor, persist, recordWin, save, signedIn } from '../state/save';
+import { type BoosterId, type LevelReward, coins, lineupFor, persist, recordWin, save, signedIn } from '../state/save';
 import { type ShopOffer, boosterInfo, buy, canAfford, singleOffer } from '../state/shop';
 import { type BoardPlace, DESIGN_H, layout, placeBoard, syncLayout } from '../ui/layout';
 import { Button, delayP, fadeIn, goTo, panel, tweenP } from '../ui/ui';
@@ -313,6 +313,8 @@ export class GameScene extends Phaser.Scene {
   private async win(): Promise<void> {
     this.state = 'end';
     this.endInteraction();
+    // A run the server didn't hear about still earns coins: the game sends them, naming the run (or the level).
+    const ref = this.runId === null ? `level:${this.level.id}` : `run:${this.runId}`;
     const sending = this.sendRun();
     // Let the last pieces reach their goals and the last combo word clear first.
     await delayP(this, 450);
@@ -326,7 +328,7 @@ export class GameScene extends Phaser.Scene {
     // The server's numbers are the ones that count; they match the game's unless something went wrong.
     const total = verified?.won ? verified.total : local.total;
     const stars = verified?.won ? verified.stars : local.stars;
-    const reward = this.playtest ? null : recordWin(this.level.id, total, stars, this.elapsed, Math.random());
+    const reward = this.playtest ? null : recordWin(this.level.id, total, stars, this.elapsed, Math.random(), verified, ref);
     sfx.win();
     this.fx.confettiRain([hexNum(this.team.primary), hexNum(this.team.secondary), 0xffcf3a, 0xffffff]);
     const { movesLeft, movesBonus } = local;
@@ -770,7 +772,7 @@ export class GameScene extends Phaser.Scene {
     c.add(this.add.text(0, -H / 2 + 70, info.name.toUpperCase(), textStyle(64, '#ffcf3a')).setOrigin(0.5));
     c.add(this.add.image(0, -H / 2 + 200, info.icon).setScale(1.5));
     c.add(this.add.text(0, -H / 2 + 310, info.about, textStyle(34, '#ffffff', { font: FONT_BODY, strokeThickness: 0, shadow: false, align: 'center' })).setOrigin(0.5).setWordWrapWidth(W - 100));
-    c.add(this.add.text(0, -H / 2 + 372, t('You have {n} coins', { n: save.coins }), textStyle(30, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
+    c.add(this.add.text(0, -H / 2 + 372, t('You have {n} coins', { n: coins() }), textStyle(30, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0.5));
     const close = (): void => {
       shade.destroy();
       c.destroy();

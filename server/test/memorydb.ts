@@ -83,6 +83,17 @@ export interface MemCoinGrant {
   note: string | null;
   created_at: Date;
   delivered_at: Date | null;
+  seen_at?: Date | null;
+}
+
+export interface MemTarkibCoinLog {
+  id: number;
+  user_id: number;
+  op: string | null;
+  delta: number;
+  kind: 'win' | 'spend' | 'import' | 'admin_grant';
+  ref: string | null;
+  created_at: Date;
 }
 
 interface MemSession {
@@ -158,8 +169,9 @@ export function memoryDb() {
   const challenges: MemChallenge[] = [];
   const passwordRequests: MemPasswordRequest[] = [];
   const coinGrants: MemCoinGrant[] = [];
-  /** Tarkib's coins as each player's device last reported them. */
-  const tarkibWallets = new Map<number, { coins: number; reported_at: Date }>();
+  /** Tarkib's coins in each account, and every change to them. */
+  const tarkibWallets = new Map<number, { coins: number; revision: number; updated_at: Date; synced_at: Date | null }>();
+  const tarkibCoinLog: MemTarkibCoinLog[] = [];
   const time = (d: unknown) => (d as Date).getTime();
   const challengeById = (id: unknown) => challenges.find((c) => c.id === id);
   /** A challenge with its players' names, as challenges.ts selects it. */
@@ -229,8 +241,7 @@ export function memoryDb() {
     race_save: saves.has(u.id) ? 1 : 0,
     race_coins: saves.has(u.id) ? ((JSON.parse(saves.get(u.id)!.progress) as { bank?: number }).bank ?? null) : null,
     tarkib_coins: tarkibWallets.get(u.id)?.coins ?? null,
-    tarkib_coins_at: tarkibWallets.get(u.id)?.reported_at ?? null,
-    tarkib_waiting: coinGrants.filter((g) => g.user_id === u.id && g.game === 'tarkib' && !g.delivered_at).reduce((sum, g) => sum + g.coins, 0),
+    tarkib_synced_at: tarkibWallets.get(u.id)?.synced_at ?? null,
   });
   /**
    * The players an admin list asks for (`sql`, the query being answered): a search's params (three LIKEs, then maybe a
@@ -631,29 +642,74 @@ export function memoryDb() {
       wallet.push({ user_id: p(params, 0) as number, delta: p(params, 1) as number, kind: p(params, 2) as string, ref: p(params, 3) as string, created_at: p(params, 4) as Date });
       return changed(1);
     })
-    // ---- coins admins give (routes/admin.ts), and Tarkib's coins as its game reports them (routes/public.ts)
+    // ---- coins admins give (routes/admin.ts), and Tarkib's coins in each account (tarkib-coins.ts)
     .on(/^INSERT INTO coin_grants \(user_id, game, coins, admin_id, note, created_at, delivered_at\) VALUES \(\?, \?, \?, \?, \?, \?, \?\)$/, (params) => {
       const [user_id, game, coins, admin_id, note, created_at, delivered_at] = params as [number, MemCoinGrant['game'], number, number | null, string | null, Date, Date | null];
-      const g: MemCoinGrant = { id: coinGrants.length + 1, user_id, game, coins, admin_id, note, created_at, delivered_at };
+      const g: MemCoinGrant = { id: coinGrants.length + 1, user_id, game, coins, admin_id, note, created_at, delivered_at, seen_at: null };
       coinGrants.push(g);
       return { insertId: g.id, affectedRows: 1 };
     })
-    .on(/^UPDATE coin_grants SET delivered_at = \? WHERE user_id = \? AND game = 'tarkib' AND delivered_at IS NULL AND id IN \(\?(, \?)*\)$/, (params) => {
+    .on(/^UPDATE coin_grants SET seen_at = \? WHERE user_id = \? AND game = 'tarkib' AND seen_at IS NULL AND id IN \(\?(, \?)*\)$/, (params) => {
       const [at, userId, ...ids] = params as [Date, number, ...number[]];
-      const hit = coinGrants.filter((g) => g.user_id === userId && g.game === 'tarkib' && !g.delivered_at && ids.includes(g.id));
-      for (const g of hit) g.delivered_at = at;
+      const hit = coinGrants.filter((g) => g.user_id === userId && g.game === 'tarkib' && !g.seen_at && ids.includes(g.id));
+      for (const g of hit) g.seen_at = at;
       return changed(hit.length);
     })
-    .on(/^INSERT INTO tarkib_wallets \(user_id, coins, reported_at\) VALUES \(\?, \?, \?\) AS w ON DUPLICATE KEY UPDATE coins = w\.coins, reported_at = w\.reported_at$/, (params) => {
-      tarkibWallets.set(p(params, 0) as number, { coins: p(params, 1) as number, reported_at: p(params, 2) as Date });
-      return changed(1);
-    })
-    .on(/^SELECT id, coins FROM coin_grants WHERE user_id = \? AND game = 'tarkib' AND delivered_at IS NULL ORDER BY id LIMIT (\d+)$/, (params) =>
+    .on(/^SELECT id, coins FROM coin_grants WHERE user_id = \? AND game = 'tarkib' AND seen_at IS NULL ORDER BY id LIMIT (\d+)$/, (params) =>
       coinGrants
-        .filter((g) => g.user_id === p(params, 0) && g.game === 'tarkib' && !g.delivered_at)
+        .filter((g) => g.user_id === p(params, 0) && g.game === 'tarkib' && !g.seen_at)
         .slice(0, Number(/LIMIT (\d+)$/.exec(currentSql())![1]))
         .map((g) => ({ id: g.id, coins: g.coins })),
     )
+    .on(/^INSERT INTO tarkib_wallets \(user_id, coins, revision, updated_at\) VALUES \(\?, 0, 0, \?\) ON DUPLICATE KEY UPDATE user_id = user_id$/, (params) => {
+      const id = p(params, 0) as number;
+      if (tarkibWallets.has(id)) return changed(0);
+      tarkibWallets.set(id, { coins: 0, revision: 0, updated_at: p(params, 1) as Date, synced_at: null });
+      return changed(1);
+    })
+    .on(/^SELECT coins, revision FROM tarkib_wallets WHERE user_id = \? FOR UPDATE$/, (params) => {
+      const w = tarkibWallets.get(p(params, 0) as number);
+      return w ? [{ coins: w.coins, revision: w.revision }] : [];
+    })
+    .on(/^SELECT coins FROM tarkib_wallets WHERE user_id = \?$/, (params) => {
+      const w = tarkibWallets.get(p(params, 0) as number);
+      return w ? [{ coins: w.coins }] : [];
+    })
+    .on(/^UPDATE tarkib_wallets SET coins = \?, revision = \?, updated_at = \?(, synced_at = \?)? WHERE user_id = \?$/, (params) => {
+      const w = tarkibWallets.get(params[params.length - 1] as number);
+      if (!w) return changed(0);
+      Object.assign(w, { coins: p(params, 0), revision: p(params, 1), updated_at: p(params, 2) }, params.length === 5 ? { synced_at: p(params, 3) } : {});
+      return changed(1);
+    })
+    .on(/^UPDATE tarkib_wallets SET synced_at = \? WHERE user_id = \?$/, (params) => {
+      const w = tarkibWallets.get(p(params, 1) as number);
+      if (w) w.synced_at = p(params, 0) as Date;
+      return changed(w ? 1 : 0);
+    })
+    .on(/^INSERT INTO tarkib_coin_log \(user_id, op, delta, kind, ref, created_at\) VALUES \(\?, (NULL|\?), \?, \?, \?, \?\)$/, (params) => {
+      const server = params.length === 5;
+      const [user_id, op, delta, kind, ref, created_at] = (server ? [params[0], null, ...params.slice(1)] : params) as [
+        number,
+        string | null,
+        number,
+        MemTarkibCoinLog['kind'],
+        string | null,
+        Date,
+      ];
+      if (op !== null && tarkibCoinLog.some((l) => l.user_id === user_id && l.op === op)) throw duplicate();
+      const row: MemTarkibCoinLog = { id: tarkibCoinLog.length + 1, user_id, op, delta, kind, ref, created_at };
+      tarkibCoinLog.push(row);
+      return { insertId: row.id, affectedRows: 1 };
+    })
+    .on(/^SELECT op FROM tarkib_coin_log WHERE user_id = \? AND op IN \(\?(, \?)*\)$/, (params) => {
+      const [userId, ...ops] = params as [number, ...string[]];
+      return tarkibCoinLog.filter((l) => l.user_id === userId && l.op !== null && ops.includes(l.op)).map((l) => ({ op: l.op }));
+    })
+    .on(/^SELECT COUNT\(\*\) AS n FROM tarkib_coin_log WHERE user_id = \? AND kind = 'win' AND op IS NOT NULL AND delta > 0 AND created_at > \?$/, (params) => [
+      { n: tarkibCoinLog.filter((l) => l.user_id === p(params, 0) && l.kind === 'win' && l.op !== null && l.delta > 0 && time(l.created_at) > time(p(params, 1))).length },
+    ])
+    // Tarkib's runs aren't kept here: a win the game sends is for a run the server never finished.
+    .on(/^SELECT status FROM runs WHERE id = \? AND user_id = \?$/, [])
     .on(/^SELECT user_id FROM coin_purchases WHERE store = \? AND token_hash = \?$/, (params) =>
       purchases.filter((x) => x.store === p(params, 0) && x.token_hash === p(params, 1)).map((x) => ({ user_id: x.user_id })),
     )
@@ -886,5 +942,5 @@ export function memoryDb() {
       return changed(1);
     });
 
-  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges, passwordRequests, coinGrants, tarkibWallets };
+  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges, passwordRequests, coinGrants, tarkibWallets, tarkibCoinLog };
 }

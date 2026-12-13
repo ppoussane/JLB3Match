@@ -157,7 +157,8 @@ export type Status = 'draft' | 'published';
 // GET  /api/me                             -> MeResponse
 // PUT  /api/me             { teamId }      -> { user: UserInfo }
 // POST /api/runs           RunStartRequest -> RunStartResponse
-// POST /api/runs/:id/finish RunFinishRequest -> RunFinishResponse (422 replay_mismatch)
+// POST /api/runs/:id/finish RunFinishRequest -> RunFinishResponse (422 replay_mismatch; a win's coins go into the account)
+// POST /api/coins          CoinsSync       -> CoinsResponse    (the account's coins: the game's changes, gifts it showed)
 // GET  /api/seasons/:id/leaderboard?kind=players|teams&limit=50 -> LeaderboardResponse
 //
 // Signed-in requests send `Authorization: Bearer <token>`. Errors are JSON ApiError with a 4xx/5xx status.
@@ -311,26 +312,41 @@ export interface MeResponse {
   progress: LevelProgress[];
 }
 
-/** Coins the game's team (an admin) sent the player, waiting for the game to add them. */
+/** Coins an admin gave the player, already in their account; the game says so on screen once. */
 export interface CoinGift {
   id: number;
   coins: number;
 }
 
-/** The most coins a device reports (the server's column holds no more). */
-export const MAX_REPORTED_COINS = 4_294_967_295;
-
 /**
- * POST /api/wallet (signed in). Tarkib keeps its coins on the device: it tells the server how many it has (the
- * admin panel shows them) and which gifts it has added since it last asked (`taken`), so the server stops sending
- * those. The answer is the gifts still waiting, which the game adds and names as taken next time.
+ * A change to a signed-in player's coins made in the game (content/coins.ts has the rules), with an id the game makes so
+ * the server counts it once however often it is sent: coins spent on boosters (a negative delta, `ref` the offer), coins
+ * the device had before they followed the account (moved in once; a guest's when they sign in), and a win whose result
+ * didn't reach the server (`ref` run:<id> or level:<id>).
  */
-export interface WalletReport {
-  coins: number;
-  taken: number[];
+export interface CoinOp {
+  id: string;
+  kind: 'spend' | 'import' | 'win';
+  delta: number;
+  ref?: string;
 }
 
-export interface WalletResponse {
+/** POST /api/coins (signed in): the game's changes not confirmed yet, and the gifts it has shown since it last asked. */
+export interface CoinsSync {
+  ops: CoinOp[];
+  seen: number[];
+}
+
+/** An account's coins, and a number that goes up with every change, so the game can tell a newer balance from an older one. */
+export interface CoinBalance {
+  coins: number;
+  revision: number;
+}
+
+export interface CoinsResponse extends CoinBalance {
+  /** The ids of the ops sent: the server has them all now (an op it can't take counts as done too, and changes nothing). */
+  done: string[];
+  /** Gifts from admins the game hasn't shown yet (already in `coins`). */
   gifts: CoinGift[];
 }
 
@@ -362,6 +378,8 @@ export interface RunFinishResponse {
   bestScore: number;
   /** The player's standing in the season competition after this run, or null when it isn't open. */
   season: { id: number; points: number; rank: number } | null;
+  /** A win's coins, which the server adds to the account itself, and the account's coins after them; null when lost. */
+  coins: (CoinBalance & { earned: number }) | null;
 }
 
 export type LeaderboardKind = 'players' | 'teams';

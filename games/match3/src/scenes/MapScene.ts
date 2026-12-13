@@ -8,8 +8,8 @@ import { Effects } from '../game/Effects';
 import { goalIcon } from '../game/Hud';
 import { num, t } from '../i18n';
 import { homeStadium, playableSeasons, seasonOpen, teamById, venueFor } from '../state/content';
-import { BOOSTER_IDS, bestOn, isUnlocked, lineupFor, nextIn, persist, save, starsOn } from '../state/save';
-import { onCoinsChanged, syncWallet } from '../state/wallet';
+import { BOOSTER_IDS, bestOn, coins, isUnlocked, lineupFor, nextIn, onCoinsChanged, persist, save, starsOn } from '../state/save';
+import { syncWallet } from '../state/wallet';
 import { boosterInfo } from '../state/shop';
 import { layout, syncLayout } from '../ui/layout';
 import { Scroller } from '../ui/scroll';
@@ -109,9 +109,9 @@ export class MapScene extends Phaser.Scene {
     // Coins, with a + for the shop.
     fixed(panel(this, GAME_W - 270, 50 + top, 230, 84, { radius: 42 }));
     fixed(this.add.image(GAME_W - 225, 92 + top, 'ic-coin').setScale(0.62));
-    const coins = fixed(this.add.text(GAME_W - 188, 92 + top, num(save.coins), textStyle(42, '#ffe066')).setOrigin(0, 0.5));
-    // Coins the admins sent arrive here (and the coins won since the last time go to the server).
-    const stop = onCoinsChanged(() => coins.setText(num(save.coins)));
+    const coinText = fixed(this.add.text(GAME_W - 188, 92 + top, num(coins()), textStyle(42, '#ffe066')).setOrigin(0, 0.5));
+    // A signed-in player's coins are their account's: changes made here go to the server, and its balance comes back.
+    const stop = onCoinsChanged(() => coinText.setText(num(coins())));
     this.events.once('shutdown', stop);
     syncWallet();
     fixed(this.add.circle(GAME_W - 66, 92 + top, 30, 0x3ddc6a).setStrokeStyle(4, 0xffffff, 0.8));

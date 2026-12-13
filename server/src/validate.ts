@@ -3,8 +3,8 @@
  * a 400 `invalid` error whose message says what is wrong.
  */
 import { DIFFICULTIES } from '@game/content/board';
-import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MAX_REPORTED_COINS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
-import type { PlayerFace, SignupGame, Venue, WalletReport } from '@game/content/types';
+import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
+import type { PlayerFace, SignupGame, Venue } from '@game/content/types';
 import type { BoardDef, BoardItem, Difficulty, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
 import { MAX_GIFT_COINS } from './admin-api';
 import { normalizePhone } from './contact';
@@ -199,13 +199,6 @@ export function parseHistory(v: unknown, max = 3000): HistoryEntry[] {
 export function parseFinish(body: unknown): { history: HistoryEntry[]; seconds: number } {
   const b = obj(body);
   return { history: parseHistory(b.history), seconds: num(b.seconds, 'seconds', 0, 7 * 24 * 3600) };
-}
-
-/** What Tarkib's game says about its coins (POST /api/wallet). */
-export function parseWalletReport(body: unknown): WalletReport {
-  const b = obj(body);
-  if (!Array.isArray(b.taken) || b.taken.length > 200) throw invalid('Taken must be a list of up to 200 gift ids.');
-  return { coins: int(b.coins, 'Coins', 0, MAX_REPORTED_COINS), taken: [...new Set(b.taken.map((id) => int(id, 'A gift id', 1, Number.MAX_SAFE_INTEGER)))] };
 }
 
 // ---------------------------------------------------------------- admin content

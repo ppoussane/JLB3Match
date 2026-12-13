@@ -1,9 +1,10 @@
 /**
- * The shop: boosters bought with the coins players win. Coins and boosters live in the save on this device (see
- * save.ts), so buying needs no server.
+ * The shop: boosters bought with the coins players win. Boosters live in the save on this device; coins are a guest's
+ * there too, or a signed-in player's account's (see save.ts). Buying works offline: the game tells the server later.
  */
 import { t } from '../i18n';
-import { type BoosterId, persist, save } from './save';
+import { type BoosterId, coins, persist, save, spendCoins } from './save';
+import { syncWallet } from './wallet';
 
 export interface BoosterInfo {
   id: BoosterId;
@@ -46,13 +47,14 @@ export const MATCHDAY_PACK: ShopOffer = {
   price: Math.round((BOOSTERS.reduce((sum, b) => sum + 2 * b.price, 0) * 0.65) / 10) * 10,
 };
 
-export const canAfford = (offer: ShopOffer): boolean => save.coins >= offer.price;
+export const canAfford = (offer: ShopOffer): boolean => coins() >= offer.price;
 
 /** Buys an offer with coins. Returns false (and changes nothing) when the player hasn't enough. */
 export function buy(offer: ShopOffer): boolean {
   if (!canAfford(offer)) return false;
-  save.coins -= offer.price;
   for (const [id, n] of Object.entries(offer.items) as [BoosterId, number][]) save.boosters[id] = (save.boosters[id] ?? 0) + n;
   persist();
+  spendCoins(offer.price, offer.id);
+  syncWallet();
   return true;
 }

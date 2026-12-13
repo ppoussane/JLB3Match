@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { winCoins } from '@game/content/coins';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse, Content, RunFinishResponse, RunStartResponse } from '@game/content/types';
 import { createApp } from '../src/app';
@@ -232,7 +233,11 @@ describe('runs', () => {
       .on(/^INSERT INTO level_bests/, { insertId: 0, affectedRows: 1 })
       .on(/^SELECT points FROM season_points/, [])
       .on(/^INSERT INTO season_points/, { insertId: 0, affectedRows: 1 })
-      .on(/^SELECT COUNT\(\*\) AS higher/, [{ higher: 2 }]);
+      .on(/^SELECT COUNT\(\*\) AS higher/, [{ higher: 2 }])
+      .on(/^INSERT INTO tarkib_wallets/, { insertId: 0, affectedRows: 0 })
+      .on(/^SELECT coins, revision FROM tarkib_wallets WHERE user_id = \? FOR UPDATE$/, [{ coins: 100, revision: 3 }])
+      .on(/^INSERT INTO tarkib_coin_log/, { insertId: 1, affectedRows: 1 })
+      .on(/^UPDATE tarkib_wallets SET coins = \?, revision = \?, updated_at = \? WHERE user_id = \?$/, { insertId: 0, affectedRows: 1 });
 
   it('starts a run with a fresh seed and the level as it is now', async () => {
     signedIn(db)
@@ -272,7 +277,10 @@ describe('runs', () => {
       newBest: true,
       bestScore: expected.score.total,
       season: { id: 1, points: expected.score.total, rank: 3 },
+      // The level's first win: 25 more coins.
+      coins: { earned: winCoins(expected.score.stars, true), coins: 100 + winCoins(expected.score.stars, true), revision: 4 },
     });
+    expect(db.sqlMatching(/^INSERT INTO tarkib_coin_log/)[0].params).toEqual([7, winCoins(expected.score.stars, true), 'win', 'run:5', NOW]);
     const saved = db.sqlMatching(/^UPDATE runs SET status = \?/)[0].params;
     expect(saved.slice(0, 5)).toEqual(['won', NOW, expected.score.total, expected.score.stars, 25]);
     expect(db.sqlMatching(/^INSERT INTO season_points/)[0].params.slice(0, 5)).toEqual([1, 7, 1, 1, expected.score.total]);

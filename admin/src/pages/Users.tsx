@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MAX_GIFT_COINS, MAX_JADDEH_COINS } from '@server/admin-api';
+import { MAX_GIFT_COINS, MAX_JADDEH_COINS, MAX_TARKIB_COINS } from '@server/admin-api';
 import type { AdminPasswordRequest, AdminUser, CoinGiftRequest, SignupGame, UsersResponse } from '@server/admin-api';
 import { api } from '../api';
 import { Crest } from '../components/art';
@@ -169,7 +169,7 @@ export function Users() {
                           </div>
                         </>
                       )}
-                      <TarkibCoins c={u.tarkibCoins} />
+                      <TarkibCoins c={u.tarkibCoins} played={u.teamId !== null || u.runs > 0} />
                     </td>
                     <td className="nowrap">
                       {u.jaddeh.played ? (
@@ -233,18 +233,21 @@ export function Users() {
   );
 }
 
-/** Tarkib's coins: what the player's game last reported (Tarkib keeps them on the device), and gifts on their way. */
-function TarkibCoins({ c }: { c: AdminUser['tarkibCoins'] }) {
+/** Why a Tarkib account may not show all of a player's coins yet. */
+const NOT_SYNCED = "Their game hasn't synced since Tarkib's coins moved into accounts (13 December 2026): coins it kept on their phone go in then";
+
+/** Tarkib's coins, in the player's account, and whether their game has synced them since they moved there. */
+function TarkibCoins({ c, played }: { c: AdminUser['tarkibCoins']; played: boolean }) {
   return (
     <>
-      {c.coins !== null && (
-        <div className="coins" title={`What their game had (reported ${ago(c.reportedAt)}): Tarkib keeps coins on the player's device`}>
+      {(c.coins > 0 || c.syncedAt !== null) && (
+        <div className="coins" title={c.syncedAt ? `In their account (their game last synced ${ago(c.syncedAt)})` : 'In their account'}>
           {count(c.coins, 'coin')}
         </div>
       )}
-      {c.waiting > 0 && (
-        <div className="muted small" title="Given by an admin: their game picks them up the next time it opens signed in">
-          +{num(c.waiting)} on the way
+      {played && c.syncedAt === null && (
+        <div className="muted small" title={NOT_SYNCED}>
+          Phone not synced yet
         </div>
       )}
     </>
@@ -254,15 +257,15 @@ function TarkibCoins({ c }: { c: AdminUser['tarkibCoins'] }) {
 /** Amounts a click away in the coins form. */
 const GIFT_AMOUNTS = [100, 1_000, 10_000, 100_000, 1_000_000];
 
-/** Gives a player coins in one game: Jaddeh's arrive at once, Tarkib's the next time their game opens signed in. */
+/** Gives a player coins in one game, straight into their account. */
 function GiveCoins({ user, onClose, onDone }: { user: AdminUser; onClose: () => void; onDone: (u: AdminUser) => void }) {
   const [game, setGame] = useState<SignupGame>(user.signupGame ?? 'tarkib');
   const [coins, setCoins] = useState(1_000);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const most = game === 'jaddeh' ? Math.min(MAX_GIFT_COINS, Math.max(0, MAX_JADDEH_COINS - user.jaddeh.coins)) : MAX_GIFT_COINS;
+  const have = game === 'jaddeh' ? user.jaddeh.coins : user.tarkibCoins.coins;
+  const most = Math.min(MAX_GIFT_COINS, Math.max(0, (game === 'jaddeh' ? MAX_JADDEH_COINS : MAX_TARKIB_COINS) - have));
   const ok = Number.isInteger(coins) && coins >= 1 && coins <= most;
-  const tarkib = user.tarkibCoins;
 
   const give = async (): Promise<void> => {
     if (!ok) return;
@@ -289,24 +292,12 @@ function GiveCoins({ user, onClose, onDone }: { user: AdminUser; onClose: () => 
           </button>
         ))}
       </div>
-      {game === 'jaddeh' ? (
-        <p>
-          They have <strong>{count(user.jaddeh.coins, 'coin')}</strong> in Jaddeh. The coins go into their account now, and the game shows them the next time it syncs.
-        </p>
-      ) : (
-        <p>
-          {tarkib.coins === null ? (
-            "Their game hasn't said how many coins they have yet."
-          ) : (
-            <>
-              Their game had <strong>{count(tarkib.coins, 'coin')}</strong> (reported {ago(tarkib.reportedAt)}).
-            </>
-          )}{' '}
-          Tarkib keeps coins on the player's device, so these arrive the next time they open it signed in
-          {tarkib.waiting > 0 ? `, with the ${num(tarkib.waiting)} already on the way` : ''}.
-        </p>
-      )}
-      <Field label="Coins" hint={most > 0 ? `1 to ${num(most)}` : 'Their Jaddeh account holds no more coins.'}>
+      <p>
+        They have <strong>{count(have, 'coin')}</strong> in {GAME_NAME[game]}. The coins go into their account now, and the game shows them the next time it syncs
+        {game === 'tarkib' ? ', with a message saying they were a gift' : ''}.
+        {game === 'tarkib' && user.tarkibCoins.syncedAt === null && <> {NOT_SYNCED}.</>}
+      </p>
+      <Field label="Coins" hint={most > 0 ? `1 to ${num(most)}` : `Their ${GAME_NAME[game]} account holds no more coins.`}>
         <NumberInput value={coins} onChange={setCoins} min={1} max={most} step={1} disabled={most === 0} />
       </Field>
       <div className="quick-amounts">
