@@ -9,6 +9,7 @@ import type { Deps } from '../app';
 import { userAuth } from '../auth';
 import { challengeInfo, challengeLevel, challengeWins, findChallenge, HOUR_MS, playerChallenges, settleChallenges } from '../challenges';
 import { HttpError, invalid } from '../errors';
+import { notify } from '../notifications';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { int, obj, routeId, str } from '../validate';
 
@@ -106,15 +107,22 @@ export function raceChallengeRoutes(deps: Deps): Router {
     const open = await db.one<{ n: number }>("SELECT COUNT(*) AS n FROM race_challenges WHERE challenger_id = ? AND status IN ('pending', 'active')", [u.id]);
     if (Number(open?.n ?? 0) >= MAX_OPEN_CHALLENGES) throw new HttpError(409, 'too_many_challenges', 'You have too many challenges going. Wait for some to finish.');
 
-    const { insertId } = await db.run(
-      "INSERT INTO race_challenges (challenger_id, opponent_id, level_id, target, status, created_at, ends_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
-      [u.id, them.id, levelId, target, t, new Date(t.getTime() + CHALLENGE_REQUEST_DAYS * 24 * HOUR_MS)],
-    );
+    const insertId = await db.tx(async (q) => {
+      const made = await q.run(
+        "INSERT INTO race_challenges (challenger_id, opponent_id, level_id, target, status, created_at, ends_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
+        [u.id, them.id, levelId, target, t, new Date(t.getTime() + CHALLENGE_REQUEST_DAYS * 24 * HOUR_MS)],
+      );
+      await notify(q, { userId: them.id, kind: 'challenge_received', actorId: u.id, levelId, challengeId: made.insertId, theirs: target, at: t });
+      return made.insertId;
+    });
     log.info(`Road Atlas challenge ${insertId}: ${u.username} dares ${them.username} to beat ${target} m on ${levelId}`);
     res.status(201).json(await one(insertId, u.id));
   });
 
-  /** Accept or decline (the challenged player), or cancel (the challenger): only while it waits for an answer. */
+  /**
+   * Accept or decline (the challenged player), or cancel (the challenger): only while it waits for an answer. The
+   * challenger hears the answer; a request taken back leaves the challenged player's notification only if they read it.
+   */
   const answer = (action: 'accept' | 'decline' | 'cancel') => async (req: Request, res: Response) => {
     const u = req.user!;
     const id = routeId(req.params.id);
@@ -123,21 +131,27 @@ export function raceChallengeRoutes(deps: Deps): Router {
     await settleChallenges(db, u.id, t);
     const row = await findChallenge(db, id);
     if (!row || (action === 'cancel' ? row.challenger_id : row.opponent_id) !== u.id) throw notHere();
-    const done =
-      action === 'accept'
-        ? await db.run("UPDATE race_challenges SET status = 'active', accepted_at = ?, ends_at = ? WHERE id = ? AND status = 'pending' AND opponent_id = ?", [
-            t,
-            new Date(t.getTime() + CHALLENGE_HOURS * HOUR_MS),
-            id,
-            u.id,
-          ])
-        : await db.run(`UPDATE race_challenges SET status = ?, finished_at = ? WHERE id = ? AND status = 'pending' AND ${action === 'cancel' ? 'challenger_id' : 'opponent_id'} = ?`, [
-            action === 'cancel' ? 'cancelled' : 'declined',
-            t,
-            id,
-            u.id,
-          ]);
-    if (done.affectedRows !== 1) throw new HttpError(409, 'challenge_closed', "This challenge isn't open anymore.");
+    await db.tx(async (q) => {
+      const done =
+        action === 'accept'
+          ? await q.run("UPDATE race_challenges SET status = 'active', accepted_at = ?, ends_at = ? WHERE id = ? AND status = 'pending' AND opponent_id = ?", [
+              t,
+              new Date(t.getTime() + CHALLENGE_HOURS * HOUR_MS),
+              id,
+              u.id,
+            ])
+          : await q.run(
+              `UPDATE race_challenges SET status = ?, finished_at = ? WHERE id = ? AND status = 'pending' AND ${action === 'cancel' ? 'challenger_id' : 'opponent_id'} = ?`,
+              [action === 'cancel' ? 'cancelled' : 'declined', t, id, u.id],
+            );
+      if (done.affectedRows !== 1) throw new HttpError(409, 'challenge_closed', "This challenge isn't open anymore.");
+      if (action === 'cancel') {
+        await q.run("DELETE FROM notifications WHERE user_id = ? AND kind = 'challenge_received' AND challenge_id = ? AND read_at IS NULL", [row.opponent_id, id]);
+      } else {
+        const kind = action === 'accept' ? 'challenge_accepted' : 'challenge_declined';
+        await notify(q, { userId: row.challenger_id, kind, actorId: u.id, levelId: row.level_id, challengeId: id, mine: row.target, at: t });
+      }
+    });
     res.json(await one(id, u.id));
   };
 

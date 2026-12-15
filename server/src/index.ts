@@ -10,6 +10,7 @@ import { ContentCache, loadContentRows } from './content';
 import { createDb, waitForDb } from './db';
 import { consoleLogger as log } from './log';
 import { migrate } from './migrate';
+import { NOTIFICATION_DAYS } from './notifications';
 import { adminLimits } from './routes/admin';
 import { limits } from './routes/public';
 import { codeLimits } from './routes/codes';
@@ -64,6 +65,9 @@ async function main(): Promise<void> {
         log.error('Road Atlas run cleanup failed', e),
       );
       db.run('DELETE FROM auth_codes WHERE expires_at < ? LIMIT 10000', [new Date(Date.now() - 24 * 3600 * 1000)]).catch((e) => log.error('Sign-in code cleanup failed', e));
+      db.run('DELETE FROM notifications WHERE created_at < ? LIMIT 10000', [new Date(Date.now() - NOTIFICATION_DAYS * 24 * 3600 * 1000)]).catch((e) =>
+        log.error('Notification cleanup failed', e),
+      );
       const limiters = [limits, adminLimits, raceLimits, codeLimits, levelLimits, storeLimits].flatMap((group) => Object.values(group));
       for (const l of limiters) l.sweep();
     }, CLEANUP_MS),

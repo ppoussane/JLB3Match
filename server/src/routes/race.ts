@@ -14,12 +14,14 @@ import { HttpError, conflict, invalid, isDuplicateKey } from '../errors';
 import { ADMIN_COOKIE, readCookie } from '../gate';
 import { parseLimit } from '../leaderboard';
 import { json } from '../model';
+import { bestPassed } from '../notifications';
 import { ADMIN_TEST_COINS, maxRunDistance, raceBoard, raceCar, raceLevel, raceRank } from '../race';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { canDrive, findLevel } from '../userlevels';
 import { int, obj, routeId, str } from '../validate';
 import { raceChallengeRoutes } from './race-challenges';
 import { raceCreatorRoutes, raceLevelRoutes } from './race-levels';
+import { raceNotificationRoutes } from './race-notifications';
 import { raceStoreRoutes } from './race-store';
 
 export const raceLimits = {
@@ -78,6 +80,7 @@ export function raceRoutes(deps: Deps): Router {
   r.use('/levels', raceLevelRoutes(deps));
   r.use('/creators', raceCreatorRoutes(deps));
   r.use('/challenges', raceChallengeRoutes(deps));
+  r.use('/notifications', raceNotificationRoutes(deps));
   r.use(raceStoreRoutes(deps));
 
   r.get('/save', signedIn, async (req, res) => {
@@ -165,7 +168,7 @@ export function raceRoutes(deps: Deps): Router {
       throw new HttpError(422, 'implausible_run', "That distance isn't possible in the time the run took, so it can't be counted.");
     }
 
-    const result = await db.tx(async (q): Promise<RaceRunResult> => {
+    const { result, before, beaten } = await db.tx(async (q): Promise<{ result: RaceRunResult; before: number; beaten: number[] }> => {
       const done = await q.run("UPDATE race_runs SET status = 'finished', finished_at = ?, distance = ?, coins = ?, reason = ? WHERE id = ? AND status = 'started'", [
         t,
         distance,
@@ -200,8 +203,13 @@ export function raceRoutes(deps: Deps): Router {
       const rank = best > 0 ? await raceRank(q, run.level_id, best) : null;
       // Challenges the player is taking on here: this run may beat one.
       const won = await challengeRun(q, u.id, run.level_id, distance, new Date(run.started_at), t);
-      return { best, newBest, rank, ...(won.length > 0 ? { challenges: won, wins: await challengeWins(q, u.id) } : {}) };
+      const result: RaceRunResult = { best, newBest, rank, ...(won.wins.length > 0 ? { challenges: won.wins, wins: await challengeWins(q, u.id) } : {}) };
+      return { result, before, beaten: won.beaten };
     });
+    // The players a new best went past hear about it (those who lost a challenge to it heard already).
+    if (result.newBest) {
+      await bestPassed(db, u.id, run.level_id, before, distance, beaten, t).catch((e: unknown) => log.error('Road Atlas record notifications failed', e));
+    }
     res.json(result);
   });
 

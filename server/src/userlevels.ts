@@ -1,5 +1,5 @@
 /** Road Atlas levels made by players (race_levels): reading them for a viewer, and their rules on the server. */
-import { cleanSettings, DEFAULT_SETTINGS, userLevelId, userLevelNumber } from '@race/game/userLevels';
+import { cleanSettings, DEFAULT_SETTINGS, isUserLevelId, userLevelId, userLevelNumber } from '@race/game/userLevels';
 import type { RaceLevelInfo, RaceLevelSort, RaceLevelStatus } from '@race/net/types';
 import type { Queryable } from './db';
 import { json } from './model';
@@ -114,4 +114,15 @@ export function levelInfo(r: LevelRow, viewerId: number | null): RaceLevelInfo {
     myRating: r.my_stars === null || r.my_stars === undefined ? null : Number(r.my_stars),
     earned: mine ? Number(r.earned) : 0,
   };
+}
+
+/** The players' levels among `levelIds`, as the viewer sees them, with what it takes to drive them (null once removed). */
+export async function playerLevels(q: Queryable, levelIds: readonly string[], viewerId: number): Promise<Map<string, RaceLevelInfo | null>> {
+  const levels = new Map<string, RaceLevelInfo | null>();
+  for (const id of levelIds) {
+    if (levels.has(id) || !isUserLevelId(id)) continue;
+    const row = await findLevel(q, userLevelNumber(id)!, viewerId);
+    levels.set(id, row && row.status !== 'removed' && !row.creator_banned ? levelInfo(row, viewerId) : null);
+  }
+  return levels;
 }

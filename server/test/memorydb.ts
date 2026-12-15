@@ -149,6 +149,21 @@ export interface MemChallenge {
   counted: number;
 }
 
+export interface MemNotification {
+  id: number;
+  user_id: number;
+  game: 'tarkib' | 'jaddeh';
+  kind: string;
+  actor_id: number | null;
+  level_id: string | null;
+  challenge_id: number | null;
+  mine: number | null;
+  theirs: number | null;
+  flag: number;
+  created_at: Date;
+  read_at: Date | null;
+}
+
 const duplicate = (): Error => Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY', errno: 1062 });
 const p = (params: unknown[], i: number) => params[i];
 
@@ -167,6 +182,9 @@ export function memoryDb() {
   const purchases: MemPurchase[] = [];
   const wallet: { user_id: number; delta: number; kind: string; ref: string; created_at: Date }[] = [];
   const challenges: MemChallenge[] = [];
+  const notifications: MemNotification[] = [];
+  // AUTO_INCREMENT: ids aren't used again after a delete.
+  let lastNotification = 0;
   const passwordRequests: MemPasswordRequest[] = [];
   const coinGrants: MemCoinGrant[] = [];
   /** Tarkib's coins in each account, and every change to them. */
@@ -851,16 +869,19 @@ export function memoryDb() {
           .slice(0, 50)
           .map(challengeRow),
     )
-    .on(/^UPDATE race_challenges SET status = 'expired', finished_at = ends_at WHERE status = 'pending' AND ends_at <= \? AND \(challenger_id = \? OR opponent_id = \?\)$/, (params) => {
-      const due = challenges.filter((c) => c.status === 'pending' && c.ends_at.getTime() <= time(p(params, 0)) && involves(c, p(params, 1)));
-      for (const c of due) Object.assign(c, { status: 'expired', finished_at: c.ends_at });
-      return changed(due.length);
-    })
-    .on(/^SELECT id, challenger_id, opponent_id FROM race_challenges WHERE status = 'active' AND ends_at <= \? AND \(challenger_id = \? OR opponent_id = \?\)$/, (params) =>
-      challenges
-        .filter((c) => c.status === 'active' && c.ends_at.getTime() <= time(p(params, 0)) && involves(c, p(params, 1)))
-        .map((c) => ({ id: c.id, challenger_id: c.challenger_id, opponent_id: c.opponent_id })),
+    .on(
+      /^SELECT id, challenger_id, opponent_id, level_id, target, status, ends_at, best FROM race_challenges WHERE status IN \('pending', 'active'\) AND ends_at <= \? AND \(challenger_id = \? OR opponent_id = \?\)$/,
+      (params) =>
+        challenges
+          .filter((c) => open(c) && c.ends_at.getTime() <= time(p(params, 0)) && involves(c, p(params, 1)))
+          .map(({ id, challenger_id, opponent_id, level_id, target, status, ends_at, best }) => ({ id, challenger_id, opponent_id, level_id, target, status, ends_at, best })),
     )
+    .on(/^UPDATE race_challenges SET status = 'expired', finished_at = ends_at WHERE id = \? AND status = 'pending'$/, (params) => {
+      const c = challengeById(p(params, 0));
+      if (!c || c.status !== 'pending') return changed(0);
+      Object.assign(c, { status: 'expired', finished_at: c.ends_at });
+      return changed(1);
+    })
     .on(/^UPDATE race_challenges SET status = 'finished', winner_id = challenger_id, finished_at = ends_at WHERE id = \? AND status = 'active'$/, (params) => {
       const c = challengeById(p(params, 0));
       if (!c || c.status !== 'active') return changed(0);
@@ -940,7 +961,125 @@ export function memoryDb() {
       if (!c || c.status !== 'pending' || who !== p(params, 3)) return changed(0);
       Object.assign(c, { status: p(params, 0), finished_at: p(params, 1) });
       return changed(1);
+    })
+    // ---- notifications (notifications.ts, routes/race-notifications.ts)
+    .on(
+      /^SELECT b\.user_id, b\.distance FROM race_bests b JOIN users u ON u\.id = b\.user_id WHERE b\.level_id = \? AND b\.user_id <> \? AND u\.banned = 0 AND b\.distance >= \? AND b\.distance < \? ORDER BY b\.distance DESC, b\.updated_at ASC LIMIT (\d+)$/,
+      (params) => {
+        const limit = Number(/LIMIT (\d+)$/.exec(db.calls[db.calls.length - 1].sql)![1]);
+        return bests
+          .filter((b) => visible(b) && b.level_id === p(params, 0) && b.user_id !== p(params, 1) && b.distance >= (p(params, 2) as number) && b.distance < (p(params, 3) as number))
+          .sort((a, b) => b.distance - a.distance || a.updated_at.getTime() - b.updated_at.getTime())
+          .slice(0, limit)
+          .map((b) => ({ user_id: b.user_id, distance: b.distance }));
+      },
+    )
+    .on(
+      /^SELECT COUNT\(\*\) AS n FROM race_bests b JOIN users u ON u\.id = b\.user_id WHERE b\.level_id = \? AND b\.user_id <> \? AND u\.banned = 0 AND b\.distance >= \?$/,
+      (params) => [{ n: bests.filter((b) => visible(b) && b.level_id === p(params, 0) && b.user_id !== p(params, 1) && b.distance >= (p(params, 2) as number)).length }],
+    )
+    .on(
+      /^INSERT INTO notifications \(user_id, game, kind, actor_id, level_id, challenge_id, mine, theirs, flag, created_at\) VALUES \(\?, 'jaddeh', \?, \?, \?, \?, \?, \?, \?, \?\)$/,
+      (params) => {
+        const [user_id, kind, actor_id, level_id, challenge_id, mine, theirs, flag, created_at] = params;
+        const n = {
+          id: ++lastNotification,
+          user_id,
+          game: 'jaddeh',
+          kind,
+          actor_id,
+          level_id,
+          challenge_id,
+          mine,
+          theirs,
+          flag,
+          created_at,
+          read_at: null,
+        } as MemNotification;
+        notifications.push(n);
+        return { insertId: n.id, affectedRows: 1 };
+      },
+    )
+    .on(
+      /^INSERT INTO notifications \(user_id, game, kind, actor_id, level_id, mine, theirs, flag, created_at\) VALUES (\(\?, 'jaddeh', 'record_beaten', \?, \?, \?, \?, \?, \?\)(, )?)+$/,
+      (params) => {
+        for (let i = 0; i < params.length; i += 7) {
+          const [user_id, actor_id, level_id, mine, theirs, flag, created_at] = params.slice(i, i + 7);
+          notifications.push({
+            id: ++lastNotification,
+            user_id,
+            game: 'jaddeh',
+            kind: 'record_beaten',
+            actor_id,
+            level_id,
+            challenge_id: null,
+            mine,
+            theirs,
+            flag,
+            created_at,
+            read_at: null,
+          } as MemNotification);
+        }
+        return changed(params.length / 7);
+      },
+    )
+    .on(/^DELETE FROM notifications WHERE user_id IN \((\?(?:, \?)*)\) AND kind = 'record_beaten' AND level_id = \? AND actor_id = \? AND read_at IS NULL$/, (params) => {
+      const [levelId, actorId] = params.slice(-2);
+      const ids = params.slice(0, -2);
+      const gone = notifications.filter((n) => ids.includes(n.user_id) && n.kind === 'record_beaten' && n.level_id === levelId && n.actor_id === actorId && n.read_at === null);
+      for (const n of gone) notifications.splice(notifications.indexOf(n), 1);
+      return changed(gone.length);
+    })
+    .on(/^DELETE FROM notifications WHERE user_id = \? AND kind = 'challenge_received' AND challenge_id = \? AND read_at IS NULL$/, (params) => {
+      const gone = notifications.filter((n) => n.user_id === p(params, 0) && n.kind === 'challenge_received' && n.challenge_id === p(params, 1) && n.read_at === null);
+      for (const n of gone) notifications.splice(notifications.indexOf(n), 1);
+      return changed(gone.length);
+    })
+    .on(
+      /^SELECT n\.id, n\.kind, .* FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id WHERE n\.user_id = \? AND n\.game = 'jaddeh' AND \(a\.id IS NULL OR a\.banned = 0\) ORDER BY n\.id DESC LIMIT (\d+)$/,
+      (params) => {
+        const limit = Number(/LIMIT (\d+)$/.exec(db.calls[db.calls.length - 1].sql)![1]);
+        return notifications
+          .filter((n) => n.user_id === p(params, 0) && n.game === 'jaddeh' && (n.actor_id === null || userById(n.actor_id)?.banned === 0))
+          .sort((a, b) => b.id - a.id)
+          .slice(0, limit)
+          .map((n) => ({ ...n, actor_name: n.actor_id === null ? null : (userById(n.actor_id)?.username ?? null) }));
+      },
+    )
+    .on(
+      /^SELECT COUNT\(\*\) AS n FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id WHERE n\.user_id = \? AND n\.game = 'jaddeh' AND n\.read_at IS NULL AND \(a\.id IS NULL OR a\.banned = 0\)$/,
+      (params) => [
+        {
+          n: notifications.filter((n) => n.user_id === p(params, 0) && n.game === 'jaddeh' && n.read_at === null && (n.actor_id === null || userById(n.actor_id)?.banned === 0))
+            .length,
+        },
+      ],
+    )
+    .on(/^UPDATE notifications SET read_at = \? WHERE user_id = \? AND game = 'jaddeh' AND id <= \? AND read_at IS NULL$/, (params) => {
+      const read = notifications.filter((n) => n.user_id === p(params, 1) && n.game === 'jaddeh' && n.id <= (p(params, 2) as number) && n.read_at === null);
+      for (const n of read) n.read_at = p(params, 0) as Date;
+      return changed(read.length);
     });
 
-  return { db, users, sessions, admins, saves, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, challenges, passwordRequests, coinGrants, tarkibWallets, tarkibCoinLog };
+  return {
+    db,
+    users,
+    sessions,
+    admins,
+    saves,
+    runs,
+    bests,
+    codes,
+    levels,
+    ratings,
+    unlocks,
+    purchases,
+    wallet,
+    challenges,
+    notifications,
+    passwordRequests,
+    coinGrants,
+    tarkibWallets,
+    tarkibCoinLog,
+  };
 }

@@ -8,7 +8,24 @@ import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse, CodeChannel, CodeSent } from '@game/content/types';
 import { DEFAULT_SETTINGS, type UserLevelSettings } from '@race/game/userLevels';
 import { freshProgress } from '@race/net/progress';
-import type { RaceBoard, RaceChallenge, RaceChallengeLevels, RaceChallengeList, RaceChallengePlayers, RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked, RacePurchaseResult, RaceRunResult, RaceRunStarted, RaceSaveResponse, RaceStoreInfo } from '@race/net/types';
+import type {
+  RaceBoard,
+  RaceChallenge,
+  RaceChallengeLevels,
+  RaceChallengeList,
+  RaceChallengePlayers,
+  RaceCreatorProfile,
+  RaceLevelInfo,
+  RaceLevelList,
+  RaceLevelUnlocked,
+  RaceNotificationList,
+  RaceNotificationsUnread,
+  RacePurchaseResult,
+  RaceRunResult,
+  RaceRunStarted,
+  RaceSaveResponse,
+  RaceStoreInfo,
+} from '@race/net/types';
 import type { AdminPurchasesResponse, AdminRaceLevel, AdminRaceLevelsResponse } from '../src/admin-api';
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
@@ -21,6 +38,7 @@ import { challengeLimits } from '../src/routes/race-challenges';
 import { codeLimits } from '../src/routes/codes';
 import { limits } from '../src/routes/public';
 import { raceLimits } from '../src/routes/race';
+import { MAX_PASSED } from '../src/notifications';
 import { levelLimits } from '../src/routes/race-levels';
 import { storeLimits } from '../src/routes/race-store';
 import { memoryDb } from './memorydb';
@@ -852,5 +870,150 @@ describe('challenges between players', () => {
     mem.users.find((u) => u.username === 'mehdi')!.banned = 1;
     expect(await names('mehdi')).toEqual(['mehdi_old', 'mehdi2009', 'xmehdi']);
     expect((await call('GET', '/api/race/challenges/players?q=mehdi')).status).toBe(401);
+  });
+});
+
+describe('notifications', () => {
+  type Answer = RaceChallenge & { error?: string };
+  const notes = (token: string) => call<RaceNotificationList>('GET', '/api/race/notifications', undefined, token);
+  const send = (token: string, body: Record<string, unknown>) => call<Answer>('POST', '/api/race/challenges', body, token);
+  const answer = (token: string, id: number, action: 'accept' | 'decline' | 'cancel') => call<Answer>('POST', `/api/race/challenges/${id}/${action}`, undefined, token);
+  const userId = (username: string) => mem.users.find((u) => u.username === username)!.id;
+  const HOUR = 3600;
+  /** A player's notifications, newest first, as [kind, the other player, level, mine, theirs, flag]. */
+  const said = async (token: string) => (await notes(token)).body.notifications.map((n) => [n.kind, n.actor?.username, n.levelId, n.mine, n.theirs, n.flag]);
+
+  it('tell players about challenges sent to them, the answers to theirs, and a run that beats theirs', async () => {
+    const ali = await signUp('ali');
+    const sara = await signUp('sara');
+    const reza = await signUp('reza');
+    await drive(ali, 'tehran', 900);
+    const a = await send(ali, { username: 'sara', levelId: 'tehran' });
+    const b = await send(ali, { username: 'reza', levelId: 'tehran' });
+    expect(await said(sara)).toEqual([['challenge_received', 'ali', 'tehran', null, 900, false]]);
+    expect((await notes(sara)).body).toMatchObject({
+      unread: 1,
+      notifications: [{ challengeId: a.body.id, level: null, read: false, createdAt: clock.toISOString(), actor: { id: userId('ali'), username: 'ali' } }],
+    });
+    later(60);
+    await answer(sara, a.body.id, 'accept');
+    await answer(reza, b.body.id, 'decline');
+    expect(await said(ali)).toEqual([
+      ['challenge_declined', 'reza', 'tehran', 900, null, false],
+      ['challenge_accepted', 'sara', 'tehran', 900, null, false],
+    ]);
+    // Her run past it wins: ali hears that (and not again as a best passed); she saw it at the finish line.
+    await drive(sara, 'tehran', 950);
+    expect(await said(ali)).toEqual([
+      ['challenge_beaten', 'sara', 'tehran', 900, 950, false],
+      ['challenge_declined', 'reza', 'tehran', 900, null, false],
+      ['challenge_accepted', 'sara', 'tehran', 900, null, false],
+    ]);
+    expect(await said(sara)).toHaveLength(1);
+    expect((await call('GET', '/api/race/notifications')).status).toBe(401);
+  });
+
+  it('tell both players when the day runs out, at the time it did, and the challenger when nobody answers', async () => {
+    const ali = await signUp('ali');
+    const sara = await signUp('sara');
+    const reza = await signUp('reza');
+    await drive(ali, 'tehran', 900);
+    const a = await send(ali, { username: 'sara', levelId: 'tehran' });
+    const b = await send(ali, { username: 'reza', levelId: 'tehran' });
+    await answer(sara, a.body.id, 'accept');
+    await drive(sara, 'tehran', 600);
+    const endsAt = new Date(clock.getTime() + 24 * HOUR * 1000 - 120 * 1000).toISOString();
+    later(30 * HOUR);
+    // Whoever looks first ends it, for both of them.
+    expect((await notes(sara)).body.notifications[0]).toMatchObject({ kind: 'challenge_missed', actor: { username: 'ali' }, mine: 600, theirs: 900, createdAt: endsAt });
+    expect((await notes(ali)).body.notifications[0]).toMatchObject({ kind: 'challenge_held', actor: { username: 'sara' }, mine: 900, theirs: 600, flag: true, createdAt: endsAt });
+    later(48 * HOUR);
+    expect((await said(ali))[0]).toEqual(['challenge_expired', 'reza', 'tehran', 900, null, false]);
+    expect(mem.challenges.find((c) => c.id === b.body.id)?.status).toBe('expired');
+    expect(await said(reza)).toEqual([['challenge_received', 'ali', 'tehran', null, 900, false]]);
+  });
+
+  it('take a request back from the list when the challenger cancels it, unless it was read', async () => {
+    const ali = await signUp('ali');
+    const sara = await signUp('sara');
+    await drive(ali, 'tehran', 900);
+    const first = await send(ali, { username: 'sara', levelId: 'tehran' });
+    await answer(ali, first.body.id, 'cancel');
+    expect(await said(sara)).toEqual([]);
+    const again = await send(ali, { username: 'sara', levelId: 'tehran' });
+    const seen = await notes(sara);
+    await call('POST', '/api/race/notifications/read', { upTo: seen.body.notifications[0].id }, sara);
+    await answer(ali, again.body.id, 'cancel');
+    expect((await notes(sara)).body.notifications).toMatchObject([{ kind: 'challenge_received', challengeId: again.body.id, read: true }]);
+  });
+
+  it('tell players when someone goes past their best on a level, and whether it was the record', async () => {
+    const [ali, sara, reza, omid] = [await signUp('ali'), await signUp('sara'), await signUp('reza'), await signUp('omid')];
+    await drive(ali, 'tehran', 1000);
+    await drive(sara, 'tehran', 800);
+    await drive(reza, 'tehran', 500);
+    expect(mem.notifications).toEqual([]);
+    // Omid's first run goes past sara and reza; ali is still ahead.
+    await drive(omid, 'tehran', 900);
+    expect(await said(sara)).toEqual([['record_beaten', 'omid', 'tehran', 800, 900, false]]);
+    expect(await said(reza)).toEqual([['record_beaten', 'omid', 'tehran', 500, 900, false]]);
+    expect(await said(ali)).toEqual([]);
+    // Then past ali, who held the record; the others were passed already.
+    await drive(omid, 'tehran', 1200);
+    expect(await said(ali)).toEqual([['record_beaten', 'omid', 'tehran', 1000, 1200, true]]);
+    expect(await said(sara)).toHaveLength(1);
+    // Past nobody, and on another level, nobody.
+    await drive(omid, 'tehran', 1100);
+    expect((await drive(omid, 'rasht', 1500)).body.newBest).toBe(true);
+    expect(mem.notifications).toHaveLength(3);
+    // Ali takes it back; omid passes him again: ali's unread note about omid there makes way for the new one.
+    await drive(ali, 'tehran', 1250);
+    expect(await said(omid)).toEqual([['record_beaten', 'ali', 'tehran', 1200, 1250, true]]);
+    await drive(omid, 'tehran', 1300);
+    expect(await said(ali)).toEqual([['record_beaten', 'omid', 'tehran', 1250, 1300, true]]);
+    // A tie for the top isn't the record broken: sara level with omid goes past ali, not past the record.
+    await drive(sara, 'tehran', 1300);
+    expect((await said(ali))[0]).toEqual(['record_beaten', 'sara', 'tehran', 1250, 1300, false]);
+    expect(await said(omid)).toHaveLength(1);
+  });
+
+  it('leave banned players out, and mark notifications read up to the newest the player saw', async () => {
+    const ali = await signUp('ali');
+    const sara = await signUp('sara');
+    const cheat = await signUp('cheat');
+    await drive(ali, 'tehran', 1000);
+    await drive(sara, 'rasht', 300);
+    await drive(cheat, 'tehran', 1100);
+    await drive(cheat, 'rasht', 400);
+    expect((await notes(ali)).body.unread).toBe(1);
+    // A banned player's notes go, and they hear about nobody else's runs.
+    mem.users.find((u) => u.username === 'cheat')!.banned = 1;
+    expect((await notes(ali)).body).toEqual({ notifications: [], unread: 0 });
+    expect((await notes(sara)).body.unread).toBe(0);
+    await drive(sara, 'tehran', 1200);
+    expect(await said(ali)).toEqual([['record_beaten', 'sara', 'tehran', 1000, 1200, true]]);
+    await drive(sara, 'tehran', 1300);
+    await drive(sara, 'tehran', 1400);
+    // (Ali hasn't passed her back, so it's still the one note.)
+    const list = await notes(ali);
+    expect(list.body.unread).toBe(1);
+    const read = await call<RaceNotificationsUnread>('POST', '/api/race/notifications/read', { upTo: list.body.notifications[0].id }, ali);
+    expect(read.body).toEqual({ unread: 0 });
+    expect((await notes(ali)).body.notifications.map((n) => n.read)).toEqual([true]);
+    expect((await call('POST', '/api/race/notifications/read', { upTo: 'all' }, ali)).status).toBe(400);
+  });
+
+  it(`tell at most ${MAX_PASSED} players about one run, the nearest the top first`, async () => {
+    const runner = await signUp('runner');
+    for (let i = 1; i <= MAX_PASSED + 20; i++) {
+      const id = 1000 + i;
+      mem.users.push({ id, username: `p${i}`, password_hash: '', team_id: null, banned: 0, created_at: clock, last_seen_at: null });
+      mem.bests.push({ user_id: id, level_id: 'tehran', distance: 5 * i, car_id: 'toyota-corolla-cross', run_id: null, updated_at: clock });
+    }
+    expect((await drive(runner, 'tehran', 1000)).status).toBe(200);
+    const told = mem.notifications.map((n) => n.user_id).sort((a, b) => a - b);
+    expect(told).toHaveLength(MAX_PASSED);
+    expect(told[0]).toBe(1021);
+    expect(mem.notifications.filter((n) => n.flag === 1).map((n) => n.user_id)).toEqual([1000 + MAX_PASSED + 20]);
   });
 });
