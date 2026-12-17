@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node dev.mjs",
     "build": "node build.mjs",
+    "push-keys": "node push-keys.mjs",
     "start": "node --env-file-if-exists=../.env --enable-source-maps dist/index.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

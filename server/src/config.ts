@@ -45,6 +45,8 @@ export interface Config {
   smsDailyLimit: number;
   /** Checking coin purchases with the app stores (see stores.ts); a store without keys is off. */
   stores: StoresConfig;
+  /** Jaddeh's alerts by web push (push.ts): the server's key pair and contact; null: the game doesn't offer them. */
+  push: PushConfig | null;
 }
 
 export interface GoogleConfig {
@@ -64,6 +66,18 @@ export interface StoresConfig {
   myket: { packageName: string; accessToken: string } | null;
   /** RACE_TEST_PURCHASES: accept made-up purchases from the 'test' store. For development only. */
   test: boolean;
+}
+
+/**
+ * Web push keys (VAPID, RFC 8292), made once with `npm run push-keys` in server/: VAPID_PUBLIC_KEY and
+ * VAPID_PRIVATE_KEY, base64url. Browsers tie each player's alerts to the public key, so changing the pair turns
+ * everyone's alerts off until they open the game again. VAPID_SUBJECT is how push services can reach whoever
+ * runs the server: the site's address (https://…) or an email address (mailto:…).
+ */
+export interface PushConfig {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
 }
 
 /** The repository root: this file is at server/src (tests) or bundled into server/dist (production). */
@@ -157,7 +171,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     smsProvider: text(env.SMS_PROVIDER)?.toLowerCase() ?? 'log',
     smsDailyLimit: intIn(env.SMS_DAILY_LIMIT, 'SMS_DAILY_LIMIT', 500, 0, 1_000_000),
     stores: parseStores(env),
+    push: parsePush(env),
   };
+}
+
+const base64urlBytes = (v: string): number => (/^[\w-]+$/.test(v) ? Buffer.from(v, 'base64url').length : -1);
+
+/** VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT: all three, or none. */
+export function parsePush(env: NodeJS.ProcessEnv): PushConfig | null {
+  const publicKey = text(env.VAPID_PUBLIC_KEY);
+  const privateKey = text(env.VAPID_PRIVATE_KEY);
+  const subject = text(env.VAPID_SUBJECT);
+  if (!publicKey && !privateKey && !subject) return null;
+  if (!publicKey || !privateKey || !subject)
+    throw new ConfigError('Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT together (npm run push-keys in server/ makes the keys), or none of them.');
+  // A P-256 public key (uncompressed: 65 bytes) and private key (32 bytes).
+  if (base64urlBytes(publicKey) !== 65 || base64urlBytes(privateKey) !== 32)
+    throw new ConfigError('VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be the keys npm run push-keys makes.');
+  if (!/^(https:\/\/[^\s/]+|mailto:\S+@\S+)/.test(subject))
+    throw new ConfigError("VAPID_SUBJECT must be the site's address (https://example.com) or an email address (mailto:you@example.com).");
+  return { publicKey, privateKey, subject };
 }
 
 const PACKAGE_RE = /^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/;

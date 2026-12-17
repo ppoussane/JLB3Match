@@ -163,6 +163,16 @@ export async function settleChallenges(db: Db, userId: number, now: Date): Promi
   }
 }
 
+/**
+ * Ends what time has ended in everyone's challenges (index.ts, once a minute), so the players hear about it when it
+ * happens, by alert too (push.ts), not only when one of them next opens the game. Returns how many players' it ended.
+ */
+export async function settleDueChallenges(db: Db, now: Date): Promise<number> {
+  const players = await db.rows<{ id: number }>("SELECT DISTINCT challenger_id AS id FROM race_challenges WHERE status IN ('pending', 'active') AND ends_at <= ? LIMIT 100", [now]);
+  for (const p of players) await settleChallenges(db, p.id, now);
+  return players.length;
+}
+
 /** Whether a player is taking on a challenge on this level now (then they may drive it without owning it). */
 export async function inChallenge(q: Queryable, userId: number, levelId: string, now: Date): Promise<boolean> {
   const row = await q.one<{ id: number }>("SELECT id FROM race_challenges WHERE opponent_id = ? AND level_id = ? AND status = 'active' AND ends_at > ? LIMIT 1", [

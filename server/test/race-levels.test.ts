@@ -2,11 +2,13 @@
  * The newer account and Road Atlas features end to end, on in-memory tables: signing in with a texted code,
  * levels made by players (rating, buying with coins, driving them), and coins bought in the stores.
  */
+import { createECDH, generateKeyPairSync, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse, CodeChannel, CodeSent } from '@game/content/types';
 import { DEFAULT_SETTINGS, type UserLevelSettings } from '@race/game/userLevels';
+import { CHALLENGE_REQUEST_DAYS } from '@race/net/challengeRules';
 import { freshProgress } from '@race/net/progress';
 import type {
   RaceBoard,
@@ -28,13 +30,16 @@ import type {
 } from '@race/net/types';
 import type { AdminPurchasesResponse, AdminRaceLevel, AdminRaceLevelsResponse } from '../src/admin-api';
 import { createApp } from '../src/app';
+import { settleDueChallenges } from '../src/challenges';
 import { loadConfig } from '../src/config';
 import { ContentCache } from '../src/content';
 import { silentLogger } from '../src/log';
+import { Pusher, pushMessage, PUSH_PER_HOUR, type PushMessage, type PushResult, type PushSend } from '../src/push';
 import { hashPassword } from '../src/security';
 import type { Messenger } from '../src/messaging';
 import { adminLimits } from '../src/routes/admin';
 import { challengeLimits } from '../src/routes/race-challenges';
+import { MAX_PUSH_DEVICES, pushLimits } from '../src/routes/race-push';
 import { codeLimits } from '../src/routes/codes';
 import { limits } from '../src/routes/public';
 import { raceLimits } from '../src/routes/race';
@@ -43,7 +48,19 @@ import { levelLimits } from '../src/routes/race-levels';
 import { storeLimits } from '../src/routes/race-store';
 import { memoryDb } from './memorydb';
 
+/** The server's key pair for alerts by web push, as npm run push-keys makes it. */
+const vapid = (() => {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const pub = publicKey.export({ format: 'jwk' });
+  return {
+    VAPID_PUBLIC_KEY: Buffer.concat([Buffer.from([4]), Buffer.from(pub.x!, 'base64url'), Buffer.from(pub.y!, 'base64url')]).toString('base64url'),
+    VAPID_PRIVATE_KEY: privateKey.export({ format: 'jwk' }).d!,
+    VAPID_SUBJECT: 'https://example.com',
+  };
+})();
+
 const config = loadConfig({
+  ...vapid,
   GAME_DIR: '/nonexistent',
   RACE_DIR: '/nonexistent',
   ADMIN_DIR: '/nonexistent',
@@ -94,6 +111,7 @@ beforeEach(() => {
     ...Object.values(storeLimits),
     ...Object.values(adminLimits),
     ...Object.values(challengeLimits),
+    ...Object.values(pushLimits),
   ])
     l.clear();
 });
@@ -1015,5 +1033,214 @@ describe('notifications', () => {
     expect(told).toHaveLength(MAX_PASSED);
     expect(told[0]).toBe(1021);
     expect(mem.notifications.filter((n) => n.flag === 1).map((n) => n.user_id)).toEqual([1000 + MAX_PASSED + 20]);
+  });
+});
+
+describe('alerts by web push', () => {
+  type Answer = RaceChallenge & { error?: string };
+  const send = (token: string, body: Record<string, unknown>) => call<Answer>('POST', '/api/race/challenges', body, token);
+  const userId = (username: string) => mem.users.find((u) => u.username === username)!.id;
+  let browsers = 0;
+  /** A browser's subscription at its push service (Chrome's, unless `endpoint` says otherwise). */
+  const browser = (endpoint = `https://fcm.googleapis.com/fcm/send/browser-${++browsers}:APA91bH`) => {
+    const keys = createECDH('prime256v1');
+    keys.generateKeys();
+    return { endpoint, keys: { p256dh: keys.getPublicKey().toString('base64url'), auth: randomBytes(16).toString('base64url') } };
+  };
+  /** Turns alerts on in a browser, the game in `lang`. */
+  const turnOn = async (token: string | undefined, body: unknown, lang: 'en' | 'fa' = 'en') => {
+    const res = await fetch(`${base}/api/race/push`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'accept-language': lang, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+    return res.status;
+  };
+  /** Alerts the server "posted", and what each push service answers (sent unless said otherwise). */
+  let outbox: { endpoint: string; message: PushMessage }[] = [];
+  const answers = new Map<string, PushResult>();
+  const fakeSend: PushSend = async (target, payload) => {
+    outbox.push({ endpoint: target.endpoint, message: JSON.parse(payload) as PushMessage });
+    return answers.get(target.endpoint) ?? 'sent';
+  };
+  const pusher = () => new Pusher(mem.db, fakeSend, () => clock);
+  beforeEach(() => {
+    outbox = [];
+    answers.clear();
+  });
+
+  it('give browsers the key, and keep the browsers where players turn alerts on', async () => {
+    expect((await call('GET', '/api/race/push')).body).toEqual({ key: vapid.VAPID_PUBLIC_KEY });
+    const ali = await signUp('ali');
+    const sara = await signUp('sara');
+    const phone = browser();
+    expect(await turnOn(undefined, phone)).toBe(401);
+    // Only real push services' addresses, so nobody can make the server post anywhere else.
+    for (const endpoint of [
+      'http://fcm.googleapis.com/fcm/send/x',
+      'https://example.com/fcm/send/x',
+      'https://fcm.googleapis.com.example.com/x',
+      'https://127.0.0.1/x',
+      'https://fcm.googleapis.com:8443/fcm/send/x',
+      'https://me@fcm.googleapis.com/fcm/send/x',
+    ])
+      expect(await turnOn(ali, { ...phone, endpoint })).toBe(400);
+    expect(await turnOn(ali, { ...phone, keys: { ...phone.keys, p256dh: Buffer.alloc(65, 4).toString('base64url') } })).toBe(400);
+    expect(await turnOn(ali, { ...phone, keys: { ...phone.keys, auth: randomBytes(15).toString('base64url') } })).toBe(400);
+    expect(mem.pushSubscriptions).toEqual([]);
+
+    expect(await turnOn(ali, phone, 'fa')).toBe(204);
+    for (const endpoint of [
+      'https://updates.push.services.mozilla.com/wpush/v2/gAAAAABn',
+      'https://web.push.apple.com/QGuQyavXutnMH1x',
+      'https://wns2-par02p.notify.windows.com/w/?token=BQYAAAB',
+    ])
+      expect(await turnOn(ali, browser(endpoint))).toBe(204);
+    expect(mem.pushSubscriptions.map((d) => [d.user_id, d.endpoint, d.lang])).toEqual([
+      [userId('ali'), phone.endpoint, 'fa'],
+      [userId('ali'), 'https://updates.push.services.mozilla.com/wpush/v2/gAAAAABn', 'en'],
+      [userId('ali'), 'https://web.push.apple.com/QGuQyavXutnMH1x', 'en'],
+      [userId('ali'), 'https://wns2-par02p.notify.windows.com/w/?token=BQYAAAB', 'en'],
+    ]);
+
+    // Sara signs in on his phone: it's hers now, in her language.
+    later(60);
+    expect(await turnOn(sara, phone, 'en')).toBe(204);
+    expect(mem.pushSubscriptions.filter((d) => d.endpoint === phone.endpoint).map((d) => [d.user_id, d.lang])).toEqual([[userId('sara'), 'en']]);
+
+    // The browsers used longest ago go past the limit.
+    for (let i = 0; i < MAX_PUSH_DEVICES; i++) {
+      later(60);
+      expect(await turnOn(ali, browser())).toBe(204);
+    }
+    const his = mem.pushSubscriptions.filter((d) => d.user_id === userId('ali'));
+    expect(his).toHaveLength(MAX_PUSH_DEVICES);
+    expect(his.some((d) => d.endpoint.includes('mozilla'))).toBe(false);
+
+    // Taking a browser off needs only its address (it may be signed out by then).
+    const off = await fetch(`${base}/api/race/push/remove`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: phone.endpoint }),
+    });
+    expect(off.status).toBe(204);
+    expect(mem.pushSubscriptions.some((d) => d.endpoint === phone.endpoint)).toBe(false);
+  });
+
+  it("send challenges and records taken as alerts, in each browser's language", async () => {
+    const ali = await signUp('ali');
+    const sara = await signUp('sara');
+    const reza = await signUp('reza');
+    const hers = [browser(), browser()];
+    expect(await turnOn(sara, hers[0], 'fa')).toBe(204);
+    expect(await turnOn(sara, hers[1], 'en')).toBe(204);
+    const his = browser();
+    expect(await turnOn(ali, his, 'en')).toBe(204);
+    expect(await turnOn(reza, browser(), 'en')).toBe(204);
+
+    await drive(ali, 'tehran', 900);
+    await drive(reza, 'tehran', 800);
+    const dare = await send(ali, { username: 'sara', levelId: 'tehran' });
+    expect(await pusher().drain()).toBe(2);
+    expect(outbox).toEqual([
+      {
+        endpoint: hers[0].endpoint,
+        message: {
+          title: 'جاده',
+          body: '⁨ali⁩ تو را به چالش کشید: در ⁨تهران⁩ از ⁨۹۰۰⁩ متر جلو بزن.',
+          tag: `challenge-${dare.body.id}`,
+          lang: 'fa',
+          dir: 'rtl',
+        },
+      },
+      { endpoint: hers[1].endpoint, message: { title: 'Jaddeh', body: 'ali challenged you: beat 900 m in Tehran.', tag: `challenge-${dare.body.id}`, lang: 'en', dir: 'ltr' } },
+    ]);
+    // Each notification goes out once.
+    outbox = [];
+    expect(await pusher().drain()).toBe(0);
+    expect(mem.notifications.every((n) => n.pushed_at !== null)).toBe(true);
+
+    // Sara takes the record from ali (an alert) and goes past reza's best (only in the game).
+    later(600);
+    expect((await drive(sara, 'tehran', 950)).body.newBest).toBe(true);
+    expect(await pusher().drain()).toBe(1);
+    expect(outbox).toEqual([
+      { endpoint: his.endpoint, message: expect.objectContaining({ body: 'sara took the Tehran record from you: 950 m against your 900 m.', tag: 'record-tehran' }) },
+    ]);
+    expect(mem.notifications.filter((n) => n.kind === 'record_beaten').map((n) => [n.user_id, n.flag])).toEqual([
+      [userId('ali'), 1],
+      [userId('reza'), 0],
+    ]);
+  });
+
+  it('leave out alerts read in the game first, old ones and banned players, keep to the hourly limit, and forget browsers that turned alerts off', async () => {
+    const ali = await signUp('ali');
+    const sara = await signUp('sara');
+    const kept = browser();
+    const gone = browser();
+    expect(await turnOn(sara, kept)).toBe(204);
+    expect(await turnOn(sara, gone)).toBe(204);
+    await drive(ali, 'tehran', 900);
+    const note = (over: Partial<(typeof mem.notifications)[number]> = {}) =>
+      mem.notifications.push({
+        id: mem.notifications.length + 100,
+        user_id: userId('sara'),
+        game: 'jaddeh',
+        kind: 'challenge_received',
+        actor_id: userId('ali'),
+        level_id: 'tehran',
+        challenge_id: 1,
+        mine: null,
+        theirs: 900,
+        flag: 0,
+        created_at: clock,
+        read_at: null,
+        pushed_at: null,
+        ...over,
+      });
+    note({ read_at: clock });
+    note({ created_at: new Date(clock.getTime() - 2 * 3600 * 1000) });
+    await pusher().drain();
+    expect(outbox).toEqual([]);
+
+    // Past the hourly limit the rest wait in the game's list; the browser that answers "gone" is forgotten.
+    answers.set(gone.endpoint, 'gone');
+    for (let i = 0; i < PUSH_PER_HOUR + 2; i++) note();
+    const alerts = pusher();
+    expect(await alerts.drain()).toBe(PUSH_PER_HOUR);
+    expect(outbox.filter((o) => o.endpoint === kept.endpoint)).toHaveLength(PUSH_PER_HOUR);
+    expect(mem.pushSubscriptions.map((d) => d.endpoint)).toEqual([kept.endpoint]);
+    later(3601);
+    note();
+    expect(await alerts.drain()).toBe(1);
+
+    // From a player banned since, or Tarkib's: nothing.
+    outbox = [];
+    note({ game: 'tarkib' });
+    expect(await alerts.drain()).toBe(0);
+    mem.users.find((u) => u.username === 'ali')!.banned = 1;
+    note();
+    expect(await alerts.drain()).toBe(0);
+    expect(outbox).toEqual([]);
+    expect(mem.notifications.every((n) => n.pushed_at !== null)).toBe(true);
+  });
+
+  it('name a removed player level in the alert', () => {
+    const row = { id: 1, user_id: 1, game: 'jaddeh' as const, kind: 'record_beaten' as const, actor_name: 'ali', actor_banned: 0, level_id: 'u7', flag: 1 };
+    expect(pushMessage({ ...row, challenge_id: null, mine: 500, theirs: 600, created_at: clock, read_at: null }, 'en', new Map([['u7', null]])).body).toBe(
+      'ali took the A removed level record from you: 600 m against your 500 m.',
+    );
+  });
+
+  it('end challenges when their time runs out, without waiting for either player to open the game', async () => {
+    const ali = await signUp('ali');
+    await signUp('sara');
+    await drive(ali, 'tehran', 900);
+    const dare = await send(ali, { username: 'sara', levelId: 'tehran' });
+    expect(await settleDueChallenges(mem.db, clock)).toBe(0);
+    later(CHALLENGE_REQUEST_DAYS * 24 * 3600 + 1);
+    expect(await settleDueChallenges(mem.db, clock)).toBe(1);
+    expect(mem.challenges.find((c) => c.id === dare.body.id)!.status).toBe('expired');
+    expect(mem.notifications.filter((n) => n.kind === 'challenge_expired').map((n) => [n.user_id, n.challenge_id])).toEqual([[userId('ali'), dare.body.id]]);
   });
 });

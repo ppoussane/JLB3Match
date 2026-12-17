@@ -162,6 +162,19 @@ export interface MemNotification {
   flag: number;
   created_at: Date;
   read_at: Date | null;
+  pushed_at: Date | null;
+}
+
+export interface MemPushSubscription {
+  id: number;
+  user_id: number;
+  game: 'tarkib' | 'jaddeh';
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  lang: 'en' | 'fa';
+  created_at: Date;
+  updated_at: Date;
 }
 
 const duplicate = (): Error => Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY', errno: 1062 });
@@ -185,6 +198,8 @@ export function memoryDb() {
   const notifications: MemNotification[] = [];
   // AUTO_INCREMENT: ids aren't used again after a delete.
   let lastNotification = 0;
+  const pushSubscriptions: MemPushSubscription[] = [];
+  let lastPushSubscription = 0;
   const passwordRequests: MemPasswordRequest[] = [];
   const coinGrants: MemCoinGrant[] = [];
   /** Tarkib's coins in each account, and every change to them. */
@@ -995,6 +1010,7 @@ export function memoryDb() {
           flag,
           created_at,
           read_at: null,
+          pushed_at: null,
         } as MemNotification;
         notifications.push(n);
         return { insertId: n.id, affectedRows: 1 };
@@ -1018,6 +1034,7 @@ export function memoryDb() {
             flag,
             created_at,
             read_at: null,
+            pushed_at: null,
           } as MemNotification);
         }
         return changed(params.length / 7);
@@ -1059,7 +1076,69 @@ export function memoryDb() {
       const read = notifications.filter((n) => n.user_id === p(params, 1) && n.game === 'jaddeh' && n.id <= (p(params, 2) as number) && n.read_at === null);
       for (const n of read) n.read_at = p(params, 0) as Date;
       return changed(read.length);
-    });
+    })
+    // ---- alerts by web push (push.ts, routes/race-push.ts) and challenges ended by the server (challenges.ts)
+    .on(
+      /^SELECT n\.id, n\.user_id, n\.game, n\.kind, a\.username AS actor_name, a\.banned AS actor_banned, n\.level_id, n\.challenge_id, n\.mine, n\.theirs, n\.flag, n\.created_at, n\.read_at FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id WHERE n\.pushed_at IS NULL ORDER BY n\.id LIMIT (\d+)$/,
+      () => {
+        const limit = Number(/LIMIT (\d+)$/.exec(db.calls[db.calls.length - 1].sql)![1]);
+        return notifications
+          .filter((n) => n.pushed_at === null)
+          .sort((a, b) => a.id - b.id)
+          .slice(0, limit)
+          .map((n) => {
+            const a = n.actor_id === null ? undefined : userById(n.actor_id);
+            return { ...n, actor_name: a?.username ?? null, actor_banned: a?.banned ?? null };
+          });
+      },
+    )
+    .on(/^UPDATE notifications SET pushed_at = \? WHERE id IN \((\?(?:, \?)*)\)$/, (params) => {
+      const ids = params.slice(1);
+      const hit = notifications.filter((n) => ids.includes(n.id));
+      for (const n of hit) n.pushed_at = p(params, 0) as Date;
+      return changed(hit.length);
+    })
+    .on(/^SELECT id, user_id, endpoint, p256dh, auth, lang FROM push_subscriptions WHERE game = 'jaddeh' AND user_id IN \((\?(?:, \?)*)\)$/, (params) =>
+      pushSubscriptions
+        .filter((s) => s.game === 'jaddeh' && params.includes(s.user_id))
+        .map(({ id, user_id, endpoint, p256dh, auth, lang }) => ({ id, user_id, endpoint, p256dh, auth, lang })),
+    )
+    .on(/^DELETE FROM push_subscriptions WHERE id IN \((\?(?:, \?)*)\)$/, (params) => {
+      const gone = pushSubscriptions.filter((s) => params.includes(s.id));
+      for (const s of gone) pushSubscriptions.splice(pushSubscriptions.indexOf(s), 1);
+      return changed(gone.length);
+    })
+    .on(
+      /^INSERT INTO push_subscriptions \(user_id, game, endpoint, p256dh, auth, lang, created_at, updated_at\) VALUES \(\?, 'jaddeh', \?, \?, \?, \?, \?, \?\) AS new ON DUPLICATE KEY UPDATE user_id = new\.user_id, game = new\.game, p256dh = new\.p256dh, auth = new\.auth, lang = new\.lang, updated_at = new\.updated_at$/,
+      (params) => {
+        const [user_id, endpoint, p256dh, auth, lang, created_at, updated_at] = params as [number, string, string, string, 'en' | 'fa', Date, Date];
+        const had = pushSubscriptions.find((s) => s.endpoint === endpoint);
+        if (had) {
+          // MySQL counts an upsert that changed a row as 2.
+          Object.assign(had, { user_id, game: 'jaddeh', p256dh, auth, lang, updated_at });
+          return { insertId: had.id, affectedRows: 2 };
+        }
+        const row: MemPushSubscription = { id: ++lastPushSubscription, user_id, game: 'jaddeh', endpoint, p256dh, auth, lang, created_at, updated_at };
+        pushSubscriptions.push(row);
+        return { insertId: row.id, affectedRows: 1 };
+      },
+    )
+    .on(/^SELECT id FROM push_subscriptions WHERE user_id = \? AND game = 'jaddeh' ORDER BY updated_at DESC, id DESC LIMIT (\d+), (\d+)$/, (params) => {
+      const [, skip, take] = /LIMIT (\d+), (\d+)$/.exec(db.calls[db.calls.length - 1].sql)!.map(Number);
+      return pushSubscriptions
+        .filter((s) => s.user_id === p(params, 0) && s.game === 'jaddeh')
+        .sort((a, b) => time(b.updated_at) - time(a.updated_at) || b.id - a.id)
+        .slice(skip, skip + take)
+        .map((s) => ({ id: s.id }));
+    })
+    .on(/^DELETE FROM push_subscriptions WHERE endpoint = \? AND game = 'jaddeh'$/, (params) => {
+      const gone = pushSubscriptions.filter((s) => s.endpoint === p(params, 0) && s.game === 'jaddeh');
+      for (const s of gone) pushSubscriptions.splice(pushSubscriptions.indexOf(s), 1);
+      return changed(gone.length);
+    })
+    .on(/^SELECT DISTINCT challenger_id AS id FROM race_challenges WHERE status IN \('pending', 'active'\) AND ends_at <= \? LIMIT 100$/, (params) =>
+      [...new Set(challenges.filter((c) => open(c) && time(c.ends_at) <= time(p(params, 0))).map((c) => c.challenger_id))].slice(0, 100).map((id) => ({ id })),
+    );
 
   return {
     db,
@@ -1077,6 +1156,7 @@ export function memoryDb() {
     wallet,
     challenges,
     notifications,
+    pushSubscriptions,
     passwordRequests,
     coinGrants,
     tarkibWallets,

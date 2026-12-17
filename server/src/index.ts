@@ -5,22 +5,29 @@
  */
 import { mkdir } from 'node:fs/promises';
 import { createApp } from './app';
+import { settleDueChallenges } from './challenges';
 import { ConfigError, loadConfig } from './config';
 import { ContentCache, loadContentRows } from './content';
 import { createDb, waitForDb } from './db';
 import { consoleLogger as log } from './log';
 import { migrate } from './migrate';
 import { NOTIFICATION_DAYS } from './notifications';
+import { Pusher, pushKeys, webPushSender } from './push';
 import { adminLimits } from './routes/admin';
 import { limits } from './routes/public';
 import { codeLimits } from './routes/codes';
 import { raceLimits, STALE_RUN_MS } from './routes/race';
+import { challengeLimits } from './routes/race-challenges';
+import { pushLimits } from './routes/race-push';
 import { levelLimits } from './routes/race-levels';
 import { storeLimits } from './routes/race-store';
 import { applyBuiltinUpdates, ensureAdmin, seedIfEmpty } from './seed';
 
 const CONTENT_REFRESH_MS = 3 * 60 * 1000;
 const CLEANUP_MS = 60 * 60 * 1000;
+/** How often time-outs in challenges are ended, and new notifications sent as alerts (push.ts). */
+const SETTLE_MS = 60 * 1000;
+const PUSH_MS = 5 * 1000;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -48,6 +55,10 @@ async function main(): Promise<void> {
   await mkdir(config.uploadDir, { recursive: true });
 
   const app = createApp({ db, config, content, log, now: () => new Date() });
+  const keys = config.push ? pushKeys(config.push) : null;
+  const clock = () => new Date();
+  const pusher = keys ? new Pusher(db, webPushSender(keys, log, clock), clock) : null;
+  if (!pusher) log.info('Alerts by web push are off: no VAPID keys (see config.ts).');
   const server = app.listen(config.port, (err?: Error) => {
     // Express 5 calls back with the error when the port can't be used (e.g. already taken).
     if (err) {
@@ -68,9 +79,11 @@ async function main(): Promise<void> {
       db.run('DELETE FROM notifications WHERE created_at < ? LIMIT 10000', [new Date(Date.now() - NOTIFICATION_DAYS * 24 * 3600 * 1000)]).catch((e) =>
         log.error('Notification cleanup failed', e),
       );
-      const limiters = [limits, adminLimits, raceLimits, codeLimits, levelLimits, storeLimits].flatMap((group) => Object.values(group));
+      const limiters = [limits, adminLimits, raceLimits, codeLimits, levelLimits, storeLimits, challengeLimits, pushLimits].flatMap((group) => Object.values(group));
       for (const l of limiters) l.sweep();
     }, CLEANUP_MS),
+    setInterval(() => void settleDueChallenges(db, new Date()).catch((e) => log.error('Ending challenges failed', e)), SETTLE_MS),
+    ...(pusher ? [setInterval(() => void pusher.drain().catch((e) => log.error('Sending alerts failed', e)), PUSH_MS)] : []),
   ];
   for (const t of timers) t.unref();
 

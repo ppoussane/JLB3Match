@@ -22,6 +22,7 @@ import { int, obj, routeId, str } from '../validate';
 import { raceChallengeRoutes } from './race-challenges';
 import { raceCreatorRoutes, raceLevelRoutes } from './race-levels';
 import { raceNotificationRoutes } from './race-notifications';
+import { racePushRoutes } from './race-push';
 import { raceStoreRoutes } from './race-store';
 
 export const raceLimits = {
@@ -81,6 +82,7 @@ export function raceRoutes(deps: Deps): Router {
   r.use('/creators', raceCreatorRoutes(deps));
   r.use('/challenges', raceChallengeRoutes(deps));
   r.use('/notifications', raceNotificationRoutes(deps));
+  r.use('/push', racePushRoutes(deps));
   r.use(raceStoreRoutes(deps));
 
   r.get('/save', signedIn, async (req, res) => {
