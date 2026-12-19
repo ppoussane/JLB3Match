@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { boardOf, checkLevel } from '@game/content/board';
-import type { LevelDef } from '@game/core/types';
+import { DIFFICULTIES, boardOf, checkLevel } from '@game/content/board';
+import type { Difficulty, LevelDef } from '@game/core/types';
 import type { AdminLevel } from '@server/admin-api';
 import { ApiError, api } from '../api';
 import { PieceIcon } from '../components/art';
-import { Button, Card, ErrorBox, Field, NumberInput, PageHeader, Spinner, StatusPill, toast, toastError } from '../components/ui';
-import { num } from '../lib/format';
+import { Button, Card, ErrorBox, Field, Modal, NumberInput, PageHeader, Spinner, StatusPill, toast, toastError } from '../components/ui';
 import { useLoad } from '../lib/hooks';
 import { gameUrl, playtestUrl, stableStringify, withBoard } from '../lib/level';
 import { Link, setLeaveGuard } from '../router';
 import { BoardPainter } from './BoardPainter';
 import { GoalsEditor } from './GoalsEditor';
+import { RandomLevel } from './RandomLevel';
 import { SimulatePanel } from './SimulatePanel';
 
 const definitionOnly = ({ id: _id, ...def }: LevelDef): Omit<LevelDef, 'id'> => def;
@@ -24,6 +24,7 @@ export function LevelEditor({ id }: { id: number }) {
   const [future, setFuture] = useState<LevelDef[]>([]);
   const [busy, setBusy] = useState<'save' | 'publish' | null>(null);
   const [serverErrors, setServerErrors] = useState<string[]>([]);
+  const [drawing, setDrawing] = useState(false);
 
   useEffect(() => {
     if (!loaded.data) return;
@@ -154,6 +155,9 @@ export function LevelEditor({ id }: { id: number }) {
         <Button small kind="ghost" onClick={redo} disabled={future.length === 0} title="Redo (Ctrl+Shift+Z)">
           Redo
         </Button>
+        <Button onClick={() => setDrawing(true)} title="Replaces this level with a random one of the difficulty you pick (Undo brings this one back)">
+          🎲 Random level
+        </Button>
         <Button onClick={playtest} title="Opens the game in a new tab with this level, as it is now (unsaved changes included)">
           Play test in game
         </Button>
@@ -170,6 +174,20 @@ export function LevelEditor({ id }: { id: number }) {
           </Button>
         )}
       </PageHeader>
+
+      {drawing && (
+        <Modal title="Replace with a random level" onClose={() => setDrawing(false)}>
+          <p className="field-hint">The board, goals, moves, stars, name and intro are all replaced. Nothing is saved until you save, and Undo brings this level back.</p>
+          <RandomLevel
+            action="Draw a random level"
+            onLevel={({ level }) => {
+              snapshot();
+              setDef({ ...level, id: def.id });
+              setDrawing(false);
+            }}
+          />
+        </Modal>
+      )}
 
       <div className="editor">
         <div className="editor-board">
@@ -211,6 +229,16 @@ export function LevelEditor({ id }: { id: number }) {
                 <NumberInput value={def.ballsOnBoard ?? 1} min={1} max={9} onChange={(n) => set({ ballsOnBoard: Math.round(n) })} disabled={!hasBalls} />
               </Field>
             </div>
+            <Field label="Difficulty" hint="Shown to players on the level map and before kick-off. The simulated players below suggest one.">
+              <select value={def.difficulty ?? ''} onChange={(e) => set({ difficulty: (e.target.value || undefined) as Difficulty | undefined })}>
+                <option value="">Not shown</option>
+                {DIFFICULTIES.map((d) => (
+                  <option key={d} value={d}>
+                    {d[0].toUpperCase() + d.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </Card>
 
           <Card title="Goals">
@@ -223,8 +251,8 @@ export function LevelEditor({ id }: { id: number }) {
             />
           </Card>
 
-          <Card title="Stars and speed times">
-            <p className="field-hint">Total score (match points, 1,000 per unused move and speed rewards) needed for each star.</p>
+          <Card title="Stars">
+            <p className="field-hint">Total score (match points and 1,000 for each unused move) needed for each star.</p>
             <div className="row-3">
               {([0, 1, 2] as const).map((i) => (
                 <Field key={i} label={'★'.repeat(i + 1)}>
@@ -241,21 +269,6 @@ export function LevelEditor({ id }: { id: number }) {
                 </Field>
               ))}
             </div>
-            <p className="field-hint">Winning times in seconds. Beating them adds 10%, 15% and 25% of the points.</p>
-            <div className="row-3">
-              {(
-                [
-                  ['average', 'Average'],
-                  ['top10', 'Top 10%'],
-                  ['record', 'Record'],
-                ] as const
-              ).map(([k, label]) => (
-                <Field key={k} label={label}>
-                  <NumberInput value={def.times[k]} min={1} onChange={(n) => set({ times: { ...def.times, [k]: n } })} />
-                </Field>
-              ))}
-            </div>
-            <LiveTimes level={meta} />
           </Card>
 
           <Card title="Simulated players">
@@ -264,8 +277,8 @@ export function LevelEditor({ id }: { id: number }) {
               blocked={check.errors.length ? 'Fix the problems first.' : null}
               onApply={(s) => {
                 snapshot();
-                set({ stars: s.stars, times: s.times });
-                toast('Suggested stars and times applied (not saved yet)', 'info');
+                set({ stars: s.stars, times: s.times, difficulty: s.difficulty });
+                toast('Suggested stars and difficulty applied (not saved yet)', 'info');
               }}
             />
           </Card>
@@ -300,16 +313,5 @@ function Checks({ errors, warnings }: { errors: string[]; warnings: string[] }) 
         </li>
       ))}
     </ul>
-  );
-}
-
-function LiveTimes({ level }: { level: AdminLevel }) {
-  if (!level.live) return <p className="field-hint">No verified wins on this version yet: the game uses the times above.</p>;
-  const { wins, minWins, times } = level.live;
-  return (
-    <p className="field-hint">
-      Real players: {num(wins)} verified win{wins === 1 ? '' : 's'} on version {level.version} (average {times.average} s, top 10% {times.top10} s, record {times.record} s).{' '}
-      {wins >= minWins ? 'The game uses these instead of the times above.' : `The game switches to them at ${minWins} wins.`}
-    </p>
   );
 }

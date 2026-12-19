@@ -1,12 +1,14 @@
-import type { LevelProgress, PlayerDef, TeamDef, UserInfo } from '../content/types';
-import type { LevelDef, SpeedTimes } from '../core/types';
+import { MAX_TARKIB_COINS, winCoins } from '../content/coins';
+import type { CoinBalance, CoinOp, LevelProgress, PlayerDef, RunFinishResponse, TeamDef, UserInfo } from '../content/types';
+import type { LevelDef } from '../core/types';
 import { api } from './api';
 
 /**
  * Saved on the device: the chosen team, coins and boosters, sound, each team's line-up, the account of a
- * signed-in player, and progress. A guest's progress lives here; a signed-in player's comes from the server.
+ * signed-in player, and progress. A guest's progress and coins live here; a signed-in player's come from the server.
  */
-export type BoosterId = 'card' | 'sub' | 'moves';
+export type BoosterId = 'card' | 'sub' | 'kick' | 'moves';
+export const BOOSTER_IDS: readonly BoosterId[] = ['card', 'sub', 'kick', 'moves'];
 
 export interface Account {
   token: string;
@@ -21,6 +23,7 @@ export interface SaveData {
   best: Record<number, number>;
   /** Fastest win on each level, in seconds. */
   bestTime: Record<number, number>;
+  /** A guest's coins. A signed-in player's are in their account (`wallets`); a guest's go there when they sign in. */
   coins: number;
   boosters: Record<BoosterId, number>;
   muted: boolean;
@@ -31,6 +34,16 @@ export interface SaveData {
   lineups: Record<number, number[]>;
   /** The season last shown on the map. */
   season: number | null;
+  /** The coins of each account signed in here, by user id (state/wallet.ts keeps them in step with the server). */
+  wallets: Record<number, AccountCoins>;
+}
+
+/** An account's coins as this device knows them: the balance the server last sent, and the changes made here since. */
+export interface AccountCoins extends CoinBalance {
+  /** Changes the server hasn't confirmed yet, oldest first; each counts once however often it is sent. */
+  pending: CoinOp[];
+  /** Gifts shown here that the server hasn't heard about yet. */
+  seen: number[];
 }
 
 const KEY = 'matchday.save.v2';
@@ -43,19 +56,21 @@ const DEFAULTS: SaveData = {
   best: {},
   bestTime: {},
   coins: 0,
-  boosters: { card: 3, sub: 3, moves: 2 },
+  boosters: { card: 3, sub: 3, kick: 2, moves: 2 },
   muted: false,
   account: null,
   remote: {},
   lineups: {},
   season: null,
+  wallets: {},
 };
 
 function load(): SaveData {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const data = JSON.parse(raw) as Partial<SaveData>;
+      const data = JSON.parse(raw) as Partial<SaveData> & { takenGifts?: unknown };
+      delete data.takenGifts; // gifts as the game picked them up on 2026-12-13, before coins followed the account
       return { ...structuredClone(DEFAULTS), ...data, boosters: { ...DEFAULTS.boosters, ...data.boosters } };
     }
     const old = localStorage.getItem(OLD_KEY);
@@ -131,14 +146,86 @@ api.setToken(save.account?.token ?? null);
 
 export const signedIn = (): boolean => !!save.account;
 
+// ---------------------------------------------------------------- coins
+
+const coinListeners = new Set<() => void>();
+
+/** Calls `fn` whenever the coins change (for a screen showing them); returns the way to stop. */
+export function onCoinsChanged(fn: () => void): () => void {
+  coinListeners.add(fn);
+  return () => {
+    coinListeners.delete(fn);
+  };
+}
+
+export function coinsChanged(): void {
+  for (const fn of coinListeners) fn();
+}
+
+function keepInRange(n: number): number {
+  return Math.min(MAX_TARKIB_COINS, Math.max(0, Math.floor(n) || 0));
+}
+
+/** An account's coins on this device (a fresh one for an account not seen here before). */
+export function walletOf(userId: number): AccountCoins {
+  return (save.wallets[userId] ??= { coins: 0, revision: 0, pending: [], seen: [] });
+}
+
+/** The player's coins: a guest's, or a signed-in player's: their account's, with the changes made here not sent yet. */
+export function coins(): number {
+  if (!save.account) return keepInRange(save.coins);
+  const w = save.wallets[save.account.user.id];
+  return w ? keepInRange(w.pending.reduce((sum, op) => sum + op.delta, w.coins)) : 0;
+}
+
+/** Takes an account's balance from the server, unless this device has already heard a newer one. */
+export function takeBalance(userId: number, balance: CoinBalance): void {
+  const w = walletOf(userId);
+  if (balance.revision < w.revision) return;
+  w.coins = balance.coins;
+  w.revision = balance.revision;
+}
+
+/** An id for a change, unique enough that no two devices ever make the same one. */
+function newOpId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function addOp(op: Omit<CoinOp, 'id'>): void {
+  if (save.account) walletOf(save.account.user.id).pending.push({ id: newOpId(), ...op });
+}
+
+/** A guest's coins go into the account they sign in to (the server adds them once). Returns whether there were any. */
+function moveGuestCoins(): boolean {
+  const n = keepInRange(save.coins);
+  if (!save.account || n === 0) return false;
+  addOp({ kind: 'import', delta: n });
+  save.coins = 0;
+  return true;
+}
+
+/** Pays for something: the caller has checked there are enough (coins()). */
+export function spendCoins(n: number, ref: string): void {
+  if (save.account) addOp({ kind: 'spend', delta: -n, ref });
+  else save.coins = keepInRange(save.coins - n);
+  persist();
+  coinsChanged();
+}
+
+// Coins a player had on this device while signed in, before they followed the account, go into it now.
+if (moveGuestCoins()) persist();
+
 export function setAccount(account: Account | null): void {
   save.account = account;
   save.remote = {};
   api.setToken(account?.token ?? null);
   // Accounts made in Road Atlas have no club yet: keep the one picked on this device.
   if (account) save.team = account.user.teamId ?? save.team;
+  moveGuestCoins();
   persist();
   writeSession(account);
+  coinsChanged();
 }
 
 /** New details for the signed-in player (e.g. after picking a club), shared with the other games. */
@@ -182,16 +269,18 @@ export function bestOn(levelId: number): number {
   return save.account ? (save.remote[levelId]?.bestScore ?? 0) : (save.best[levelId] ?? 0);
 }
 
-function fastestOn(levelId: number): number | undefined {
-  const t = save.account ? save.remote[levelId]?.bestSeconds : save.bestTime[levelId];
-  return t ?? undefined;
+/**
+ * Whether the player may start the level at `index` in a season: the first, one after a level they've won, and
+ * any they've won already (so a level added in the middle of a season doesn't lock the ones after it).
+ */
+export function isUnlocked(levels: readonly LevelDef[], index: number): boolean {
+  return index === 0 || isWon(levels[index]?.id ?? -1) || isWon(levels[index - 1]?.id ?? -1);
 }
 
-/** Levels of a season the player may start: the first, and each one after a level they've won. */
-export function unlockedIn(levels: LevelDef[]): number {
-  let n = 1;
-  while (n < levels.length && isWon(levels[n - 1].id)) n++;
-  return n;
+/** The level a player would play next in a season: the first one they may start and haven't won (or the last). */
+export function nextIn(levels: readonly LevelDef[]): number {
+  const i = levels.findIndex((l, k) => !isWon(l.id) && isUnlocked(levels, k));
+  return i >= 0 ? i : levels.length - 1;
 }
 
 export interface LevelReward {
@@ -203,16 +292,19 @@ export interface LevelReward {
 }
 
 /**
- * The times a win on this level is measured against. Offline, the record is the level's estimate or this
- * player's own fastest win, whichever is quicker; online the server sends everyone's real times.
+ * Records a win and hands out rewards: coins for every win, a booster gift for a first win. A guest's coins are added
+ * here. A signed-in player's go into their account: `verified` is what the server answered about the run (it added
+ * them itself), and when it didn't hear about the run, the game sends them as a change named `ref` (the run or level).
  */
-export function speedTimesFor(level: LevelDef): SpeedTimes {
-  const own = fastestOn(level.id);
-  return own !== undefined && own < level.times.record ? { ...level.times, record: own } : level.times;
-}
-
-/** Records a win and hands out rewards: coins for every win, a booster gift for a first win. */
-export function recordWin(levelId: number, total: number, stars: number, seconds: number, giftRoll: number): LevelReward {
+export function recordWin(
+  levelId: number,
+  total: number,
+  stars: number,
+  seconds: number,
+  giftRoll: number,
+  verified: RunFinishResponse | null = null,
+  ref = `level:${levelId}`,
+): LevelReward {
   const firstWin = !isWon(levelId);
   const newBest = total > bestOn(levelId);
   save.stars[levelId] = Math.max(save.stars[levelId] ?? 0, stars);
@@ -227,12 +319,17 @@ export function recordWin(levelId: number, total: number, stars: number, seconds
       bestSeconds: Math.min(p?.bestSeconds ?? Infinity, Math.round(seconds * 100) / 100),
     };
   }
-  const coins = 10 * stars + (firstWin ? 25 : 0);
-  save.coins += coins;
-  const gifts: BoosterId[] = ['card', 'sub', 'moves'];
-  const gift = firstWin ? gifts[Math.floor(giftRoll * gifts.length) % gifts.length] : null;
+  let coins = winCoins(stars, firstWin);
+  if (!save.account) save.coins = keepInRange(save.coins + coins);
+  else if (!verified) addOp({ kind: 'win', delta: coins, ref });
+  else {
+    coins = verified.coins?.earned ?? 0;
+    if (verified.coins) takeBalance(save.account.user.id, verified.coins);
+  }
+  const gift = firstWin ? BOOSTER_IDS[Math.floor(giftRoll * BOOSTER_IDS.length) % BOOSTER_IDS.length] : null;
   if (gift) save.boosters[gift]++;
   persist();
+  coinsChanged();
   return { stars, newBest, firstWin, coins, gift };
 }
 

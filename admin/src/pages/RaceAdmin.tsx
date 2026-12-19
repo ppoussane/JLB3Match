@@ -17,7 +17,7 @@ export function RaceAdmin() {
   const [tab, setTab] = useState<Tab>('levels');
   return (
     <>
-      <PageHeader title="Road Atlas" />
+      <PageHeader title="Jaddeh" />
       <div className="toolbar">
         <div className="tabs" role="tablist">
           {(['levels', 'coins'] as const).map((t) => (

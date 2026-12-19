@@ -3,7 +3,7 @@
  * when the run started, and scores it itself. Pure functions; the routes do the database work.
  */
 import { type RunScore, replay, scoreRun } from '@game/core/replay';
-import type { HistoryEntry, LevelDef, SpeedTimes } from '@game/core/types';
+import type { HistoryEntry, LevelDef } from '@game/core/types';
 
 /** Fastest believable thinking time per swap. */
 export const MIN_SECONDS_PER_SWAP = 0.2;
@@ -35,12 +35,11 @@ export function verifyRun(args: {
   history: readonly HistoryEntry[];
   claimedSeconds: number;
   wallSeconds: number;
-  times: SpeedTimes;
 }): Verdict {
   const { game, ok } = replay(args.level, args.seed, args.history);
   if (!ok) return { ok: false, reason: 'replay_mismatch' };
   const seconds = plausibleSeconds(args.claimedSeconds, countSwaps(args.history), args.wallSeconds);
-  const score = scoreRun(game, seconds, args.times);
+  const score = scoreRun(game);
   return { ok: true, won: score.won, score, seconds };
 }
 

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { crestKey, ensureStadiumTexture, ensureTeamTextures } from '../art/textures';
 import { FONT_BODY, GAME_W, textStyle } from '../config';
 import type { LeaderboardKind, LeaderboardResponse, LeaderboardRow } from '../content/types';
+import { num, t } from '../i18n';
 import { api } from '../state/api';
 import { content, homeStadium, teamById } from '../state/content';
 import { save } from '../state/save';
@@ -36,28 +37,28 @@ export class LeaderboardScene extends Phaser.Scene {
 
     new Button(this, 92, 84 + L.top, { texture: 'rbtn', icon: 'ic-home', iconScale: 0.8, onClick: () => goTo(this, 'Map') });
     this.add.image(GAME_W / 2, 120 + L.top, 'ic-trophy').setScale(0.75);
-    this.add.text(GAME_W / 2, 250 + L.top, (season?.name ?? 'Season').toUpperCase(), textStyle(62, '#ffcf3a')).setOrigin(0.5);
+    this.add.text(GAME_W / 2, 250 + L.top, (season ? t(season.name) : t('Season')).toUpperCase(), textStyle(62, '#ffcf3a')).setOrigin(0.5);
 
     const tabs: { kind: LeaderboardKind; label: string; x: number }[] = [
-      { kind: 'players', label: 'PLAYERS', x: GAME_W / 2 - 200 },
-      { kind: 'teams', label: 'CLUBS', x: GAME_W / 2 + 200 },
+      { kind: 'players', label: t('PLAYERS'), x: GAME_W / 2 - 200 },
+      { kind: 'teams', label: t('CLUBS'), x: GAME_W / 2 + 200 },
     ];
-    for (const t of tabs) {
-      const on = t.kind === this.kind;
-      new Button(this, t.x, 370 + L.top, {
+    for (const tab of tabs) {
+      const on = tab.kind === this.kind;
+      new Button(this, tab.x, 370 + L.top, {
         texture: on ? 'btn-gold' : 'btn-navy',
-        label: t.label,
+        label: tab.label,
         fontSize: 46,
         width: 360,
         onClick: () => {
-          if (!on) goTo(this, 'Leaderboard', { seasonId: this.seasonId, kind: t.kind });
+          if (!on) goTo(this, 'Leaderboard', { seasonId: this.seasonId, kind: tab.kind });
         },
       });
     }
 
     const top = 470 + L.mid;
     panel(this, 40, top, GAME_W - 80, ROWS * ROW_H + 40, { radius: 36 });
-    const status = this.add.text(GAME_W / 2, top + 200, 'Loading the table…', textStyle(42)).setOrigin(0.5);
+    const status = this.add.text(GAME_W / 2, top + 200, t('Loading the table…'), textStyle(42)).setOrigin(0.5);
     void api
       .leaderboard(this.seasonId, this.kind)
       .then((res) => {
@@ -65,7 +66,7 @@ export class LeaderboardScene extends Phaser.Scene {
         if (this.scene.isActive()) this.drawTable(res, top + 20, L.bottom);
       })
       .catch(() => {
-        status.setText("Can't reach the server right now.\nThe tables need it: try again soon!").setAlign('center');
+        status.setText(t("Can't reach the server right now.\nThe tables need it: try again soon!")).setAlign('center');
       });
   }
 
@@ -73,7 +74,7 @@ export class LeaderboardScene extends Phaser.Scene {
     const teams = this.kind === 'teams';
     if (res.rows.length === 0) {
       this.add
-        .text(GAME_W / 2, top + 200, teams ? 'No club has scored yet.\nWin a level to put yours on top!' : 'Nobody has scored yet.\nWin a level to be first!', {
+        .text(GAME_W / 2, top + 200, teams ? t('No club has scored yet.\nWin a level to put yours on top!') : t('Nobody has scored yet.\nWin a level to be first!'), {
           ...textStyle(42, '#ffffff', { font: FONT_BODY, strokeThickness: 0, shadow: false }),
           align: 'center',
         })
@@ -89,7 +90,7 @@ export class LeaderboardScene extends Phaser.Scene {
     } else if (!save.account) {
       new Button(this, GAME_W / 2, Math.min(y + 40, 1760 + bottom), {
         texture: 'btn-green',
-        label: 'SIGN UP TO PLAY',
+        label: t('SIGN UP TO PLAY'),
         fontSize: 50,
         width: 640,
         onClick: () => goTo(this, 'Account', { back: 'Map' }),
@@ -106,12 +107,12 @@ export class LeaderboardScene extends Phaser.Scene {
     }
     const medal = MEDALS[r.rank - 1];
     if (medal) this.add.circle(118, y, 32, Phaser.Display.Color.HexStringToColor(medal).color).setStrokeStyle(4, 0xffffff, 0.6);
-    this.add.text(118, y, String(r.rank), textStyle(r.rank >= 100 ? 30 : 40, medal ? '#16264d' : '#ffffff', { strokeThickness: medal ? 0 : 5 })).setOrigin(0.5);
+    this.add.text(118, y, num(r.rank, { useGrouping: false }), textStyle(r.rank >= 100 ? 30 : 40, medal ? '#16264d' : '#ffffff', { strokeThickness: medal ? 0 : 5 })).setOrigin(0.5);
     const team = teamById(r.teamId);
     ensureTeamTextures(this, team);
     this.add.image(205, y, crestKey(team)).setScale(0.36);
     this.add.text(260, y - (teams ? 14 : 0), r.name, textStyle(40, highlight ? '#ffe066' : '#ffffff', { font: FONT_BODY, strokeThickness: 5 })).setOrigin(0, 0.5);
-    if (teams) this.add.text(260, y + 24, `${r.fans ?? 0} fans`, textStyle(26, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0, 0.5);
-    this.add.text(GAME_W - 80, y, r.points.toLocaleString('en-US'), textStyle(42, '#ffe066')).setOrigin(1, 0.5);
+    if (teams) this.add.text(260, y + 24, t(r.fans === 1 ? '{n} fan' : '{n} fans', { n: r.fans ?? 0 }), textStyle(26, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false })).setOrigin(0, 0.5);
+    this.add.text(GAME_W - 80, y, num(r.points), textStyle(42, '#ffe066')).setOrigin(1, 0.5);
   }
 }

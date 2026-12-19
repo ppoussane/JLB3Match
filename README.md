@@ -1,25 +1,27 @@
 # Games
 
-A series of casual games on one platform: one account for every game, saved progress, and leaderboards. So far **Matchday** (a football match-3) and **Road Atlas** (a hill-climb style racer), served together by one server.
+A series of casual games on one platform: one account for every game, saved progress, and leaderboards. So far **Tarkib** (ترکیب, a football match-3) and **Jaddeh** (جاده, "road": a hill-climb style racer), served together by one server at [charehco.ir](https://charehco.ir). Their code names, still used inside the code, are Matchday and Road Atlas.
 
 The stack is TypeScript everywhere: [Phaser 4](https://phaser.io) for the games, a Node.js game server on MySQL 8.4 with an admin panel in React, and Capacitor later to ship Android/iOS apps.
 
 | Folder | What it is |
 |---|---|
-| `games/match3` | **Matchday**, the football match-3 (Phaser), at `/` |
-| `games/race` | **Road Atlas**, the hill-climb racer (Phaser and React), at `/race/`. Details in [games/race/README.md](games/race/README.md) |
-| `server` | The game server: accounts for every game, Matchday's content, verified scores and season tables, Road Atlas's cloud saves and leaderboards, the admin API (Express + MySQL) |
-| `admin` | The admin panel at `/admin/`: levels, seasons, teams, players, stadiums, users (React) |
+| `games/match3` | **Tarkib** (code name Matchday), the football match-3 (Phaser), at `/tarkib/` |
+| `games/race` | **Jaddeh** (code name Road Atlas), the hill-climb racer (Phaser and React), at `/jaddeh/`. Details in [games/race/README.md](games/race/README.md) |
+| `server` | The game server: accounts for every game, Tarkib's content, verified scores and season tables, Jaddeh's cloud saves and leaderboards, the admin API (Express + MySQL) |
+| `admin` | The admin panel at `/admin/` (or `/aadmin`): levels, seasons, teams, players, stadiums, users (React) |
+
+The site's home page (charehco.ir/, in English at /en/) has its own repository, `charehgames` (`~/charehgames` on this computer): plain HTML that nginx serves, passing the games' addresses on to this server.
 
 ## Repositories
 
-This repository is [JLB3Match](https://github.com/ppoussane/JLB3Match): Matchday, the server, the admin panel and the deploy scripts. Road Atlas has its own, [Atlas](https://github.com/ppoussane/Atlas), included here at `games/race` as a git submodule. Clone both at once:
+This repository is [JLB3Match](https://github.com/ppoussane/JLB3Match): Tarkib, the server, the admin panel and the deploy scripts. Jaddeh has its own, [Atlas](https://github.com/ppoussane/Atlas), included here at `games/race` as a git submodule. Clone both at once:
 
 ```bash
 git clone --recurse-submodules git@github.com:ppoussane/JLB3Match.git
 ```
 
-A change to Road Atlas is committed and pushed inside `games/race` (to Atlas) first, then here, where `git add games/race` records which Atlas version this repository uses. `git pull --recurse-submodules` brings both up to date.
+A change to Jaddeh is committed and pushed inside `games/race` (to Atlas) first, then here, where `git add games/race` records which Atlas version this repository uses. `git pull --recurse-submodules` brings both up to date.
 
 ## Running it
 
@@ -28,9 +30,9 @@ npm install
 npm run dev
 ```
 
-Matchday opens at http://localhost:5180. Without a server it plays offline with the built-in seasons and saves progress on the device. Vite also prints a Network URL you can open on your phone.
+Tarkib opens at http://localhost:5180. Without a server it plays offline with the built-in seasons and saves progress on the device. Vite also prints a Network URL you can open on your phone.
 
-Road Atlas: `npm run dev:race`, then open http://localhost:5199. Without a server it plays as a guest and saves on the device.
+Jaddeh: `npm run dev:race`, then open http://localhost:5199. Without a server it plays as a guest and saves on the device.
 
 With the server (needs MySQL 8.4 and a `.env`: copy `.env.example`, see [DEPLOY.md](DEPLOY.md)):
 
@@ -39,27 +41,27 @@ npm run dev:server   # the server on :3000; the games' dev servers pass /api to 
 npm run dev:admin    # the admin panel on http://localhost:5181/admin/
 ```
 
-No MySQL on this computer? `npm run dev:memory` runs the same server with accounts, Road Atlas data and admin sign-in kept in memory (gone when it stops; Matchday's levels and the admin panel's pages need MySQL).
+No MySQL on this computer? `npm run dev:memory` runs the same server with accounts, Jaddeh data and admin sign-in kept in memory (gone when it stops; Tarkib's levels and the admin panel's pages need MySQL).
 
-Or the production build, all on one port (Matchday at `/`, Road Atlas at `/race/`, admin at `/admin/`, API at `/api`):
+Or the production build, all on one port (Tarkib at `/tarkib/`, Jaddeh at `/jaddeh/`, admin at `/admin/`, API at `/api`; `/` opens Tarkib, and Jaddeh's old address `/race/` leads to `/jaddeh/`):
 
 ```bash
 npm run build
 npm start
 ```
 
-Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's save rules), and `npm run typecheck` checks every workspace. To put it on a host and install it on Android phones, follow [DEPLOY.md](DEPLOY.md): Docker Compose runs the app and MySQL with one command, with HTTPS through Caddy, and Chrome on Android then installs the game as an app.
+Other commands: `npm test` runs every test (engine, server, admin, Jaddeh's save rules), and `npm run typecheck` checks every workspace. To put it on a host and install it on Android phones, follow [DEPLOY.md](DEPLOY.md): Docker Compose runs the app and MySQL with one command, with HTTPS through Caddy, and Chrome on Android then installs the game as an app.
 
 ## One account for every game
 
-- **Sign up in either game.** Matchday asks for a club at sign-up. Road Atlas doesn't: its accounts pick a club the first time they play Matchday.
-- **Sign in with a code.** Besides a username and password, an account can sign in, or be made, with a one-time code sent by email or SMS (`POST /api/auth/code`, then `/api/auth/verify`). Codes go out through SMTP and the SMS vendor set in `.env` (see `.env.example`; the vendor is chosen later); until then the server writes them to its log. So far Road Atlas's sign-in offers the codes; Matchday still shows the username and password form.
-- **Signed in once, signed in everywhere.** Both games are on the same site, so they share the sign-in: signing in or out in one does the same in the other (the key `games.session` in the browser's storage). A player who signed in to Matchday before this existed is signed in to Road Atlas automatically.
-- **Road Atlas progress follows the account.** Coins, cars, upgrades and unlocked levels are saved on the device and sent to the server a moment later (or when the connection is back). If two devices both changed something, both are kept: every car, level and upgrade bought on either, and each device's coins earned minus spent. A guest's progress joins the account on signing in, and the device then starts a new guest game when signing out.
-- **Road Atlas leaderboards** count runs driven while signed in. The server times each run from its start lights, and refuses a distance the car couldn't have driven in that time.
-- **Road Atlas players' levels and coins.** Players make levels, sell them for coins (the maker gets half) and rate them; buying coins goes through Cafe Bazaar or Myket in the Android app. The server counts these coins itself, so the save it sends back is the one to keep.
+- **Sign up in either game.** Tarkib asks for a club at sign-up. Jaddeh doesn't: its accounts pick a club the first time they play Tarkib.
+- **Sign in with an email and a password, or with Google.** Accounts are made with an email address, a username and a password (`POST /api/auth/register`), and signed in to with the email (or, for accounts made before emails, the username) and the password (`POST /api/auth/login`). Nothing checks the address yet, and a forgotten password can't be reset yet: both wait for an email provider. Google (`POST /api/auth/google`: the games open Google's popup, and the server exchanges its code with Google) needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; without them the games don't show it. It doesn't join an account made with a password, whose address nobody has checked. Codes texted to an Iranian mobile number (`POST /api/auth/code`, then `/api/auth/verify`) are off, and hidden in the games, until `SMS_SIGN_IN=1`; they go out through the SMS vendor set in `.env` (see `.env.example`; the vendor is chosen later), and until then the server writes them to its log.
+- **Signed in once, signed in everywhere.** Both games are on the same site, so they share the sign-in: signing in or out in one does the same in the other (the key `games.session` in the browser's storage). A player who signed in to Tarkib before this existed is signed in to Jaddeh automatically.
+- **Jaddeh progress follows the account.** Coins, cars, upgrades and unlocked levels are saved on the device and sent to the server a moment later (or when the connection is back). If two devices both changed something, both are kept: every car, level and upgrade bought on either, and each device's coins earned minus spent. A guest's progress joins the account on signing in, and the device then starts a new guest game when signing out.
+- **Jaddeh leaderboards** count runs driven while signed in. The server times each run from its start lights, and refuses a distance the car couldn't have driven in that time.
+- **Jaddeh players' levels and coins.** Players make levels, sell them for coins (the maker gets half) and rate them; buying coins goes through Cafe Bazaar or Myket in the Android app. The server counts these coins itself, so the save it sends back is the one to keep.
 
-## Matchday: what's in it
+## Tarkib: what's in it
 
 - **Clubs and squads.** Pick one of the clubs. Each tile shows just the head of one of its players (cartoon, or their picture once uploaded) on the tile type's own strong colour and frame shape. There are no shirts on the tiles, so nothing competes with the colours: red, blue, green, yellow, purple and orange, each in its own shape. Before every level you pick which squad players are on the pitch.
 - **Uploaded player pictures.** The tile's colour shows behind the player. Best is a PNG (or WebP) with a transparent background: the game finds the head in it, even in a half-length picture, and puts it on the colour with an outline. A plain background (a screen snip from a web page, a studio wall, the grey squares of a fake "transparent" PNG) is taken out by itself. A photo with a busy background is shown smaller, with the colour round it.
@@ -81,7 +83,7 @@ Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's 
 
   A slower win loses nothing, and the game doesn't mention it. While you play, the clock's colour shows the best reward still within reach. Stars are based on the total. The times start as estimates from simulated players; once a level has 20 verified wins, the server uses real players' times.
 - **Fair scores.** When you're signed in, the server picks the board (the seed) and replays your moves when you finish, so the score in the tables is the one it counted itself.
-- **Accounts.** Sign up with a username and password to compete. Guests can play everything offline.
+- **Accounts.** Sign up with a username and a password to compete; a mobile number is optional, for getting a new password from the admins if you forget yours. Guests can play everything offline.
 - **Boosters:** Red Card (remove a piece, or hit a stone or the bus), Substitution (swap any two neighbours), Extra Moves (+5 moves). Using a booster doesn't cost a move. Every win earns coins, and a first win also gives a booster.
 - **Fits the phone's shape:** the game is always 1080 units wide and grows taller to match the screen, from 9:16 up to about 9:21. The top bar and booster buttons stay clear of the camera notch and home indicator, and move apart to make room for a tall board.
 
@@ -90,11 +92,12 @@ Other commands: `npm test` runs every test (engine, server, admin, Road Atlas's 
 Sign in at `/admin/` with the first admin from `.env` (add more admins and change passwords there).
 
 - **Seasons and levels:** create, order and publish seasons, set where each is played (home stadium or a list of stadiums in order), its pitch colour and its competition dates. Add, duplicate, order and publish levels. Only published levels in published seasons reach the game.
+- **Random levels:** one at a time ("New level"), or a whole season's at once ("Random levels": how many, the difficulty rising through the season or the same for all, the board size). Each is drawn from the shapes, obstacles and goals, then played by simulated players to set its moves for its difficulty. A level gets a name from a fixed list for its main goal (`RANDOM_NAMES` in `games/match3/src/content/generate.ts`, each with its Persian in `i18n/fa.ts`), one no other level of its season has while there are names left.
 - **Level editor:** pick a board size, paint the board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
 - **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded pictures, previewed as the game draws them.
 - **Stadiums:** name, city, capacity, colours, sky and an optional photo, with a live preview.
 - **Users and tables:** find players (by username, email or phone), ban or unban them, and see each season's tables. The dashboard shows plays and win rates per level.
-- **Road Atlas:** players' levels (search, filter by status, remove a level or put it back) and the coins bought through Cafe Bazaar and Myket, with totals per store.
+- **Jaddeh:** players' levels (search, filter by status, remove a level or put it back) and the coins bought through Cafe Bazaar and Myket, with totals per store.
 
 ## Code map
 
@@ -113,13 +116,13 @@ Sign in at `/admin/` with the first admin from `.env` (add more admins and chang
 
 `games/race/src`: see [games/race/README.md](games/race/README.md). Its `net/` folder holds the account code: `types.ts` (the API contract, shared with the server), `progress.ts` (cleaning and merging saves, shared with the server, with tests), `session.ts` (the shared sign-in), `sync.ts` (cloud saves), `runs.ts` (leaderboard runs) and `api.ts`.
 
-`server/src`: `routes/public.ts` (accounts and Matchday's API), `routes/codes.ts` and `messaging.ts` (sign-in codes by email and SMS), `routes/race.ts` and `race.ts` (Road Atlas's API: saves, runs, leaderboards), `routes/race-levels.ts` and `userlevels.ts` (players' levels), `routes/race-store.ts` and `stores.ts` (coins bought through Cafe Bazaar and Myket), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run and the Title Race, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
+`server/src`: `routes/public.ts` (accounts and Tarkib's API), `routes/codes.ts` and `messaging.ts` (sign-in codes by SMS), `routes/google.ts` and `google.ts` (signing in with Google), `routes/race.ts` and `race.ts` (Jaddeh's API: saves, runs, leaderboards), `routes/race-levels.ts` and `userlevels.ts` (players' levels), `routes/race-store.ts` and `stores.ts` (coins bought through Cafe Bazaar and Myket), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run and the Title Race, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
 
 In the game's dev server, `window.__game` exposes the running level for testing in the browser console.
 
 ## Not built yet
 
-- Coins and boosters live on the device, so the server accepts boosters in a run's history as they are. They move to the server with the shop. Road Atlas is part way there: the server counts the coins of players' levels and of coins bought in the app itself, but cleans up the rest of a saved game (only real cars, levels, upgrades and paint, numbers in range) and takes its coins as they are.
-- Road Atlas: continuing a run later from where it was left, the admin panel's car editor, the Android app's billing plugin (see "Coins for money" in its README) and the SMS vendor. Matchday's sign-in form doesn't offer the email and SMS codes yet.
+- Coins and boosters live on the device, so the server accepts boosters in a run's history as they are. They move to the server with the shop. Jaddeh is part way there: the server counts the coins of players' levels and of coins bought in the app itself, but cleans up the rest of a saved game (only real cars, levels, upgrades and paint, numbers in range) and takes its coins as they are.
+- Jaddeh: continuing a run later from where it was left, the admin panel's car editor, the Android app's billing plugin (see "Coins for money" in its README) and the SMS vendor.
 - Real art and audio. The players and clubs are fictional, because real ones need licences.
 - App packaging with Capacitor

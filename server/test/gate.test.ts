@@ -57,9 +57,9 @@ describe('admin-only mode', () => {
 
   it('sends visitors to the admin sign-in, to come back afterwards', async () => {
     for (const [p, next] of [
-      ['/', '%2F'],
-      ['/race/', '%2Frace%2F'],
-      ['/race/?x=1', '%2Frace%2F%3Fx%3D1'],
+      ['/tarkib/', '%2Ftarkib%2F'],
+      ['/jaddeh/', '%2Fjaddeh%2F'],
+      ['/jaddeh/?x=1', '%2Fjaddeh%2F%3Fx%3D1'],
     ]) {
       const res = await s.get(p, page);
       expect(res.status, p).toBe(302);
@@ -68,9 +68,21 @@ describe('admin-only mode', () => {
     }
   });
 
+  it('leads old addresses to the new ones first', async () => {
+    for (const [p, status, to] of [
+      ['/race/?x=1', 301, '/jaddeh/?x=1'],
+      ['/aadmin', 301, '/admin/'],
+      ['/', 302, '/tarkib/'],
+    ] as const) {
+      const res = await s.get(p, page);
+      expect(res.status, p).toBe(status);
+      expect(res.headers.get('location'), p).toBe(to);
+    }
+  });
+
   it("refuses the games' files and API without the cookie", async () => {
-    expect((await s.get('/assets/app-abc123.js')).status).toBe(401);
-    expect((await s.get('/race/assets/app-abc123.js')).status).toBe(401);
+    expect((await s.get('/tarkib/assets/app-abc123.js')).status).toBe(401);
+    expect((await s.get('/jaddeh/assets/app-abc123.js')).status).toBe(401);
     const api = await s.get('/api/race/leaderboard/alps');
     expect(api.status).toBe(401);
     expect(((await api.json()) as { error: string }).error).toBe('admin_only');
@@ -84,16 +96,18 @@ describe('admin-only mode', () => {
   });
 
   it("lets phones fetch what installing a game needs (Chrome sends no cookies for it), and nothing else", async () => {
-    for (const p of ['/manifest.webmanifest', '/sw.js', '/icons/icon-192.png', '/race/manifest.webmanifest', '/race/sw.js', '/race/icons/icon-192.png']) {
+    for (const p of ['/tarkib/manifest.webmanifest', '/tarkib/sw.js', '/tarkib/icons/icon-192.png', '/jaddeh/manifest.webmanifest', '/jaddeh/sw.js', '/jaddeh/icons/icon-192.png']) {
       expect((await s.get(p)).status, p).toBe(200);
     }
-    for (const p of ['/race/index.html', '/icons/../index.html', '/race/icons/sub/x.png', '/race/assets/app-abc123.js']) {
+    for (const p of ['/jaddeh/index.html', '/tarkib/icons/../index.html', '/jaddeh/icons/sub/x.png', '/jaddeh/assets/app-abc123.js', '/manifest.webmanifest', '/sw.js']) {
       expect((await s.get(p)).status, p).toBe(401);
     }
   });
 
   it('ignores a cookie that is not a session', async () => {
-    expect((await s.get('/', { ...page, cookie: 'games_admin=made-up' })).status).toBe(302);
+    const res = await s.get('/tarkib/', { ...page, cookie: 'games_admin=made-up' });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('/admin/?next=%2Ftarkib%2F');
   });
 
   it('opens everything to a signed-in admin, until they sign out', async () => {
@@ -107,9 +121,9 @@ describe('admin-only mode', () => {
     expect(set).not.toMatch(/Secure/i); // plain HTTP here; HTTPS gets Secure
     const cookie = set.split(';')[0];
 
-    expect((await s.get('/', { ...page, cookie })).status).toBe(200);
-    expect(await (await s.get('/race/', { ...page, cookie })).text()).toContain('RACE_DIR');
-    expect((await s.get('/race/assets/app-abc123.js', { cookie })).status).toBe(200);
+    expect(await (await s.get('/tarkib/', { ...page, cookie })).text()).toContain('GAME_DIR');
+    expect(await (await s.get('/jaddeh/', { ...page, cookie })).text()).toContain('RACE_DIR');
+    expect((await s.get('/jaddeh/assets/app-abc123.js', { cookie })).status).toBe(200);
     expect((await s.get('/api/race/leaderboard/alps', { cookie })).status).toBe(200);
     // While the games are being tested, the admin's wallet gets topped up (routes/race.ts).
     expect(await (await s.get('/api/race/perks', { cookie })).json()).toEqual({ testCoins: 10_000_000 });
@@ -118,7 +132,7 @@ describe('admin-only mode', () => {
 
     const out = await s.post('/api/admin/logout', {}, { authorization: `Bearer ${token}` });
     expect(gamesCookie(out)).toMatch(/^games_admin=;/);
-    expect((await s.get('/', { ...page, cookie })).status).toBe(302); // the session is gone
+    expect((await s.get('/tarkib/', { ...page, cookie })).status).toBe(302); // the session is gone
   });
 });
 
@@ -126,7 +140,7 @@ describe('without admin-only mode', () => {
   it('serves the games to everyone and sets no cookie', async () => {
     const s = await start({});
     try {
-      expect((await s.get('/', page)).status).toBe(200);
+      expect((await s.get('/tarkib/', page)).status).toBe(200);
       const res = await s.post('/api/admin/login', ADMIN);
       expect(res.status).toBe(200);
       expect(res.headers.getSetCookie()).toEqual([]);

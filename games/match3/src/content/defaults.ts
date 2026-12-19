@@ -5,6 +5,7 @@
  * After that, the admin panel is where content is edited.
  */
 import { Rng } from '../core/rng';
+import { withBonusLevels } from './bonus-levels';
 import { SEASON_1_LEVELS, SEASON_2_LEVELS, SEASON_3_LEVELS, SEASON_4_LEVELS } from './default-levels';
 import { type Beard, type Content, type HairStyle, type Mouth, PITCH_COLORS, type PlayerDef, type PlayerFace, type Position, type SeasonDef, type StadiumDef, type TeamDef } from './types';
 
@@ -122,18 +123,21 @@ export const DEFAULT_STADIUMS: StadiumDef[] = [
   stadium(12, 'Mountain Ground', 'Highcliff', 15000, 'day', '#7c3aed', '#f8fafc', '#2f9e52'),
 ];
 
-/** Each season has its own shade of pitch green (PITCH_COLORS, in order). */
-export const DEFAULT_SEASONS: SeasonDef[] = [
+/**
+ * Each season has its own shade of pitch green (PITCH_COLORS, in order). Each also has four random bonus levels
+ * spread through it (bonus-levels.ts), one of each difficulty.
+ */
+export const DEFAULT_SEASONS: SeasonDef[] = (<SeasonDef[]>[
   { id: 1, name: 'Home Season', venue: 'home', stadiums: [], pitch: PITCH_COLORS[0], startsAt: null, endsAt: null, levels: SEASON_1_LEVELS },
   { id: 2, name: 'Away Days', venue: 'list', stadiums: [9, 10, 11, 12], pitch: PITCH_COLORS[1], startsAt: null, endsAt: null, levels: SEASON_2_LEVELS },
   // Away at other clubs' grounds, the semi-final at Mountain Ground and the final at the National Stadium.
   { id: 3, name: 'Cup Run', venue: 'list', stadiums: [3, 6, 1, 8, 4, 7, 2, 5, 12, 9], pitch: PITCH_COLORS[2], startsAt: null, endsAt: null, levels: SEASON_3_LEVELS },
   // Tall 8 x 11 boards, with the title decided at the National Stadium.
   { id: 4, name: 'Title Race', venue: 'list', stadiums: [10, 2, 5, 11, 7, 4, 12, 1, 8, 9], pitch: PITCH_COLORS[3], startsAt: null, endsAt: null, levels: SEASON_4_LEVELS },
-];
+]).map((s) => withBonusLevels(s));
 
 export const DEFAULT_CONTENT: Content = {
-  version: 'builtin-3',
+  version: 'builtin-4',
   teams: DEFAULT_TEAMS,
   stadiums: DEFAULT_STADIUMS,
   seasons: DEFAULT_SEASONS,

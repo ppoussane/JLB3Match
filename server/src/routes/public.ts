@@ -1,5 +1,6 @@
 /** The game's API: content, accounts, verified runs and season tables (see the contract in @game/content/types). */
 import { Router } from 'express';
+import { winCoins } from '@game/content/coins';
 import type {
   AuthResponse,
   LevelProgress,
@@ -10,24 +11,31 @@ import type {
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { Deps } from '../app';
 import { createSession, deleteSession, userAuth, userInfo } from '../auth';
+import { normalizeEmail } from '../contact';
 import { HttpError, invalid, isDuplicateKey } from '../errors';
 import { parseKind, parseLimit, playerStanding, seasonLeaderboard } from '../leaderboard';
 import { json, toLevel } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { inWindow, mergeBest, verifyRun } from '../runs';
 import { bearerToken, fakeVerify, hashPassword, newSeed, verifyPassword } from '../security';
-import { int, obj, parseFinish, parseLogin, parseRegister, routeId } from '../validate';
+import { creditTarkibCoins, parseCoinsSync, syncTarkibCoins } from '../tarkib-coins';
+import { int, obj, parseFinish, parseRegister, parseSignIn, routeId, signupGame } from '../validate';
 
 export const limits = {
   register: new RateLimiter(10, 60 * 60 * 1000),
   login: new RateLimiter(20, 10 * 60 * 1000),
   runs: new RateLimiter(120, 60 * 1000),
+  coins: new RateLimiter(60, 60 * 1000),
 };
+
+const usernameTaken = () => new HttpError(409, 'username_taken', 'That username is taken. Try another one.');
 
 interface UserRow {
   id: number;
   username: string;
   password_hash: string;
+  /** Set while the password is one an admin set (after a forgotten-password request). */
+  password_reset_at: Date | null;
   team_id: number | null;
   banned: number;
   created_at: Date;
@@ -76,22 +84,30 @@ export function publicRoutes(deps: Deps): Router {
     res.json(c);
   });
 
+  /**
+   * A new account with a username and a password, and a mobile number if the player gives one (for getting back in
+   * once the server can send texts; nothing checks it yet, and another account may have it too).
+   */
   r.post('/auth/register', rateLimit(limits.register, byIp('register')), async (req, res) => {
     const body = parseRegister(req.body);
     if (body.teamId !== null) await checkTeam(body.teamId);
+    if (await db.one('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = ?', [body.username])) throw usernameTaken();
     const hash = await hashPassword(body.password);
     const t = now();
     let id: number;
     try {
-      ({ insertId: id } = await db.run('INSERT INTO users (username, password_hash, team_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)', [
+      ({ insertId: id } = await db.run('INSERT INTO users (username, password_hash, phone, team_id, signup_game, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
         body.username,
         hash,
+        body.phone,
         body.teamId,
+        signupGame(obj(req.body), req.get('referer')),
         t,
         t,
       ]));
     } catch (e) {
-      if (isDuplicateKey(e)) throw new HttpError(409, 'username_taken', 'That username is taken. Try another one.');
+      // Someone took the name a moment ago.
+      if (isDuplicateKey(e)) throw usernameTaken();
       if ((e as { errno?: number }).errno === 1452) throw invalid('Pick one of the clubs in the game.');
       throw e;
     }
@@ -100,16 +116,28 @@ export function publicRoutes(deps: Deps): Router {
     res.status(201).json(out);
   });
 
+  /**
+   * Signing in with a username and a password. An account made with an email address (on 2026-12-09 and 10) may use
+   * that instead of its username: usernames have no @.
+   */
   r.post('/auth/login', rateLimit(limits.login, byIp('login')), async (req, res) => {
-    const body = parseLogin(req.body);
-    const user = await db.one<UserRow>('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = ?', [body.username]);
-    const ok = user ? await verifyPassword(body.password, user.password_hash) : await fakeVerify(body.password);
+    const body = parseSignIn(req.body);
+    let user: UserRow | undefined;
+    if (body.login.includes('@')) {
+      const email = normalizeEmail(body.login);
+      if (email) user = await db.one<UserRow>('SELECT id, username, password_hash, password_reset_at, team_id, banned, created_at FROM users WHERE email = ?', [email]);
+    } else {
+      user = await db.one<UserRow>('SELECT id, username, password_hash, password_reset_at, team_id, banned, created_at FROM users WHERE username = ?', [body.login]);
+    }
+    // Accounts made with a texted code or Google have no password, until an admin sets one.
+    const ok = user?.password_hash ? await verifyPassword(body.password, user.password_hash) : await fakeVerify(body.password);
     if (!user || !ok) throw new HttpError(401, 'bad_credentials', 'Wrong username or password.');
     if (user.banned) throw new HttpError(403, 'banned', 'This account has been suspended.');
     const t = now();
     const token = await createSession(db, 'user', user.id, t);
     await db.run('UPDATE users SET last_seen_at = ? WHERE id = ?', [t, user.id]);
-    const out: AuthResponse = { token, user: userInfo(user) };
+    // A password an admin set: the games ask the player to pick their own.
+    const out: AuthResponse = { token, user: userInfo(user), ...(user.password_reset_at ? { passwordReset: true } : {}) };
     res.json(out);
   });
 
@@ -141,6 +169,17 @@ export function publicRoutes(deps: Deps): Router {
     await checkTeam(teamId);
     await db.run('UPDATE users SET team_id = ? WHERE id = ?', [teamId, u.id]);
     res.json({ user: { id: u.id, username: u.username, teamId, createdAt: new Date(u.createdAt).toISOString() } });
+  });
+
+  /**
+   * The signed-in player's coins (they follow the account): the game sends its changes and the gifts it has shown, and
+   * gets the balance and the gifts it hasn't shown yet (see tarkib-coins.ts).
+   */
+  r.post('/coins', signedIn, rateLimit(limits.coins, (req) => `coins:${req.user?.id ?? req.ip}`), async (req, res) => {
+    const userId = req.user!.id;
+    const sync = parseCoinsSync(req.body);
+    const t = now();
+    res.json(await db.tx((q) => syncTarkibCoins(q, userId, sync, t)));
   });
 
   r.post('/runs', signedIn, rateLimit(limits.runs, byUser), async (req, res) => {
@@ -189,7 +228,6 @@ export function publicRoutes(deps: Deps): Router {
       history: body.history,
       claimedSeconds: body.seconds,
       wallSeconds: (t.getTime() - startedAt.getTime()) / 1000,
-      times: json<SpeedTimes>(run.times),
     });
     const history = JSON.stringify(body.history);
     if (!verdict.ok) {
@@ -214,7 +252,10 @@ export function publicRoutes(deps: Deps): Router {
       );
       let newBest = false;
       let bestScore = prev ? Number(prev.best_score) : 0;
+      let coins: RunFinishResponse['coins'] = null;
       if (won) {
+        // The win's coins go into the account: 25 more for the level's first win (a best with stars).
+        coins = await creditTarkibCoins(q, u.id, winCoins(score.stars, !prev || Number(prev.stars) === 0), 'win', `run:${runId}`, t);
         const merged = mergeBest(
           prev ? { bestScore: Number(prev.best_score), stars: Number(prev.stars), bestSeconds: prev.best_seconds === null ? null : Number(prev.best_seconds) } : null,
           { total: score.total, stars: score.stars, seconds },
@@ -270,7 +311,7 @@ export function publicRoutes(deps: Deps): Router {
         }
       }
       const standing = competing ? await playerStanding(q, run.season_id, u.id) : null;
-      return { newBest, bestScore, standing };
+      return { newBest, bestScore, standing, coins };
     });
 
     const out: RunFinishResponse = {
@@ -280,6 +321,7 @@ export function publicRoutes(deps: Deps): Router {
       newBest: result.newBest,
       bestScore: result.bestScore,
       season: result.standing ? { id: run.season_id, points: result.standing.points, rank: result.standing.rank } : null,
+      coins: result.coins,
     };
     res.json(out);
   });

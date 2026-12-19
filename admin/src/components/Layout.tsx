@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AdminInfo } from '@server/admin-api';
 import { api, auth } from '../api';
+import { passwordRequestsStore, usePasswordRequests } from '../lib/store';
 import { Link } from '../router';
 
 const NAV: { to: string; label: string; icon: string; match: string[] }[] = [
@@ -10,20 +11,25 @@ const NAV: { to: string; label: string; icon: string; match: string[] }[] = [
   { to: 'stadiums', label: 'Stadiums', icon: '⌂', match: ['stadiums'] },
   { to: 'users', label: 'Players', icon: '☺', match: ['users'] },
   { to: 'leaderboards', label: 'Leaderboards', icon: '★', match: ['leaderboards'] },
-  { to: 'race', label: 'Road Atlas', icon: '⛰', match: ['race'] },
+  { to: 'race', label: 'Jaddeh', icon: '⛰', match: ['race'] },
   { to: 'admins', label: 'Admins', icon: '⚿', match: ['admins'] },
 ];
 
-/** The games on this server (while only admins can open them, the panel's sign-in opens them too). */
+/** The games on this server. */
 const GAMES = [
-  { href: '/', label: 'Matchday' },
-  { href: '/race/', label: 'Road Atlas' },
+  { href: '/tarkib/', label: 'Tarkib' },
+  { href: '/jaddeh/', label: 'Jaddeh' },
 ];
 
 export function Layout({ path, me, children }: { path: string; me: AdminInfo; children: ReactNode }) {
   const section = path.split('/')[0];
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
+  // How many players wait for a new password, checked again on every page.
+  const requests = usePasswordRequests();
+  useEffect(() => {
+    passwordRequestsStore.refresh().catch(() => undefined);
+  }, [path]);
   const logout = async (): Promise<void> => {
     try {
       await api.post('/logout');
@@ -40,7 +46,7 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
             ★
           </span>
           <span>
-            Matchday <small>admin</small>
+            Chareh Games <small>admin</small>
           </span>
           <button type="button" className="nav-toggle" aria-label="Menu" onClick={() => setOpen(!open)}>
             ☰
@@ -53,6 +59,11 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
                 {n.icon}
               </span>
               {n.label}
+              {n.to === 'users' && !!requests?.length && (
+                <span className="nav-count" title={`${requests.length} forgotten password${requests.length === 1 ? '' : 's'} to answer`}>
+                  {requests.length}
+                </span>
+              )}
             </Link>
           ))}
           <div className="nav-heading">Play</div>

@@ -48,7 +48,10 @@ interface BestRow {
   car_id: string;
 }
 
-/** The top `limit` players on a level (who got there first goes first on a tie), and the viewer's own row. */
+/**
+ * The top `limit` players on a level (who got there first goes first on a tie), and the viewer's own row. Their
+ * challenge wins are 0 here: boardWithWins (challenges.ts) fills them in.
+ */
 export async function raceBoard(q: Queryable, levelId: string, limit: number, viewerId: number | null): Promise<RaceBoard> {
   const rows = await q.rows<BestRow>(
     `SELECT b.user_id, u.username, b.distance, b.car_id
@@ -62,7 +65,7 @@ export async function raceBoard(q: Queryable, levelId: string, limit: number, vi
   rows.forEach((r, i) => {
     const distance = Number(r.distance);
     const prev = out[i - 1];
-    out.push({ rank: prev && prev.distance === distance ? prev.rank : i + 1, userId: r.user_id, username: r.username, distance, carId: r.car_id });
+    out.push({ rank: prev && prev.distance === distance ? prev.rank : i + 1, userId: r.user_id, username: r.username, distance, carId: r.car_id, wins: 0 });
   });
 
   let me: RaceBoardRow | null = viewerId === null ? null : (out.find((r) => r.userId === viewerId) ?? null);
@@ -75,7 +78,7 @@ export async function raceBoard(q: Queryable, levelId: string, limit: number, vi
     );
     if (mine) {
       const distance = Number(mine.distance);
-      me = { rank: await raceRank(q, levelId, distance), userId: viewerId, username: mine.username, distance, carId: mine.car_id };
+      me = { rank: await raceRank(q, levelId, distance), userId: viewerId, username: mine.username, distance, carId: mine.car_id, wins: 0 };
     }
   }
   return { levelId, rows: out, me };

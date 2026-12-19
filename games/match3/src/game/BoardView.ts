@@ -4,6 +4,7 @@ import { sfx } from '../audio/sfx';
 import { BASE_CELL } from '../config';
 import { BUS_WIDTH, type Match3 } from '../core/match3';
 import type { Blast, Block, Hit, PathPoint, Pos, RemovedTile, Step, Tile } from '../core/types';
+import { num, t } from '../i18n';
 import type { BoardPlace } from '../ui/layout';
 import { delayP, tweenP } from '../ui/ui';
 import { type Effects, pieceColor } from './Effects';
@@ -46,7 +47,7 @@ const POUR_MS = 13;
 const SWELL_MS = 75;
 /** When the pieces that make a special piece have come together. */
 const MERGE_MS = 150;
-const COMBO_WORDS = ['', '', 'Nice!', 'Great!', 'Superb!', 'Amazing!', 'GOLAZO!'];
+const COMBO_WORDS = ['', '', t('Nice!'), t('Great!'), t('Superb!'), t('Amazing!'), t('GOLAZO!')];
 const ICE_COLOR = 0xbfeaff;
 const STONE_COLOR = 0xb3a596;
 const BUS_COLOR = 0xffc21a;
@@ -492,6 +493,32 @@ export class BoardView {
     card.destroy();
   }
 
+  /** The Free Kick booster: a ball is struck in from the touchline, low across the row, before the row clears. */
+  async freeKick(p: Pos): Promise<void> {
+    const y = this.cellY(p.r);
+    const fromLeft = p.c >= this.cols / 2;
+    const x0 = fromLeft ? this.x - 90 : this.x + this.width + 90;
+    const x1 = fromLeft ? this.x + this.width + 90 : this.x - 90;
+    const ball = this.scene.add.image(x0, y - 120 * this.k, 'ic-ball').setDepth(60).setScale(1.25 * this.k);
+    sfx.whistle(1);
+    await tweenP(this.scene, { targets: ball, y, duration: 180, ease: 'Quad.In' });
+    this.fx.ring(x0, y, 0xffffff, 0.8 * this.k, 240);
+    let since = 0;
+    await tweenP(this.scene, {
+      targets: ball,
+      x: x1,
+      angle: fromLeft ? 900 : -900,
+      duration: 380,
+      ease: 'Quad.In',
+      onUpdate: () => {
+        if (this.scene.time.now - since < 24) return;
+        since = this.scene.time.now;
+        this.fx.trail(ball.x, ball.y, 0xffffff);
+      },
+    });
+    ball.destroy();
+  }
+
   /** The two pieces change places: the one the player moved passes over the other. */
   private async animSwap(s: StepOf<'swap'>): Promise<void> {
     const va = this.views.get(s.ids[0]);
@@ -599,7 +626,7 @@ export class BoardView {
       const color = s.removed.find((r) => r.wave === 0 && r.color >= 0)?.color ?? -1;
       // With a blast, as it spreads rather than before it goes off.
       at(s.blasts.length ? Math.min(plan.end, plan.blasts[0] + 170) : SWELL_MS, () =>
-        this.fx.floatText(cx, cy - 20, `+${s.points.toLocaleString('en-US')}`, s.points >= 500 ? 66 : 50, color >= 0 && s.points < 500 ? lightText(pieceColor(color)) : '#ffe066'),
+        this.fx.floatText(cx, cy - 20, `+${num(s.points)}`, s.points >= 500 ? 66 : 50, color >= 0 && s.points < 500 ? lightText(pieceColor(color)) : '#ffe066'),
       );
     }
     if (s.combo >= 2) {
@@ -767,7 +794,7 @@ export class BoardView {
           this.blockViews.delete(h.id);
           sfx.horn(true);
           bv.img.setTexture(this.blockTexture(bv.block, 0));
-          this.fx.floatText(bx, by - 40, 'BUS GONE!', 54, '#ffe066');
+          this.fx.floatText(bx, by - 40, t('BUS GONE!'), 54, '#ffe066');
           const back = bx - this.cell * 1.4;
           this.fx.shatter(back, by + this.cell * 0.25, 0xe8ecf6, 0, 6);
           tw.chain({
@@ -1023,11 +1050,21 @@ export class BoardView {
     this.fx.shake(260, 0.008);
     this.fx.punch(0.02);
     this.celebrate();
-    await this.fx.banner('GOAL!', '#ffd43b', 210, 460);
+    await this.fx.banner(t('GOAL!'), '#ffd43b', 210, 460);
   }
 
   private async animShuffle(s: StepOf<'shuffle'>): Promise<void> {
-    void this.fx.banner('Shuffle!', '#9be7ff', 110, 300, this.centerY);
+    void this.fx.banner(t('Shuffle!'), '#9be7ff', 110, 300, this.centerY);
+    // Players that change into others do it halfway, while the pieces are lifted.
+    for (const [i, r] of (s.recolor ?? []).entries()) {
+      const v = this.views.get(r.id);
+      if (!v) continue;
+      this.scene.time.delayedCall(220 + (i % 12) * 16, () => {
+        v.tile.color = r.color;
+        this.decorate(v);
+        this.fx.sparkle(v.c.x, v.c.y, 4, 0x9be7ff);
+      });
+    }
     await Promise.all(
       s.moves.map((m, i) => {
         const v = this.views.get(m.id);

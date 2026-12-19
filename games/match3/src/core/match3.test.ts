@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Match3, speedRewards } from './match3';
+import { Match3 } from './match3';
 import type { LevelDef, Step } from './types';
 
 const level = (over: Partial<LevelDef> = {}): LevelDef => ({
@@ -156,7 +156,58 @@ describe('specials', () => {
   });
 });
 
+describe('free kick', () => {
+  it('clears the whole row of the cell it is aimed at, without using a move', () => {
+    const m = new Match3(small({ moves: 5 }), 1, ['1 2 3 4 1', '2 3 4 1 2', '3 4 0 1 3', '4 1 2 3 4', '1 2 3 4 1']);
+    const ids = [0, 1, 2, 3, 4].map((c) => m.at({ r: 2, c })!.id);
+    const res = m.freeKick({ r: 2, c: 3 });
+    expect(res.valid).toBe(true);
+    expect(firstClear(res.steps).removed.map((t) => t.id).sort()).toEqual([...ids].sort());
+    expect(m.movesLeft).toBe(5);
+    expect(m.history.at(-1)).toEqual({ type: 'kick', a: { r: 2, c: 3 } });
+  });
+});
+
 describe('footballs and stuck boards', () => {
+  it('brings the next football down another column, the second or third to refill after the goal', () => {
+    let goals = 0;
+    for (let seed = 1; seed <= 25; seed++) {
+      const m = new Match3(level({ colors: 4, goals: [{ type: 'balls', count: 4 }], ballsOnBoard: 1 }), seed);
+      const balls = (): Map<number, number> => {
+        const out = new Map<number, number>();
+        m.grid.forEach((row) => row.forEach((t, c) => t?.kind === 'ball' && out.set(t.id, c)));
+        return out;
+      };
+      let lastGoal = -1;
+      let known = balls();
+      for (let move = 0; move < 150 && !m.isComplete(); move++) {
+        const steps = m.trySwap(...m.findHint()!).steps;
+        for (const s of steps) if (s.kind === 'goal') lastGoal = s.removed.find((r) => r.kind === 'ball')!.pos.c;
+        const now = balls();
+        for (const [id, c] of now) {
+          if (known.has(id)) continue;
+          // A new football: never down the column the last one went in by.
+          expect(c).not.toBe(lastGoal);
+          goals++;
+        }
+        known = now;
+      }
+    }
+    expect(goals).toBeGreaterThan(12);
+  });
+
+  it('changes some players when no arrangement of them has a move', () => {
+    const items = [1, 2, 3, 4].flatMap((r) => [0, 1, 2, 3, 4].map((c) => ({ type: 'stone' as const, r, c, hp: 1 })));
+    const board = { shape: ['#####', '#####', '#####', '#####', '#####'], items };
+    const m = new Match3(small({ colors: 5, board }), 3, ['0 1 2 3 4', '. . . . .', '. . . . .', '. . . . .', '. . . . .']);
+    expect(m.findHint()).toBeNull();
+    const shuffle = m.shuffleIfStuck().find((s): s is Extract<Step, { kind: 'shuffle' }> => s.kind === 'shuffle');
+    expect(shuffle?.recolor?.length).toBeGreaterThan(0);
+    expect(m.findHint()).not.toBeNull();
+    expect(m.hasMatches()).toBe(false);
+    for (const { id, color } of shuffle!.recolor!) expect(m.grid[0].find((t) => t?.id === id)?.color).toBe(color);
+  });
+
   it('scores a football that reaches the goal line', () => {
     const m = new Match3(small({ goals: [{ type: 'balls', count: 1 }] }), 3, [
       '1 2 3 4 1',
@@ -226,19 +277,6 @@ describe('footballs and stuck boards', () => {
     for (let i = 0; i < 6; i++) m.trySwap(...m.findHint()!);
     expect(m.movesLeft).toBe(6);
     expect(m.unusedMoves()).toBe(1);
-  });
-
-  it('adds a speed reward for each time beaten and never takes points off', () => {
-    const times = { average: 60, top10: 40, record: 30 };
-    const bonuses = (seconds: number) => speedRewards(10_000, seconds, times).map((r) => `${r.tier} ${r.bonus}`);
-    expect(bonuses(200)).toEqual([]); // slower than average: nothing lost
-    expect(bonuses(60)).toEqual([]); // the same as average isn't faster
-    expect(bonuses(50)).toEqual(['average 1000']); // +10%
-    expect(bonuses(35)).toEqual(['average 1000', 'top10 1500']); // +15% more
-    expect(bonuses(20)).toEqual(['average 1000', 'top10 1500', 'record 2500']); // a new record: +50% in all
-    expect(speedRewards(12_345, 20, times).map((r) => r.bonus)).toEqual([1230, 1850, 3090]); // rounded to tens
-    // a record time slower than the top 10% time doesn't let a win skip the top 10%
-    expect(speedRewards(10_000, 45, { average: 60, top10: 40, record: 50 }).map((r) => r.tier)).toEqual(['average']);
   });
 
   it('stays healthy over many random games', { timeout: 30_000 }, () => {

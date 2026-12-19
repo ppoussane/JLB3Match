@@ -1,5 +1,5 @@
-import { Match3, type SpeedReward, UNUSED_MOVE_POINTS, speedRewards, starsFor } from './match3';
-import type { HistoryEntry, LevelDef, SpeedTimes } from './types';
+import { Match3, UNUSED_MOVE_POINTS, starsFor } from './match3';
+import type { HistoryEntry, LevelDef } from './types';
 
 /**
  * Plays a run again from its seed and the player's actions. The game server uses this to check a score:
@@ -21,6 +21,9 @@ export function replay(level: LevelDef, seed: number, history: readonly HistoryE
       case 'smash':
         valid = game.smash(h.a).valid;
         break;
+      case 'kick':
+        valid = game.freeKick(h.a).valid;
+        break;
       case 'extraMoves':
         if (!Number.isInteger(h.count) || h.count < 1 || h.count > 50) return { game, ok: false };
         game.addMoves(h.count);
@@ -40,21 +43,20 @@ export interface RunScore {
   /** The level's own moves left unused, and the points they earn. */
   movesLeft: number;
   movesBonus: number;
-  /** Speed rewards earned, in order. A slower win earns none. */
-  speed: SpeedReward[];
   /** Everything added up; 0 for a lost level. */
   total: number;
   /** 1 to 3 for a win, 0 for a loss. */
   stars: number;
 }
 
-/** The final score of a finished run, as the results screen and the server both count it. */
-export function scoreRun(game: Match3, seconds: number, times: SpeedTimes): RunScore {
-  if (!game.isComplete()) return { won: false, points: game.score, movesLeft: 0, movesBonus: 0, speed: [], total: 0, stars: 0 };
+/**
+ * The final score of a finished run, as the results screen and the server both count it: match points and
+ * unused moves. How long the player took doesn't count (the game shows no clock, so nobody plays against one).
+ */
+export function scoreRun(game: Match3): RunScore {
+  if (!game.isComplete()) return { won: false, points: game.score, movesLeft: 0, movesBonus: 0, total: 0, stars: 0 };
   const movesLeft = game.unusedMoves();
   const movesBonus = movesLeft * UNUSED_MOVE_POINTS;
-  const earned = game.score + movesBonus;
-  const speed = speedRewards(earned, seconds, times);
-  const total = earned + speed.reduce((sum, s) => sum + s.bonus, 0);
-  return { won: true, points: game.score, movesLeft, movesBonus, speed, total, stars: starsFor(game.level, total) };
+  const total = game.score + movesBonus;
+  return { won: true, points: game.score, movesLeft, movesBonus, total, stars: starsFor(game.level, total) };
 }

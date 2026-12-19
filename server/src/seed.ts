@@ -1,7 +1,8 @@
+import { BONUS_LEVELS, type BonusLevel, placeBonus, withoutBonusLevels } from '@game/content/bonus-levels';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
-import type { Content, SeasonDef } from '@game/content/types';
+import type { Content, SeasonDef, Venue } from '@game/content/types';
 import type { Queryable } from './db';
-import { definitionOf } from './model';
+import { definitionOf, json } from './model';
 import { hashPassword } from './security';
 
 type TxQueryable = Queryable & { tx<U>(fn: (q: Queryable) => Promise<U>): Promise<U> };
@@ -44,15 +45,27 @@ export async function seedIfEmpty(q: TxQueryable, content: Content = DEFAULT_CON
   return true;
 }
 
+export interface BuiltinUpdate {
+  name: string;
+  /** Whole seasons to add. */
+  seasonIds?: readonly number[];
+  /** Levels to put into seasons the database has. */
+  levels?: readonly BonusLevel[];
+}
+
 /**
- * Built-in seasons added after the first release. A database filled before one existed gets it once, on
- * the next start (applyBuiltinUpdates); one filled after already has it. Once added, it is the admin's to
- * change or delete like any other season.
+ * Built-in content added after the first release: whole seasons, and levels put into the built-in seasons. A
+ * database filled before one existed gets it once, on the next start (applyBuiltinUpdates); one filled after
+ * already has it. Once added, it is the admin's to change or delete like anything else.
  */
-export const BUILTIN_UPDATES: readonly { name: string; seasonIds: readonly number[] }[] = [
+export const BUILTIN_UPDATES: readonly BuiltinUpdate[] = [
   { name: 'season-3-cup-run', seasonIds: [3] },
   { name: 'season-4-title-race', seasonIds: [4] },
+  { name: 'bonus-levels-1', levels: BONUS_LEVELS },
 ];
+
+/** Levels that come in by a `levels` update: a season added whole leaves them out, and that update puts them in. */
+const LATER_LEVELS = new Set(BUILTIN_UPDATES.flatMap((u) => (u.levels ?? []).map((b) => b.level.id)));
 
 /**
  * Adds the built-in updates this database hasn't had yet. A season and its levels keep their built-in ids
@@ -65,10 +78,11 @@ export async function applyBuiltinUpdates(q: TxQueryable, content: Content = DEF
   for (const update of BUILTIN_UPDATES) {
     if (done.has(update.name)) continue;
     await q.tx(async (t) => {
-      for (const id of update.seasonIds) {
+      for (const id of update.seasonIds ?? []) {
         const season = content.seasons.find((s) => s.id === id);
-        if (season) await addSeason(t, season);
+        if (season) await addSeason(t, withoutBonusLevels(season, LATER_LEVELS));
       }
+      for (const b of update.levels ?? []) await addLevel(t, b);
       await t.run('INSERT INTO builtin_updates (name, applied_at) VALUES (?, ?)', [update.name, now]);
     });
     added.push(update.name);
@@ -94,6 +108,32 @@ async function addSeason(q: Queryable, season: SeasonDef): Promise<void> {
     if (taken.has(level.id)) await q.run('INSERT INTO levels (season_id, sort_order, status, name, definition, version) VALUES (?, ?, ?, ?, ?, ?)', row);
     else await q.run('INSERT INTO levels (id, season_id, sort_order, status, name, definition, version) VALUES (?, ?, ?, ?, ?, ?, ?)', [level.id, ...row]);
   }
+}
+
+/**
+ * Puts a level into its season after the level it follows (last if the season no longer has that one), published.
+ * The levels after it move down one; a season with a stadium for each level gets one more (see placeBonus). Nothing
+ * happens when the database no longer has the season. The level keeps its built-in id when that is free.
+ */
+async function addLevel(q: Queryable, b: BonusLevel): Promise<void> {
+  const season = await q.one<{ venue: Venue; stadium_ids: unknown }>('SELECT venue, stadium_ids FROM seasons WHERE id = ?', [b.seasonId]);
+  if (!season) return;
+  const rows = await q.rows<{ id: number; sort_order: number }>('SELECT id, sort_order FROM levels WHERE season_id = ? ORDER BY sort_order, id', [b.seasonId]);
+  const stadiums = json<number[]>(season.stadium_ids) ?? [];
+  const placed = placeBonus(
+    rows.map((r) => Number(r.id)),
+    season.venue,
+    stadiums,
+    b.after,
+  );
+  for (const [i, r] of rows.entries()) {
+    const order = i < placed.index ? i : i + 1;
+    if (Number(r.sort_order) !== order) await q.run('UPDATE levels SET sort_order = ? WHERE id = ?', [order, r.id]);
+  }
+  const row = [b.seasonId, placed.index, 'published', b.level.name.slice(0, 80), JSON.stringify(definitionOf(b.level)), 1];
+  if (await q.one('SELECT id FROM levels WHERE id = ?', [b.level.id])) await q.run('INSERT INTO levels (season_id, sort_order, status, name, definition, version) VALUES (?, ?, ?, ?, ?, ?)', row);
+  else await q.run('INSERT INTO levels (id, season_id, sort_order, status, name, definition, version) VALUES (?, ?, ?, ?, ?, ?, ?)', [b.level.id, ...row]);
+  if (JSON.stringify(placed.stadiums) !== JSON.stringify(stadiums)) await q.run('UPDATE seasons SET stadium_ids = ? WHERE id = ?', [JSON.stringify(placed.stadiums), b.seasonId]);
 }
 
 /** Creates the first admin from ADMIN_USERNAME / ADMIN_PASSWORD when there are no admins. */

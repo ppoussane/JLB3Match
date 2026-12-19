@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { winCoins } from '@game/content/coins';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse, Content, RunFinishResponse, RunStartResponse } from '@game/content/types';
 import { createApp } from '../src/app';
@@ -13,7 +14,7 @@ import { silentLogger } from '../src/log';
 import { definitionOf } from '../src/model';
 import { limits } from '../src/routes/public';
 import { verifyRun } from '../src/runs';
-import { hashToken, newToken } from '../src/security';
+import { hashPassword, hashToken, newToken } from '../src/security';
 import { FakeDb } from './fakedb';
 import { easyLevel, playLevel, rowsFrom } from './helpers';
 
@@ -114,29 +115,91 @@ describe('plumbing', () => {
 });
 
 describe('accounts', () => {
-  it('registers a player on a club in the game', async () => {
-    db.on(/^INSERT INTO users/, { insertId: 42, affectedRows: 1 }).on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 });
-    const res = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret1', teamId: 3 });
-    expect(res.status).toBe(201);
+  it('signs in to an account made with a password, and keeps only a hash of the session token', async () => {
+    db.on(/FROM users WHERE username = \?/, [{ id: 42, username: 'Kim_9', password_hash: await hashPassword('secret1'), team_id: 3, banned: 0, created_at: NOW }])
+      .on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 })
+      .on(/^UPDATE users SET last_seen_at/, { insertId: 0, affectedRows: 1 });
+    const res = await call('POST', '/api/auth/login', { username: 'kim_9', password: 'secret1' });
+    expect(res.status).toBe(200);
     const body = (await res.json()) as AuthResponse;
     expect(body.user).toEqual({ id: 42, username: 'Kim_9', teamId: 3, createdAt: NOW.toISOString() });
     expect(body.token).toMatch(/^[\w-]{43}$/);
-    // Only the token's hash is stored.
     const session = db.sqlMatching(/^INSERT INTO sessions/)[0];
     expect(session.params[0]).toBe(hashToken(body.token));
     expect(session.params.slice(1, 3)).toEqual(['user', 42]);
     expect((session.params[4] as Date).getTime() - NOW.getTime()).toBe(90 * 864e5);
-    const stored = db.sqlMatching(/^INSERT INTO users/)[0].params;
-    expect(stored[1]).toMatch(/^scrypt\$/);
   });
 
-  it('refuses unknown clubs and taken usernames', async () => {
-    const bad = await call('POST', '/api/auth/register', { username: 'kim', password: 'secret1', teamId: 99 });
-    expect(bad.status).toBe(400);
-    db.on(/^INSERT INTO users/, () => Promise.reject(Object.assign(new Error('dup'), { code: 'ER_DUP_ENTRY', errno: 1062 })));
-    const taken = await call('POST', '/api/auth/register', { username: 'kim', password: 'secret1', teamId: 1 });
-    expect(taken.status).toBe(409);
-    expect((await read(taken)).error).toBe('username_taken');
+  it('signs in with an email address, in any case, and not to accounts that have no password', async () => {
+    const hash = await hashPassword('secret12');
+    db.on(/FROM users WHERE email = \?/, (params) =>
+      params[0] === 'kim@example.com' ? [{ id: 42, username: 'Kim_9', password_hash: hash, team_id: 3, banned: 0, created_at: NOW }] : [],
+    )
+      .on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 })
+      .on(/^UPDATE users SET last_seen_at/, { insertId: 0, affectedRows: 1 });
+    const res = await call('POST', '/api/auth/login', { login: ' Kim@Example.com ', password: 'secret12' });
+    expect(res.status).toBe(200);
+    expect((await read<AuthResponse>(res)).user.id).toBe(42);
+    expect((await call('POST', '/api/auth/login', { login: 'kim@example.com', password: 'secret13' })).status).toBe(401);
+
+    // An account made with a texted code or Google has no password to sign in with.
+    db = new FakeDb().on(/FROM users WHERE email = \?/, [{ id: 43, username: 'Code_9', password_hash: '', team_id: null, banned: 0, created_at: NOW }]);
+    const none = await call('POST', '/api/auth/login', { login: 'code@example.com', password: '' }, { 'accept-language': 'fa' });
+    expect(none.status).toBe(400);
+    const empty = await call('POST', '/api/auth/login', { login: 'code@example.com', password: 'anything' }, { 'accept-language': 'fa' });
+    expect(empty.status).toBe(401);
+    expect((await read(empty)).message).toBe('نام کاربری یا رمز عبور اشتباه است.');
+  });
+
+  it('makes an account with a username and a password, and a mobile number if given, keeping only a hash of the password', async () => {
+    db.on(/FROM users WHERE username = \?/, [])
+      .on(/^INSERT INTO users/, { insertId: 51, affectedRows: 1 })
+      .on(/^INSERT INTO sessions/, { insertId: 0, affectedRows: 1 });
+    const res = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret12', phone: '0912 123 4567' });
+    expect(res.status).toBe(201);
+    const body = await read<AuthResponse>(res);
+    expect(body.user).toEqual({ id: 51, username: 'Kim_9', teamId: null, createdAt: NOW.toISOString() });
+    const insert = db.sqlMatching(/^INSERT INTO users/)[0];
+    expect(insert.sql).toContain('(username, password_hash, phone, team_id, signup_game, created_at, last_seen_at)');
+    const [username, hash, phone] = insert.params as string[];
+    expect([username, phone]).toEqual(['Kim_9', '+989121234567']);
+    expect(hash).toMatch(/^scrypt\$/);
+    expect(hash).not.toContain('secret12');
+
+    // The number is optional.
+    expect((await call('POST', '/api/auth/register', { username: 'Kim_8', password: 'secret12', phone: '' })).status).toBe(201);
+    expect(db.sqlMatching(/^INSERT INTO users/)[1].params[2]).toBeNull();
+  });
+
+  it("says when the username is taken, and checks the form, in the game's language", async () => {
+    db.on(/FROM users WHERE username = \?/, [{ id: 1, username: 'kim_9', password_hash: '', team_id: null, banned: 0, created_at: NOW }]);
+    const name = await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret12' }, { 'accept-language': 'fa' });
+    expect(name.status).toBe(409);
+    expect(await read(name)).toEqual({ error: 'username_taken', message: 'این نام کاربری قبلاً گرفته شده. یکی دیگر امتحان کن.' });
+
+    // Taken a moment ago, between the check and the insert.
+    db = new FakeDb()
+      .on(/FROM users WHERE username = \?/, [])
+      .on(/^INSERT INTO users/, () => Promise.reject(Object.assign(new Error("Duplicate entry 'Kim_9' for key 'users.uq_users_username'"), { code: 'ER_DUP_ENTRY', errno: 1062 })));
+    expect((await read(await call('POST', '/api/auth/register', { username: 'Kim_9', password: 'secret12' }))).error).toBe('username_taken');
+
+    db = new FakeDb();
+    const bad = async (body: unknown) => read(await call('POST', '/api/auth/register', body, { 'accept-language': 'fa' }));
+    expect((await bad({ username: 'K', password: 'secret12' })).message).toBe('نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد.');
+    expect((await bad({ username: 'Kim_9', password: 'short' })).message).toBe('رمز عبور باید دست‌کم ۸ حرف باشد.');
+    expect((await bad({ username: 'Kim_9', password: 'secret12', phone: '0912' })).message).toBe('یک شماره موبایل درست وارد کن، مثل ۰۹۱۲ ۳۴۵ ۶۷۸۹.');
+    expect(db.sqlMatching(/^INSERT INTO users/)).toHaveLength(0);
+  });
+
+  it('keeps codes by text message off unless SMS_SIGN_IN is on, and tells the games', async () => {
+    expect(await read(await call('GET', '/api/auth/options'))).toEqual({ googleClientId: null, sms: false });
+    const code = await call('POST', '/api/auth/code', { channel: 'sms', to: '09121234567' });
+    expect(code.status).toBe(403);
+    expect(await read(code)).toEqual({ error: 'sms_off', message: 'Signing in by text message is off for now. Use your username and password.' });
+    const verify = await call('POST', '/api/auth/verify', { channel: 'sms', to: '09121234567', code: '123456', challenge: 'x'.repeat(24) }, { 'accept-language': 'fa' });
+    expect(verify.status).toBe(403);
+    expect((await read(verify)).message).toBe('ورود با پیامک فعلاً خاموش است. با نام کاربری و رمز عبورت وارد شو.');
+    expect(db.calls).toHaveLength(0);
   });
 
   it('refuses wrong passwords and banned players', async () => {
@@ -170,7 +233,11 @@ describe('runs', () => {
       .on(/^INSERT INTO level_bests/, { insertId: 0, affectedRows: 1 })
       .on(/^SELECT points FROM season_points/, [])
       .on(/^INSERT INTO season_points/, { insertId: 0, affectedRows: 1 })
-      .on(/^SELECT COUNT\(\*\) AS higher/, [{ higher: 2 }]);
+      .on(/^SELECT COUNT\(\*\) AS higher/, [{ higher: 2 }])
+      .on(/^INSERT INTO tarkib_wallets/, { insertId: 0, affectedRows: 0 })
+      .on(/^SELECT coins, revision FROM tarkib_wallets WHERE user_id = \? FOR UPDATE$/, [{ coins: 100, revision: 3 }])
+      .on(/^INSERT INTO tarkib_coin_log/, { insertId: 1, affectedRows: 1 })
+      .on(/^UPDATE tarkib_wallets SET coins = \?, revision = \?, updated_at = \? WHERE user_id = \?$/, { insertId: 0, affectedRows: 1 });
 
   it('starts a run with a fresh seed and the level as it is now', async () => {
     signedIn(db)
@@ -195,7 +262,7 @@ describe('runs', () => {
 
   it('verifies a finished run and records the win', async () => {
     const { history } = playLevel(level, seed);
-    const expected = verifyRun({ level, seed, history, claimedSeconds: 25, wallSeconds: 120, times: level.times });
+    const expected = verifyRun({ level, seed, history, claimedSeconds: 25, wallSeconds: 120 });
     expect(expected.ok && expected.won).toBe(true);
     if (!expected.ok) return;
     signedIn(db);
@@ -210,7 +277,10 @@ describe('runs', () => {
       newBest: true,
       bestScore: expected.score.total,
       season: { id: 1, points: expected.score.total, rank: 3 },
+      // The level's first win: 25 more coins.
+      coins: { earned: winCoins(expected.score.stars, true), coins: 100 + winCoins(expected.score.stars, true), revision: 4 },
     });
+    expect(db.sqlMatching(/^INSERT INTO tarkib_coin_log/)[0].params).toEqual([7, winCoins(expected.score.stars, true), 'win', 'run:5', NOW]);
     const saved = db.sqlMatching(/^UPDATE runs SET status = \?/)[0].params;
     expect(saved.slice(0, 5)).toEqual(['won', NOW, expected.score.total, expected.score.stars, 25]);
     expect(db.sqlMatching(/^INSERT INTO season_points/)[0].params.slice(0, 5)).toEqual([1, 7, 1, 1, expected.score.total]);

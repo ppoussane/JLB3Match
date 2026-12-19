@@ -134,16 +134,31 @@ export type Status = 'draft' | 'published';
 //
 // GET  /api/health                         -> { ok: true }
 // GET  /api/content                        -> Content
-// POST /api/auth/register  RegisterRequest -> AuthResponse     (409 username_taken, 400 invalid)
-// POST /api/auth/login     LoginRequest    -> AuthResponse     (401 bad_credentials, 403 banned)
-// POST /api/auth/code      CodeRequest     -> CodeSent         (sends a one-time code by email or SMS; 429 rate_limited)
+// GET  /api/auth/options                   -> AuthOptions      (the ways to sign in this server offers)
+// POST /api/auth/register  RegisterRequest -> AuthResponse     (a new account with a username and a password: 201;
+//                                                              409 username_taken, 400 invalid)
+// POST /api/auth/login     LoginRequest    -> AuthResponse     (username and password; 401 bad_credentials)
+// POST /api/auth/forgot    ForgotPasswordRequest -> { ok: true } (a forgotten password: an admin sends a new one; 201;
+//                                                              404 no_account, 403 banned, 429 rate_limited)
+// POST /api/auth/code      CodeRequest     -> CodeSent         (texts a one-time code; 429 rate_limited; 403 sms_off
+//                                                              while SMS_SIGN_IN is off, as for /verify)
 // POST /api/auth/verify    VerifyRequest   -> AuthResponse     (signs in, or signs up with `username`: 201; 401 bad_code /
 //                                                              code_expired, 409 username_required / username_taken)
+// POST /api/auth/google    GoogleSignIn    -> AuthResponse     (signs in with Google, or signs up: 201; 409 username_required:
+//                                                              GoogleUsernameRequired, 409 username_taken / email_taken,
+//                                                              401 google_rejected / google_expired, 403 google_unverified /
+//                                                              banned, 400 invalid, 429 rate_limited, 502 google_unreachable,
+//                                                              503 google_unavailable)
 // POST /api/auth/logout                    -> { ok: true }
+// GET  /api/account                        -> AccountSettings  (the player's own mobile number and password)
+// PUT  /api/account/phone  PhoneUpdate     -> AccountSettings  (adds, changes or removes the number)
+// PUT  /api/account/password PasswordChange -> AccountSettings (403 bad_credentials: the current one is wrong; signs
+//                                                              the account out everywhere else)
 // GET  /api/me                             -> MeResponse
 // PUT  /api/me             { teamId }      -> { user: UserInfo }
 // POST /api/runs           RunStartRequest -> RunStartResponse
-// POST /api/runs/:id/finish RunFinishRequest -> RunFinishResponse (422 replay_mismatch)
+// POST /api/runs/:id/finish RunFinishRequest -> RunFinishResponse (422 replay_mismatch; a win's coins go into the account)
+// POST /api/coins          CoinsSync       -> CoinsResponse    (the account's coins: the game's changes, gifts it showed)
 // GET  /api/seasons/:id/leaderboard?kind=players|teams&limit=50 -> LeaderboardResponse
 //
 // Signed-in requests send `Authorization: Bearer <token>`. Errors are JSON ApiError with a 4xx/5xx status.
@@ -153,31 +168,86 @@ export interface ApiError {
   message: string;
 }
 
-export interface RegisterRequest {
-  /** 3 to 20 letters, digits or underscores. Unique, ignoring case. */
-  username: string;
-  /** At least 6 characters. */
-  password: string;
-  /** The player's club. Optional: accounts made in another game of the series (Road Atlas) pick one later. */
-  teamId?: number;
-}
-
+/** Signing in with a password. Games from before email sign-in send `username` instead of `login`. */
 export interface LoginRequest {
-  username: string;
+  /** The account's username (an account made with an email address on 2026-12-09 or 10 may use that). */
+  login: string;
   password: string;
 }
 
-/** Signing up and in without a password: a code sent to an email address or a phone (SMS). */
-export type CodeChannel = 'email' | 'sms';
+/** The games accounts are made in (the admin panel shows where each player signed up). */
+export type SignupGame = 'tarkib' | 'jaddeh';
+
+/** A new account. Only the username has to be unique. */
+export interface RegisterRequest {
+  /** 3 to 20 English letters, digits or underscores: shown on the tables. */
+  username: string;
+  /** 8 characters at least. */
+  password: string;
+  /**
+   * A mobile number, if the player gives one, for getting back into the account once the server can send texts.
+   * Nothing checks it yet, and another account may have the same one.
+   */
+  phone?: string | null;
+  teamId?: number | null;
+  /** The game the account is made in (without it, the server goes by the page the request came from). */
+  game?: SignupGame;
+}
+
+/**
+ * A forgotten password. Until the server can send texts, an admin sets a new password in the admin panel and sends it
+ * to `phone` by hand; the player then signs in with it and picks their own (AuthResponse.passwordReset).
+ */
+export interface ForgotPasswordRequest {
+  username: string;
+  /** Where to send the new password: Iranian mobile numbers the local way (0912...), others with + and the country. */
+  phone: string;
+}
+
+/** The signed-in player's account settings (GET /api/account). */
+export interface AccountSettings {
+  /** Their mobile number as the server keeps it (+98912...), or null. */
+  phone: string | null;
+  /** Whether a texted code proved the number. Numbers players type in aren't checked yet. */
+  phoneVerified: boolean;
+  /** False for an account made with a texted code or Google: it sets a password without a current one. */
+  hasPassword: boolean;
+  /** An admin set the password (after a forgotten-password request): the player should pick their own. */
+  passwordReset: boolean;
+}
+
+/** PUT /api/account/phone: null or '' removes the number. */
+export interface PhoneUpdate {
+  phone: string | null;
+}
+
+/** PUT /api/account/password. */
+export interface PasswordChange {
+  /** Needed when the account has a password. */
+  currentPassword?: string;
+  /** 8 characters at least. */
+  newPassword: string;
+}
+
+/** Which ways to sign in the server offers (GET /api/auth/options). Username and password are always there. */
+export interface AuthOptions {
+  /** The OAuth client id for "Continue with Google" (Google Identity Services), or null while it isn't set up. */
+  googleClientId: string | null;
+  /** Whether codes by text message are on (SMS_SIGN_IN on the server). */
+  sms: boolean;
+}
+
+/** Signing up and in without a password: a code texted to an Iranian mobile number. */
+export type CodeChannel = 'sms';
 
 export interface CodeRequest {
   channel: CodeChannel;
-  /** An email address, or an Iranian mobile number for SMS (09121234567, +989121234567; Persian digits are fine). */
+  /** An Iranian mobile number (09121234567, +989121234567; Persian digits are fine). */
   to: string;
 }
 
 export interface CodeSent {
-  /** The address or number as the server keeps it (lower case; phones as +98912...). */
+  /** The number as the server keeps it (+98912...). */
   to: string;
   /** Sent back with the code to verify it: only the device that asked for the code has it. */
   challenge: string;
@@ -194,6 +264,24 @@ export interface VerifyRequest {
   challenge: string;
   /** For a new account: answered with 409 username_required when it's missing (the code still works). */
   username?: string;
+  /** For a new account: the game it's made in (as RegisterRequest's). */
+  game?: SignupGame;
+}
+
+/**
+ * Signing in with Google: first the `code` from Google's sign-in popup (Google Identity Services' code client,
+ * which the server exchanges with Google). A Google account with no account here yet gets 409
+ * username_required with a ticket; the player then picks a username and sends `{ ticket, username }`.
+ */
+export type GoogleSignIn = ({ code: string } | { ticket: string; username: string }) & { game?: SignupGame };
+
+/** The 409 username_required answer to a new Google account. */
+export interface GoogleUsernameRequired extends ApiError {
+  error: 'username_required';
+  /** Sent back with the username, within 10 minutes (a taken name can be changed and sent again). */
+  ticket: string;
+  /** The Google account's email address, to show the player. */
+  email: string;
 }
 
 export interface UserInfo {
@@ -207,6 +295,8 @@ export interface UserInfo {
 export interface AuthResponse {
   token: string;
   user: UserInfo;
+  /** Signed in with a password an admin set (POST /api/auth/login): the game asks the player to pick their own. */
+  passwordReset?: boolean;
 }
 
 export interface LevelProgress {
@@ -220,6 +310,44 @@ export interface LevelProgress {
 export interface MeResponse {
   user: UserInfo;
   progress: LevelProgress[];
+}
+
+/** Coins an admin gave the player, already in their account; the game says so on screen once. */
+export interface CoinGift {
+  id: number;
+  coins: number;
+}
+
+/**
+ * A change to a signed-in player's coins made in the game (content/coins.ts has the rules), with an id the game makes so
+ * the server counts it once however often it is sent: coins spent on boosters (a negative delta, `ref` the offer), coins
+ * the device had before they followed the account (moved in once; a guest's when they sign in), and a win whose result
+ * didn't reach the server (`ref` run:<id> or level:<id>).
+ */
+export interface CoinOp {
+  id: string;
+  kind: 'spend' | 'import' | 'win';
+  delta: number;
+  ref?: string;
+}
+
+/** POST /api/coins (signed in): the game's changes not confirmed yet, and the gifts it has shown since it last asked. */
+export interface CoinsSync {
+  ops: CoinOp[];
+  seen: number[];
+}
+
+/** An account's coins, and a number that goes up with every change, so the game can tell a newer balance from an older one. */
+export interface CoinBalance {
+  coins: number;
+  revision: number;
+}
+
+export interface CoinsResponse extends CoinBalance {
+  /** The ids of the ops sent: the server has them all now (an op it can't take counts as done too, and changes nothing). */
+  done: string[];
+  /** Gifts from admins the game hasn't shown yet (already in `coins`). */
+  gifts: CoinGift[];
 }
 
 export interface RunStartRequest {
@@ -250,6 +378,8 @@ export interface RunFinishResponse {
   bestScore: number;
   /** The player's standing in the season competition after this run, or null when it isn't open. */
   season: { id: number; points: number; rank: number } | null;
+  /** A win's coins, which the server adds to the account itself, and the account's coins after them; null when lost. */
+  coins: (CoinBalance & { earned: number }) | null;
 }
 
 export type LeaderboardKind = 'players' | 'teams';

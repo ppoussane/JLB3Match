@@ -11,11 +11,12 @@ import {
   parseLevelDef,
   parseLogin,
   parsePlayer,
-  parseRegister,
   parseSeason,
   parseStadium,
   parseTeam,
+  parseUsername,
   routeId,
+  signupGame,
 } from '../src/validate';
 
 /** The 400 message a parser throws. */
@@ -34,28 +35,34 @@ function rejects(fn: () => unknown): string {
 const level = DEFAULT_CONTENT.seasons[0].levels[0];
 const team = DEFAULT_CONTENT.teams[0];
 
-describe('register and login', () => {
-  it('accepts a good registration and trims the username', () => {
-    expect(parseRegister({ username: ' Kim_99 ', password: 'secret1', teamId: 3 })).toEqual({ username: 'Kim_99', password: 'secret1', teamId: 3 });
+describe('usernames and login', () => {
+  it('accepts a good username for a new account, trimmed', () => {
+    expect(parseUsername(' Kim_99 ')).toBe('Kim_99');
   });
 
-  it('rejects bad usernames, short passwords and missing teams', () => {
-    expect(rejects(() => parseRegister({ username: 'ab', password: 'secret1', teamId: 1 }))).toMatch(/3 to 20/);
-    expect(rejects(() => parseRegister({ username: 'a'.repeat(21), password: 'secret1', teamId: 1 }))).toMatch(/3 to 20/);
-    expect(rejects(() => parseRegister({ username: 'kim smith', password: 'secret1', teamId: 1 }))).toMatch(/letters, digits or underscores/);
-    expect(rejects(() => parseRegister({ username: 'kimé', password: 'secret1', teamId: 1 }))).toMatch(/letters/);
-    expect(rejects(() => parseRegister({ username: 'kim', password: '12345', teamId: 1 }))).toMatch(/at least 6/);
-    // No club: accounts made in Road Atlas pick one later.
-    expect(parseRegister({ username: 'kim', password: 'secret1' })).toEqual({ username: 'kim', password: 'secret1', teamId: null });
-    expect(rejects(() => parseRegister({ username: 'kim', password: 'secret1', teamId: 0 }))).toMatch(/Team/);
-    expect(rejects(() => parseRegister({ username: 'kim', password: 'secret1', teamId: '1' }))).toMatch(/whole number/);
-    expect(rejects(() => parseRegister(null))).toMatch(/JSON object/);
-    expect(rejects(() => parseRegister([1]))).toMatch(/JSON object/);
+  it('rejects bad usernames', () => {
+    expect(rejects(() => parseUsername('ab'))).toMatch(/3 to 20/);
+    expect(rejects(() => parseUsername('a'.repeat(21)))).toMatch(/3 to 20/);
+    expect(rejects(() => parseUsername('kim smith'))).toMatch(/letters, digits or underscores/);
+    expect(rejects(() => parseUsername('kimé'))).toMatch(/letters/);
+    expect(rejects(() => parseUsername(''))).toMatch(/3 to 20/);
+    expect(rejects(() => parseUsername(42))).toMatch(/must be text/);
   });
 
   it('keeps passwords exactly as typed', () => {
     expect(parseLogin({ username: 'kim', password: '  spaced  ' }).password).toBe('  spaced  ');
     expect(rejects(() => parseLogin({ username: 'kim', password: '' }))).toMatch(/required/);
+  });
+
+  it('tells the game an account is made in: the one named, else the page the request came from', () => {
+    expect(signupGame({ game: 'tarkib' }, 'https://charehco.ir/jaddeh/')).toBe('tarkib');
+    expect(signupGame({}, 'https://charehco.ir/jaddeh/')).toBe('jaddeh');
+    expect(signupGame({ game: 'chess' }, 'https://charehco.ir/tarkib/?x=1')).toBe('tarkib');
+    expect(signupGame({}, 'http://localhost:3000/race/l/u1')).toBe('jaddeh');
+    expect(signupGame({}, 'https://charehco.ir/tarkibx/')).toBeNull();
+    expect(signupGame({}, 'https://charehco.ir/')).toBeNull();
+    expect(signupGame({}, 'https://localhost')).toBeNull();
+    expect(signupGame({}, undefined)).toBeNull();
   });
 });
 

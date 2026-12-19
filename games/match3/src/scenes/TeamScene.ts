@@ -3,6 +3,7 @@ import { darken, hexNum } from '../art/canvas';
 import { crestKey, ensureTeamTextures, faceKey, loadImages } from '../art/textures';
 import { sfx } from '../audio/sfx';
 import { FONT_BODY, GAME_W, textStyle } from '../config';
+import { num, t } from '../i18n';
 import { api } from '../state/api';
 import { content, homeStadium } from '../state/content';
 import { persist, save, updateAccountUser } from '../state/save';
@@ -39,14 +40,14 @@ export class TeamScene extends Phaser.Scene {
     bg.fillGradientStyle(0x0c2045, 0x0c2045, 0x040915, 0x040915, 1);
     bg.fillRect(0, 0, GAME_W, L.H);
 
-    this.add.text(GAME_W / 2, 130 + L.top, 'CHOOSE YOUR TEAM', textStyle(80, '#ffcf3a')).setOrigin(0.5);
+    this.add.text(GAME_W / 2, 130 + L.top, t('CHOOSE YOUR TEAM'), textStyle(80, '#ffcf3a')).setOrigin(0.5);
     this.add
-      .text(GAME_W / 2, 215 + L.top, 'Your players wear their kit and play at their ground', textStyle(36, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false }))
+      .text(GAME_W / 2, 215 + L.top, t('Your players wear their kit and play at their ground'), textStyle(36, '#9fc3ff', { font: FONT_BODY, strokeThickness: 0, shadow: false }))
       .setOrigin(0.5);
 
     const pages = Math.ceil(content.teams.length / PER_PAGE);
     const shown = content.teams.slice(this.page * PER_PAGE, (this.page + 1) * PER_PAGE);
-    const loading = this.add.text(GAME_W / 2, L.H / 2, 'Warming up…', textStyle(52)).setOrigin(0.5);
+    const loading = this.add.text(GAME_W / 2, L.H / 2, t('Warming up…'), textStyle(52)).setOrigin(0.5);
     void loadImages(this, shown.flatMap((t) => [t.badge, t.players[0]?.photo])).then(() => {
       loading.destroy();
       if (!this.scene.isActive()) return;
@@ -96,9 +97,9 @@ export class TeamScene extends Phaser.Scene {
           onClick: () => goTo(this, 'Team', { back: this.back, page: (this.page + step + pages) % pages, chosen: this.chosen ?? undefined }),
         }).setScale(0.8);
       }
-      this.add.text(GAME_W / 2, y, `${this.page + 1} / ${pages}`, textStyle(40)).setOrigin(0.5);
+      this.add.text(GAME_W / 2, y, `${num(this.page + 1)} / ${num(pages)}`, textStyle(40)).setOrigin(0.5);
     }
-    this.confirm = new Button(this, GAME_W / 2, 1790 + L.bottom, { texture: 'btn-green', label: "LET'S GO", fontSize: 68, onClick: () => this.done() });
+    this.confirm = new Button(this, GAME_W / 2, 1790 + L.bottom, { texture: 'btn-green', label: t("LET'S GO"), fontSize: 68, onClick: () => this.done() });
     this.confirm.setEnabled(this.chosen !== null);
   }
 

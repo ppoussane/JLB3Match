@@ -4,7 +4,7 @@
  */
 import { Match3, UNUSED_MOVE_POINTS } from '../core/match3';
 import { Rng } from '../core/rng';
-import type { LevelDef, Pos, SpeedTimes } from '../core/types';
+import type { Difficulty, LevelDef, Pos, SpeedTimes } from '../core/types';
 
 /** random: any swap that works (a careless player). mixed: half careful, half careless (a casual player). greedy: a careful player. */
 export type Bot = 'random' | 'mixed' | 'greedy';
@@ -105,7 +105,7 @@ export interface SimulationReport {
   bots: BotStats[];
   /** Share of wins across a population of players (a quarter careless, half casual, a quarter careful). */
   winRate: number;
-  difficulty: 'easy' | 'medium' | 'hard' | 'very hard';
+  difficulty: Difficulty;
   /** Settings the simulated players suggest. */
   suggested: { stars: [number, number, number]; times: SpeedTimes };
 }
@@ -128,10 +128,19 @@ export interface SimulateOptions {
 
 const round = (n: number, to: number): number => Math.max(to, Math.round(n / to) * to);
 
-/** Plays the level with simulated players and suggests star scores and speed times. */
-export function simulateLevel(level: LevelDef, opts: SimulateOptions = {}): SimulationReport {
-  const runs = opts.runs ?? 30;
-  const seed0 = opts.seed ?? 1000;
+/** Population win rate each difficulty aims for (tuneLevel). */
+export const DIFFICULTY_WIN_RATE: Record<Difficulty, number> = { easy: 0.88, medium: 0.7, hard: 0.5, 'very hard': 0.34 };
+
+/** How far from its difficulty's win rate a tuned level may land. */
+export const TUNE_TOLERANCE = 0.08;
+
+/** The difficulty a population win rate stands for: the bands round DIFFICULTY_WIN_RATE. */
+export function difficultyOf(winRate: number): Difficulty {
+  return winRate >= 0.79 ? 'easy' : winRate >= 0.6 ? 'medium' : winRate >= 0.42 ? 'hard' : 'very hard';
+}
+
+/** Every simulated game, by bot. */
+function playAll(level: LevelDef, runs: number, seed0: number, onProgress?: (done: number, total: number) => void): Map<Bot, BotGame[]> {
   const total = runs * BOTS.length;
   let done = 0;
   const games = new Map<Bot, BotGame[]>();
@@ -139,10 +148,21 @@ export function simulateLevel(level: LevelDef, opts: SimulateOptions = {}): Simu
     const list: BotGame[] = [];
     for (let i = 0; i < runs; i++) {
       list.push(playBot(level, seed0 + i, bot));
-      opts.onProgress?.(++done, total);
+      onProgress?.(++done, total);
     }
     games.set(bot, list);
   }
+  return games;
+}
+
+/** Plays the level with simulated players and suggests star scores and speed times. */
+export function simulateLevel(level: LevelDef, opts: SimulateOptions = {}): SimulationReport {
+  const runs = opts.runs ?? 30;
+  const seed0 = opts.seed ?? 1000;
+  return summarize(level, playAll(level, runs, seed0, opts.onProgress), runs, seed0);
+}
+
+function summarize(level: LevelDef, games: Map<Bot, BotGame[]>, runs: number, seed0: number): SimulationReport {
   const bots: BotStats[] = BOTS.map((bot) => {
     const wins = games.get(bot)!.filter((g) => g.won);
     const moves = wins.map((g) => g.used);
@@ -156,7 +176,7 @@ export function simulateLevel(level: LevelDef, opts: SimulateOptions = {}): Simu
     };
   });
   const winRate = MIX.reduce((sum, [bot, w]) => sum + (w * bots.find((b) => b.bot === bot)!.wins) / runs, 0);
-  const difficulty = winRate >= 0.8 ? 'easy' : winRate >= 0.55 ? 'medium' : winRate >= 0.3 ? 'hard' : 'very hard';
+  const difficulty = difficultyOf(winRate);
 
   // Star scores from the population's winning totals: a typical win earns 2 stars, a fine one 3.
   const rng = new Rng(seed0 * 31 + level.colors);
@@ -173,6 +193,65 @@ export function simulateLevel(level: LevelDef, opts: SimulateOptions = {}): Simu
   const two = Math.max(one + 500, round(percentile(totals, 0.5), 500));
   const three = Math.max(two + 500, round(percentile(totals, 0.85), 500));
   return { bots, winRate, difficulty, suggested: { stars: [one, two, three], times: suggestTimes(population, rng) } };
+}
+
+export interface TuneOptions extends SimulateOptions {
+  /** The most moves the level may get (default 70). */
+  maxMoves?: number;
+  /** The fewest (default 10). */
+  minMoves?: number;
+}
+
+export interface TuneResult {
+  /** The level with its moves, stars, times and difficulty set. */
+  level: LevelDef;
+  report: SimulationReport;
+  /**
+   * Whether it landed in the difficulty asked for, within TUNE_TOLERANCE of its win rate (otherwise
+   * `level.difficulty` says where it did land).
+   */
+  hit: boolean;
+}
+
+/**
+ * Sets a level's moves so it plays at a difficulty, with stars and times to match. The simulated players play
+ * each board once with plenty of moves: a game won in n swaps is won with any move limit of n or more (they
+ * don't play differently with fewer moves left), so one round of games gives the win rate for every limit.
+ * The limit closest to the difficulty's win rate wins; `hit` is false when even that one is outside the
+ * difficulty's band (try another level).
+ */
+export function tuneLevel(level: LevelDef, difficulty: Difficulty, opts: TuneOptions = {}): TuneResult {
+  const runs = opts.runs ?? 30;
+  const seed0 = opts.seed ?? 1000;
+  const max = opts.maxMoves ?? 70;
+  const min = Math.min(max, opts.minMoves ?? 10);
+  const games = playAll({ ...level, moves: max }, runs, seed0, opts.onProgress);
+  const rateAt = (moves: number): number =>
+    MIX.reduce((sum, [bot, w]) => sum + (w * games.get(bot)!.filter((g) => g.won && g.used <= moves).length) / runs, 0);
+  const target = DIFFICULTY_WIN_RATE[difficulty];
+  let best = -1;
+  let bestGap = Infinity;
+  for (let m = min; m <= max; m++) {
+    const gap = Math.abs(rateAt(m) - target);
+    // Ties go to more moves: kinder to players.
+    if (gap <= bestGap) {
+      best = m;
+      bestGap = gap;
+    }
+  }
+  // The same games with `best` moves: wins that needed more are losses, and the others keep fewer moves spare.
+  const rescored = new Map<Bot, BotGame[]>(
+    [...games].map(([bot, list]) => [
+      bot,
+      list.map((g) => {
+        const won = g.won && g.used <= best;
+        return { ...g, won, total: won ? g.points + (best - g.used) * UNUSED_MOVE_POINTS : 0 };
+      }),
+    ]),
+  );
+  const tuned = { ...level, moves: best };
+  const report = summarize(tuned, rescored, runs, seed0);
+  return { level: { ...tuned, stars: report.suggested.stars, times: report.suggested.times, difficulty: report.difficulty }, report, hit: report.difficulty === difficulty && Math.abs(report.winRate - target) <= TUNE_TOLERANCE };
 }
 
 /**

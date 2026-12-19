@@ -3,8 +3,10 @@ import { buildCommonTextures, loadImages } from '../art/textures';
 import { sfx } from '../audio/sfx';
 import { GAME_W, textStyle } from '../config';
 import type { LevelDef } from '../core/types';
+import { t } from '../i18n';
 import { content, homeStadium, loadContent, teamById } from '../state/content';
 import { refreshAccount, save } from '../state/save';
+import { syncWallet } from '../state/wallet';
 import { layout } from '../ui/layout';
 
 /** A level sent by the admin panel's "Play test" button: #playtest=<base64url of the level JSON>[&pitch=rrggbb]. */
@@ -29,7 +31,7 @@ export class BootScene extends Phaser.Scene {
 
   create(): void {
     sfx.muted = save.muted;
-    this.add.text(GAME_W / 2, layout.H / 2, 'Warming up…', textStyle(56)).setOrigin(0.5);
+    this.add.text(GAME_W / 2, layout.H / 2, t('Warming up…'), textStyle(56)).setOrigin(0.5);
     // Let the loading text render for a frame before the (synchronous) texture work.
     this.time.delayedCall(30, () => void this.boot());
   }
@@ -38,6 +40,7 @@ export class BootScene extends Phaser.Scene {
     buildCommonTextures(this);
     await loadContent();
     await refreshAccount();
+    syncWallet();
     const team = teamById(save.team);
     await loadImages(this, [...content.teams.map((t) => t.badge), ...team.players.map((p) => p.photo), homeStadium(team).image]);
     const test = playtestLevel();

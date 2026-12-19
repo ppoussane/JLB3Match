@@ -16,7 +16,6 @@ import type {
   RemovedTile,
   Spawn,
   Special,
-  SpeedTimes,
   Step,
   Tile,
   TileKind,
@@ -87,38 +86,6 @@ const NEIGHBOURS: readonly Pos[] = [
 /** Points for each of the level's own moves still unused when the goals are done. Booster moves don't count. */
 export const UNUSED_MOVE_POINTS = 1000;
 
-export type SpeedTier = 'average' | 'top10' | 'record';
-
-export interface SpeedReward {
-  tier: SpeedTier;
-  bonus: number;
-}
-
-/**
- * The speed rewards in the order they are earned, with the share of the points each one adds. They stack:
- * a new record also beats the average and the top 10%, so it adds 50% in all.
- */
-export const SPEED_TIERS: readonly { tier: SpeedTier; share: number }[] = [
-  { tier: 'average', share: 0.1 },
-  { tier: 'top10', share: 0.15 },
-  { tier: 'record', share: 0.25 },
-];
-
-/**
- * The speed rewards a winning time earns: one for beating the average time, one more for beating the
- * top 10% time and one more for beating the record. Each adds its share of the points (match points plus
- * unused-move points), rounded to tens. A slower win earns none and loses nothing.
- */
-export function speedRewards(points: number, seconds: number, times: SpeedTimes): SpeedReward[] {
-  const earned: SpeedReward[] = [];
-  for (const { tier, share } of SPEED_TIERS) {
-    // Each reward needs the one before it, even if the times are out of order.
-    if (!(seconds < times[tier])) break;
-    earned.push({ tier, bonus: Math.round((points * share) / 10) * 10 });
-  }
-  return earned;
-}
-
 /** Stars for a finished level: at least 1 for a win. */
 export function starsFor(level: LevelDef, total: number): number {
   return Math.max(1, level.stars.filter((s) => total >= s).length);
@@ -152,6 +119,12 @@ export class Match3 {
   private nextId = 1;
   private nextBlockId = 1;
   private ballsSpawned = 0;
+  /**
+   * After a football goes in, the next one doesn't come down the same column: that column refills first, and
+   * the football waits for the second or third column that refills after it (ballSkip of them pass first).
+   */
+  private ballAvoid = -1;
+  private ballSkip = 0;
   /** Cells inside the level's shape. */
   private readonly cell: boolean[][];
   /** Each column's cells, top to bottom (row numbers). */
@@ -316,6 +289,8 @@ export class Match3 {
       nextId: this.nextId,
       nextBlockId: this.nextBlockId,
       ballsSpawned: this.ballsSpawned,
+      ballAvoid: this.ballAvoid,
+      ballSkip: this.ballSkip,
       cell: this.cell,
       colCells: this.colCells,
       ice: this.ice.map((row) => [...row]),
@@ -370,6 +345,13 @@ export class Match3 {
     if (!this.blockAt(p) && (!t || t.kind === 'ball')) return INVALID;
     this.history.push({ type: 'smash', a: p });
     return { valid: true, steps: this.resolve({ extra: [p] }) };
+  }
+
+  /** "Free Kick" booster: a shot across the whole row of a cell, which clears it like a striker. Doesn't use up a move. */
+  freeKick(p: Pos): MoveResult {
+    if (!this.isCell(p)) return INVALID;
+    this.history.push({ type: 'kick', a: p });
+    return { valid: true, steps: this.resolve({ seeds: [{ kind: 'row', pos: p, wave: 0 }] }) };
   }
 
   /** "Extra Moves" booster. Recorded so a replay knows about it. */
@@ -732,6 +714,8 @@ export class Match3 {
       removed.push({ ...this.removedInfo(t, { r, c }), wave: 0, dist: 0 });
       this.collect(t);
       this.grid[r][c] = null;
+      this.ballAvoid = c;
+      this.ballSkip = this.rng.int(2);
     }
     if (removed.length === 0) return null;
     const points = POINTS_PER_BALL * removed.length;
@@ -837,18 +821,40 @@ export class Match3 {
     return this.exitRow(c) - this.topRow(c) >= 2;
   }
 
+  /**
+   * Turns one of the pieces that just came in at the top of a column into a football, when the level needs
+   * another. Columns that already hold a football are left out, and so is the column the last football went in
+   * by: it refills first, and the new football comes down the second or third column that refills after it
+   * (columns that refill together count in a random order). Only tall columns take one, if the level has any.
+   */
   private maybeSpawnBall(spawns: Spawn[]): void {
     if (this.ballsSpawned >= this.ballsTarget() || this.countBalls() >= this.ballsMaxOnBoard()) return;
-    const atTop = spawns.filter((s) => s.to.r === this.topRow(s.to.c));
-    const tall = atTop.filter((s) => this.ballColumn(s.to.c));
-    const tops = tall.length > 0 ? tall : atTop;
-    if (tops.length === 0) return;
-    const s = this.rng.pick(tops);
-    s.tile.kind = 'ball';
-    s.tile.color = -1;
-    this.ballsSpawned++;
+    const anyTall = this.colCells.some((_, c) => this.ballColumn(c));
+    const withBall = new Set<number>();
+    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) if (this.grid[r][c]?.kind === 'ball') withBall.add(c);
+    // Only avoid the last column when there is somewhere else for a football to go.
+    const avoid = this.colCells.some((_, c) => c !== this.ballAvoid && !withBall.has(c) && (!anyTall || this.ballColumn(c))) ? this.ballAvoid : -1;
+    const atTop = spawns.filter((s) => s.to.r === this.topRow(s.to.c) && s.to.c !== avoid);
+    if (atTop.length === 0) return;
+    for (const s of this.rng.shuffle(atTop)) {
+      const c = s.to.c;
+      if (withBall.has(c) || (anyTall && !this.ballColumn(c))) continue;
+      if (this.ballSkip > 0) {
+        this.ballSkip--;
+        continue;
+      }
+      s.tile.kind = 'ball';
+      s.tile.color = -1;
+      this.ballsSpawned++;
+      this.ballAvoid = -1;
+      return;
+    }
   }
 
+  /**
+   * A board with no move: the free pieces swap places until there is a move (and no ready-made match). If no
+   * arrangement of these pieces has a move (too few of each player), some of them change into other players too.
+   */
   private shuffle(): Step {
     const positions: Pos[] = [];
     const tiles: Tile[] = [];
@@ -861,17 +867,36 @@ export class Match3 {
         }
       }
     const from = new Map(tiles.map((t, i) => [t.id, positions[i]]));
-    for (let attempt = 0; attempt < 200; attempt++) {
-      this.rng.shuffle(tiles);
+    const place = (): void =>
       tiles.forEach((t, i) => {
         this.grid[positions[i].r][positions[i].c] = t;
       });
-      if (this.findGroups().length === 0 && this.findHint()) break;
+    const good = (): boolean => this.findGroups().length === 0 && !!this.findHint();
+    let ok = false;
+    for (let attempt = 0; attempt < 200 && !ok; attempt++) {
+      this.rng.shuffle(tiles);
+      place();
+      ok = good();
+    }
+    const recolor: { id: number; color: number }[] = [];
+    if (!ok) {
+      // Plain players get new colours (specials keep theirs), each one that doesn't line up three.
+      const plain = tiles.filter((t) => t.special === 'none');
+      const before = new Map(plain.map((t) => [t.id, t.color]));
+      for (let attempt = 0; attempt < 200 && !ok; attempt++) {
+        for (const t of plain) t.color = -1;
+        tiles.forEach((t, i) => {
+          if (t.special === 'none') t.color = this.safeColor(positions[i].r, positions[i].c);
+        });
+        ok = good();
+      }
+      if (!ok) for (const t of plain) t.color = before.get(t.id)!;
+      else for (const t of plain) if (t.color !== before.get(t.id)) recolor.push({ id: t.id, color: t.color });
     }
     const moves = tiles
       .map((t, i) => ({ id: t.id, from: from.get(t.id)!, to: positions[i] }))
       .filter((m) => !samePos(m.from, m.to));
-    return { kind: 'shuffle', moves };
+    return recolor.length ? { kind: 'shuffle', moves, recolor } : { kind: 'shuffle', moves };
   }
 
   /** Shuffles the board if no move is possible. Returns the steps to animate (usually none). */

@@ -73,6 +73,9 @@ export interface SpeedTimes {
   record: number;
 }
 
+/** How hard a level plays, as simulated players find it (see content/simulate.ts). */
+export type Difficulty = 'easy' | 'medium' | 'hard' | 'very hard';
+
 export interface LevelDef {
   id: number;
   name: string;
@@ -82,14 +85,19 @@ export interface LevelDef {
   colors: number;
   /** Move limit: run out of moves before the goals are done and the level is lost. */
   moves: number;
-  /** Winning times that earn speed rewards (see speedRewards). */
+  /**
+   * Winning times from simulated players. Kept for the records and the admin panel's numbers: the game shows no
+   * clock and a win's score doesn't depend on its time any more.
+   */
   times: SpeedTimes;
   goals: Goal[];
-  /** Total score (match points, unused-move points and speed rewards) needed for 1, 2 and 3 stars. */
+  /** Total score (match points and unused-move points) needed for 1, 2 and 3 stars. */
   stars: [number, number, number];
   /** How many footballs can be on the board at once. */
   ballsOnBoard?: number;
   intro?: string;
+  /** Shown on the level map. Missing: no label. */
+  difficulty?: Difficulty;
   /** Shape and obstacles. Missing: a full rows x cols board with nothing on it. */
   board?: BoardDef;
 }
@@ -201,7 +209,8 @@ export type Step =
     }
   | { kind: 'fall'; moves: FallMove[]; spawns: Spawn[] }
   | { kind: 'goal'; removed: RemovedTile[]; points: number; score: number; goals: number[] }
-  | { kind: 'shuffle'; moves: FallMove[] };
+  /** No move was left: pieces swapped places, and `recolor` lists any that turned into other players. */
+  | { kind: 'shuffle'; moves: FallMove[]; recolor?: { id: number; color: number }[] };
 
 export interface MoveResult {
   valid: boolean;
@@ -211,5 +220,5 @@ export interface MoveResult {
 /** Every player action, in order, so a level can be replayed and verified. */
 export type HistoryEntry =
   | { type: 'swap' | 'force'; a: Pos; b: Pos }
-  | { type: 'smash'; a: Pos }
+  | { type: 'smash' | 'kick'; a: Pos }
   | { type: 'extraMoves'; count: number };

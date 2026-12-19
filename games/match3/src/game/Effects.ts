@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { darken, hexNum, lighten } from '../art/canvas';
 import { GAME_W, textStyle } from '../config';
 import { PIECES } from '../data/pieces';
+import { hasRtl } from '../i18n';
 import { DESIGN_H, layout } from '../ui/layout';
 import { delayP } from '../ui/ui';
 
@@ -283,18 +284,23 @@ export class Effects {
     });
   }
 
-  /** Big centred words whose letters bounce in one after another, then fly off (combo words, GOAL!, etc). */
+  /**
+   * Big centred words whose letters bounce in one after another, then fly off (combo words, GOAL!, etc).
+   * Persian letters join up, so a Persian text bounces in word by word instead, laid out right to left.
+   */
   async banner(text: string, color: string, size = 130, hold = 420, y = DESIGN_H * 0.42 + layout.mid): Promise<void> {
     const { scene } = this;
     const c = scene.add.container(GAME_W / 2, y).setDepth(65);
     const stroke = Math.round(size / 7);
+    const rtl = hasRtl(text);
     const letters: Phaser.GameObjects.Text[] = [];
     let x = 0;
-    for (const ch of text) {
+    for (const ch of rtl ? text.split(/( )/) : text) {
       if (ch === ' ') {
         x += size * 0.28;
         continue;
       }
+      if (!ch) continue;
       const t = scene.add.text(0, 0, ch, textStyle(size, color, { strokeThickness: stroke })).setOrigin(0.5);
       const g = t.context.createLinearGradient(0, 0, 0, t.height);
       g.addColorStop(0.15, lighten(color, 0.75));
@@ -306,7 +312,8 @@ export class Effects {
       x += w;
       letters.push(t);
     }
-    for (const t of letters) t.x -= x / 2;
+    // Centred; right to left, the first word goes on the right.
+    for (const t of letters) t.x = rtl ? x / 2 - t.x : t.x - x / 2;
     c.add(letters);
     c.setScale(Math.min(1, 1000 / x));
     const tint = hexNum(color);

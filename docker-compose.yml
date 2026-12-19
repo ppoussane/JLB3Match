@@ -1,4 +1,4 @@
-# The games on one server: MySQL 8.4 + the app (Matchday at /, Road Atlas at /race/, admin panel, API).
+# The games on one server: MySQL 8.4 + the app (Tarkib at /tarkib/, Jaddeh at /jaddeh/, admin panel, API).
 #   cp .env.example .env   # then set the passwords
 #   docker compose up -d --build
 # HTTPS with Caddy (set DOMAIN in .env first):

@@ -7,6 +7,7 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { ADMIN_SESSION_MS, findAdminSession } from './auth';
 import type { Queryable } from './db';
+import { localized } from './i18n';
 
 export const ADMIN_COOKIE = 'games_admin';
 
@@ -38,7 +39,7 @@ export function readCookie(header: string | undefined, name: string): string | n
  * What a phone needs to install a game: its manifest, icons and service worker (names and pictures, not the
  * game). Chrome fetches the manifest and icons without cookies, so they can't wait for the admin's.
  */
-const INSTALL_FILES = /^\/(race\/)?(manifest\.webmanifest|sw\.js|icons\/[\w.-]+\.png)$/;
+const INSTALL_FILES = /^\/(tarkib|jaddeh)\/(manifest\.webmanifest|sw\.js|icons\/[\w.-]+\.png)$/;
 
 /** Paths anyone may use while the games are admin-only. */
 const isOpen = (p: string): boolean =>
@@ -64,6 +65,6 @@ export function adminOnly(q: Queryable, now: () => Date): RequestHandler {
       res.redirect(302, `/admin/?next=${encodeURIComponent(req.originalUrl)}`);
       return;
     }
-    res.status(401).json({ error: 'admin_only', message: 'The games are not open to everyone yet: sign in to the admin panel first.' });
+    res.status(401).json({ error: 'admin_only', message: localized(req, 'The games are not open to everyone yet: sign in to the admin panel first.') });
   };
 }

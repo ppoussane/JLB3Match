@@ -44,6 +44,46 @@ describe('migrations', () => {
     expect(sql[2]).toMatch(/^CREATE TABLE IF NOT EXISTS builtin_updates \(/);
     expect(sql[2]).toMatch(/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci$/);
   });
+
+  it('adds the game each account signed up in, and works it out for older accounts', async () => {
+    const sql = splitSql(await readFile(path.join(migrations, '009_signup_game.sql'), 'utf8'));
+    expect(sql).toHaveLength(2);
+    expect(sql[0]).toBe("ALTER TABLE users ADD COLUMN signup_game ENUM('tarkib', 'jaddeh') NULL AFTER team_id");
+    expect(sql[1]).toMatch(/^UPDATE users u\s+SET u\.signup_game = CASE/);
+    expect(sql[1].split('(').length).toBe(sql[1].split(')').length);
+  });
+
+  it("adds admins' coin gifts and Tarkib's reported coins, keeping the wallet log's kinds", async () => {
+    const sql = splitSql(await readFile(path.join(migrations, '010_coin_grants.sql'), 'utf8'));
+    expect(sql).toHaveLength(3);
+    expect(sql[0]).toBe("ALTER TABLE race_wallet_log MODIFY kind ENUM('purchase', 'level_unlock', 'level_earning', 'admin_grant') NOT NULL");
+    expect(sql.slice(1).map((s) => /^CREATE TABLE IF NOT EXISTS (\w+) \(/.exec(s)?.[1])).toEqual(['coin_grants', 'tarkib_wallets']);
+    for (const s of sql.slice(1)) {
+      expect(s).toMatch(/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci$/);
+      expect(s.split('(').length).toBe(s.split(')').length);
+      expect(s).toContain('FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE');
+    }
+  });
+
+  it("moves Tarkib's coins into accounts: balances, a log of every change, and the gifts still waiting", async () => {
+    const sql = splitSql(await readFile(path.join(migrations, '011_tarkib_coins_follow_account.sql'), 'utf8'));
+    expect(sql.map((s) => s.split(/\s+/).slice(0, 3).join(' '))).toEqual([
+      'DELETE FROM tarkib_wallets',
+      'ALTER TABLE tarkib_wallets',
+      'CREATE TABLE IF',
+      'ALTER TABLE coin_grants',
+      'UPDATE coin_grants SET',
+      'INSERT INTO tarkib_coin_log',
+      'INSERT INTO tarkib_wallets',
+      'UPDATE coin_grants SET',
+    ]);
+    expect(sql[2]).toMatch(/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci$/);
+    expect(sql[2]).toContain('UNIQUE KEY uq_tarkib_coin_log_op (user_id, op)');
+    // Gifts games already picked up count as shown before the waiting ones are delivered.
+    expect(sql[4]).toContain('SET seen_at = delivered_at');
+    expect(sql[7]).toContain('SET delivered_at = created_at');
+    for (const s of sql) expect(s.split('(').length).toBe(s.split(')').length);
+  });
 });
 
 describe('config', () => {

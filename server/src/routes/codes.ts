@@ -1,19 +1,23 @@
 /**
- * Signing up and in with a one-time code sent by email or SMS (POST /api/auth/code and /api/auth/verify; see the
- * contract in @game/content/types). A new account still picks a username, which the games show; it has no
- * password. The same email address or phone number always signs in to the same account.
+ * Signing up and in with a one-time code texted to an Iranian mobile number (POST /api/auth/code and
+ * /api/auth/verify; see the contract in @game/content/types). Off unless SMS_SIGN_IN is on: the games then
+ * hide it (GET /api/auth/options) and these answer 403 sms_off. A new account still picks a username, which the
+ * games show; it has no password. A number a code proved always signs in to the same account (users.verified_phone);
+ * numbers players type in for their account aren't proved, so a code never signs in to those accounts. Players
+ * without an Iranian number sign in with Google (google.ts), when the server has it set up; the messages say so only then.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { Router, type Response } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import type { AuthResponse, CodeChannel, CodeSent } from '@game/content/types';
 import type { Deps } from '../app';
 import { createSession, userInfo } from '../auth';
-import { cleanCode, hashCode, masked, newCode, normalizeEmail, normalizePhone, sameHash } from '../contact';
+import { cleanCode, hashCode, masked, newCode, normalizePhone, sameHash } from '../contact';
 import { HttpError, invalid, isDuplicateKey } from '../errors';
+import type { GoogleAuth } from '../google';
 import { MessagingError, type Messenger } from '../messaging';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
 import { Serial } from '../serial';
-import { USERNAME_RE, obj, oneOf, str } from '../validate';
+import { obj, oneOf, parseUsername, signupGame, str } from '../validate';
 
 export const codeLimits = {
   /** Codes asked for per address (IP). */
@@ -23,9 +27,9 @@ export const codeLimits = {
 };
 
 export const CODE_MINUTES = 10;
-/** Seconds before the same address or number can get another code. */
+/** Seconds before the same number can get another code. */
 export const RESEND_SECONDS = 60;
-/** Codes per address or number per hour and per day, and wrong tries per code. */
+/** Codes per number per hour and per day, and wrong tries per code. */
 const PER_HOUR = 5;
 const PER_DAY = 10;
 const MAX_ATTEMPTS = 5;
@@ -33,7 +37,7 @@ const HOUR_MS = 3600 * 1000;
 /** Text messages the server sends per day at most (they cost money): SMS_DAILY_LIMIT. */
 const smsToday = { day: '', count: 0 };
 
-const CHANNELS: readonly CodeChannel[] = ['email', 'sms'];
+const CHANNELS: readonly CodeChannel[] = ['sms'];
 
 interface CodeRow {
   id: number;
@@ -51,11 +55,14 @@ interface UserRow {
   created_at: Date;
 }
 
-function destination(channel: CodeChannel, raw: unknown): string {
-  const to = channel === 'email' ? normalizeEmail(raw) : normalizePhone(raw);
-  if (!to) throw invalid(channel === 'email' ? 'Enter a valid email address.' : 'Enter a valid mobile number, like 0912 345 6789.');
+/** The number a code goes to. `google`: the server offers Google sign-in, so other numbers can use that. */
+function destination(raw: unknown, google: boolean): string {
+  const to = normalizePhone(raw);
+  if (!to) throw invalid('Enter a valid mobile number, like 0912 345 6789.');
   // Texts go to Iranian mobile numbers only: abroad they cost more, and open numbers invite SMS fraud.
-  if (channel === 'sms' && !to.startsWith('+989')) throw invalid('Codes by text message go to Iranian mobile numbers only. Use your email address instead.');
+  if (!to.startsWith('+989')) {
+    throw invalid(google ? 'Codes by text message go to Iranian mobile numbers only. Sign in with Google instead.' : 'Codes by text message go to Iranian mobile numbers only.');
+  }
   return to;
 }
 
@@ -66,14 +73,17 @@ function destination(channel: CodeChannel, raw: unknown): string {
 const newChallenge = (): string => randomBytes(18).toString('base64url');
 const hashChallenge = (challenge: string): string => createHash('sha256').update(challenge).digest('hex');
 
-export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
+export function codeRoutes(deps: Deps & { messenger: Messenger; google: GoogleAuth | null }): Router {
   const { db, log, now, messenger, config } = deps;
+  const google = !!deps.google;
   const r = Router();
   const byIp = (prefix: string) => (req: { ip?: string }) => `${prefix}:${clientKey(req.ip)}`;
-  // One code request per address at a time, so two sent at once can't both pass the limits below.
+  // One code request per number at a time, so two sent at once can't both pass the limits below.
   const perAddress = new Serial();
+  const smsOn: RequestHandler = (_req, _res, next) =>
+    next(config.smsSignIn ? undefined : new HttpError(403, 'sms_off', 'Signing in by text message is off for now. Use your username and password.'));
 
-  /** Sends a new code to an address, if its limits allow one. */
+  /** Sends a new code to a number, if its limits allow one. */
   const issue = async (channel: CodeChannel, to: string, res: Response): Promise<CodeSent> => {
     const t = now();
     const recent = await db.rows<{ created_at: Date }>(
@@ -86,14 +96,18 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
       throw new HttpError(429, 'rate_limited', `A code was just sent. You can ask for another one in ${wait} s.`, { retryAfter: wait });
     }
     const lastHour = recent.filter((c) => new Date(c.created_at).getTime() > t.getTime() - HOUR_MS).length;
-    if (lastHour >= PER_HOUR) throw new HttpError(429, 'rate_limited', 'Too many codes for this address. Try again in an hour.');
-    if (recent.length >= PER_DAY) throw new HttpError(429, 'rate_limited', 'Too many codes for this address today. Try again tomorrow.');
-    if (channel === 'sms' && messenger.delivers('sms')) {
+    if (lastHour >= PER_HOUR) throw new HttpError(429, 'rate_limited', 'Too many codes for this number. Try again in an hour.');
+    if (recent.length >= PER_DAY) throw new HttpError(429, 'rate_limited', 'Too many codes for this number today. Try again tomorrow.');
+    if (messenger.delivers(channel)) {
       const day = t.toISOString().slice(0, 10);
       if (smsToday.day !== day) Object.assign(smsToday, { day, count: 0 });
       if (smsToday.count >= config.smsDailyLimit) {
         log.warn(`SMS daily limit (${config.smsDailyLimit}) reached`);
-        throw new HttpError(503, 'sms_unavailable', "Text messages can't be sent right now. Try email, or try again tomorrow.");
+        throw new HttpError(
+          503,
+          'sms_unavailable',
+          google ? "Text messages can't be sent right now. Sign in with Google, or try again tomorrow." : "Text messages can't be sent right now. Try again tomorrow.",
+        );
       }
       smsToday.count++;
     }
@@ -111,7 +125,7 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
     try {
       await messenger.sendCode(channel, to, code, CODE_MINUTES);
     } catch (e) {
-      // Not sent: it mustn't count against the address.
+      // Not sent: it mustn't count against the number.
       await db.run('DELETE FROM auth_codes WHERE id = ?', [insertId]).catch(() => undefined);
       if (e instanceof MessagingError) throw new HttpError(503, 'send_failed', e.message);
       throw e;
@@ -121,17 +135,17 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
     return { to, challenge, expiresIn: CODE_MINUTES * 60, resendIn: RESEND_SECONDS };
   };
 
-  r.post('/code', rateLimit(codeLimits.send, byIp('code')), async (req, res) => {
+  r.post('/code', smsOn, rateLimit(codeLimits.send, byIp('code')), async (req, res) => {
     const body = obj(req.body);
     const channel = oneOf(body.channel, 'channel', CHANNELS);
-    const to = destination(channel, body.to);
+    const to = destination(body.to, google);
     res.json(await perAddress.run(`${channel}:${to}`, () => issue(channel, to, res)));
   });
 
-  r.post('/verify', rateLimit(codeLimits.verify, byIp('verify')), async (req, res) => {
+  r.post('/verify', smsOn, rateLimit(codeLimits.verify, byIp('verify')), async (req, res) => {
     const body = obj(req.body);
     const channel = oneOf(body.channel, 'channel', CHANNELS);
-    const to = destination(channel, body.to);
+    const to = destination(body.to, google);
     const code = cleanCode(body.code);
     if (!code) throw invalid('Enter the 6-digit code.');
     const challenge = str(body.challenge, 'challenge', { min: 16, max: 64, pattern: /^[\w-]+$/ });
@@ -150,8 +164,7 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
     // The right code: that try doesn't count (picking a free username may take a few).
     await db.run('UPDATE auth_codes SET attempts = attempts - 1 WHERE id = ? AND attempts > 0', [row.id]);
 
-    const column = channel === 'email' ? 'email' : 'phone';
-    const user = await db.one<UserRow>(`SELECT id, username, team_id, banned, created_at FROM users WHERE ${column} = ?`, [to]);
+    const user = await db.one<UserRow>('SELECT id, username, team_id, banned, created_at FROM users WHERE verified_phone = ?', [to]);
     if (user?.banned) throw new HttpError(403, 'banned', 'This account has been suspended.');
     let username: string | null = null;
     if (!user) {
@@ -159,7 +172,7 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
       if (body.username === undefined || body.username === null || body.username === '') {
         throw new HttpError(409, 'username_required', 'Pick a username for your new account.');
       }
-      username = str(body.username, 'Username', { pattern: USERNAME_RE, hint: 'Usernames are 3 to 20 letters, digits or underscores.' });
+      username = parseUsername(body.username);
       const taken = await db.one('SELECT id, username, password_hash, team_id, banned, created_at FROM users WHERE username = ?', [username]);
       if (taken) throw new HttpError(409, 'username_taken', 'That username is taken. Try another one.');
     }
@@ -175,14 +188,14 @@ export function codeRoutes(deps: Deps & { messenger: Messenger }): Router {
     } else {
       try {
         const { insertId } = await db.run(
-          `INSERT INTO users (username, password_hash, email, phone, team_id, created_at, last_seen_at) VALUES (?, '', ?, ?, NULL, ?, ?)`,
-          [username, channel === 'email' ? to : null, channel === 'sms' ? to : null, t, t],
+          `INSERT INTO users (username, password_hash, phone, phone_verified_at, team_id, signup_game, created_at, last_seen_at) VALUES (?, '', ?, ?, NULL, ?, ?, ?)`,
+          [username, to, t, signupGame(body, req.get('referer')), t, t],
         );
         info = { id: insertId, username: username!, teamId: null, createdAt: t.toISOString() };
         status = 201;
       } catch (e) {
         if (!isDuplicateKey(e)) throw e;
-        // Someone took the name (or signed up with this address) a moment ago.
+        // Someone took the name (or signed up with this number) a moment ago.
         throw new HttpError(409, 'username_taken', 'That username was just taken. Ask for a new code and pick another one.');
       }
     }

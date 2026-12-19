@@ -53,7 +53,7 @@ export function stadiumById(id: number | null | undefined): StadiumDef | undefin
 
 const FALLBACK_STADIUM: StadiumDef = {
   id: 0,
-  name: 'Matchday Park',
+  name: 'Tarkib Park',
   city: '',
   capacity: 40000,
   sky: 'night',

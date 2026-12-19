@@ -15,11 +15,6 @@ export function delayP(scene: Phaser.Scene, ms: number): Promise<void> {
   });
 }
 
-/** Seconds as minutes and seconds: 75 -> "1:15". */
-export function formatTime(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
 
 /** Rounded translucent panel with a soft edge. */
 export function panel(

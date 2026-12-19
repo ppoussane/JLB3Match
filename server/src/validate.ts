@@ -2,9 +2,12 @@
  * Input checks for request bodies. Each parser returns a clean copy with only the known fields, or throws
  * a 400 `invalid` error whose message says what is wrong.
  */
+import { DIFFICULTIES } from '@game/content/board';
 import { BEARDS, EYES, HAIR_STYLES, KIT_PATTERNS, MOUTHS, POSITIONS, SKIES } from '@game/content/types';
-import type { PlayerFace, Venue } from '@game/content/types';
-import type { BoardDef, BoardItem, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
+import type { PlayerFace, SignupGame, Venue } from '@game/content/types';
+import type { BoardDef, BoardItem, Difficulty, Goal, HistoryEntry, LevelDef, ObstacleType, Pos, SpeedTimes } from '@game/core/types';
+import { MAX_GIFT_COINS } from './admin-api';
+import { normalizePhone } from './contact';
 import { invalid, notFound } from './errors';
 
 export type Obj = Record<string, unknown>;
@@ -106,18 +109,65 @@ export function idOf(params: Record<string, string | undefined>, what: string, k
 export const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 
 /** `teamId` is optional: accounts made in Road Atlas pick a club later, in Matchday. */
-export function parseRegister(body: unknown): { username: string; password: string; teamId: number | null } {
-  const b = obj(body);
-  return {
-    username: str(b.username, 'Username', { pattern: USERNAME_RE, hint: 'Usernames are 3 to 20 letters, digits or underscores.' }),
-    password: str(b.password, 'Password', { min: 6, max: 200, trim: false }),
-    teamId: b.teamId === undefined || b.teamId === null ? null : int(b.teamId, 'Team', 1, 2 ** 31 - 1),
-  };
-}
+/** A new account's username (unique, ignoring case; the database checks that). */
+export const parseUsername = (v: unknown): string => str(v, 'Username', { pattern: USERNAME_RE, hint: 'Usernames are 3 to 20 letters, digits or underscores.' });
 
+/** An admin signing in. */
 export function parseLogin(body: unknown): { username: string; password: string } {
   const b = obj(body);
   return { username: str(b.username, 'Username', { min: 1, max: 40 }), password: str(b.password, 'Password', { min: 1, max: 200, trim: false }) };
+}
+
+/**
+ * A player signing in with a password: their username, or the email address of an account made with one (sign-up
+ * asked for an email address on 2026-12-09 and 10). Games from before email sign-in send `username`.
+ */
+export function parseSignIn(body: unknown): { login: string; password: string } {
+  const b = obj(body);
+  return {
+    login: str(b.login ?? b.username, 'Username', { min: 1, max: 190 }),
+    password: str(b.password, 'Password', { min: 1, max: 200, trim: false }),
+  };
+}
+
+/** The shortest password an account may have. */
+export const PASSWORD_MIN = 8;
+
+/** A password a player (or an admin, for a player) picks. */
+export const parseNewPassword = (v: unknown): string => str(v, 'Password', { min: PASSWORD_MIN, max: 200, trim: false });
+
+/**
+ * A mobile number a player gives, as +98912... (or another country's +...). Optional unless `required`: nothing, or an
+ * empty box, is null. Nothing checks yet that the number is theirs.
+ */
+export function parsePhone(v: unknown, required = false): string | null {
+  if (!required && (v === undefined || v === null || (typeof v === 'string' && v.trim() === ''))) return null;
+  const phone = normalizePhone(v);
+  if (!phone) throw invalid('Enter a valid mobile number, like 0912 345 6789.');
+  return phone;
+}
+
+/**
+ * The game an account is being made in: the one the request names (`game`), else the game's page it was sent from
+ * (this server serves both games, so browsers send it as the referrer), else null.
+ */
+export function signupGame(body: Record<string, unknown>, referer: string | undefined): SignupGame | null {
+  if (body.game === 'tarkib' || body.game === 'jaddeh') return body.game;
+  const path = /^https?:\/\/[^/]+(\/[^?#]*)/.exec(referer ?? '')?.[1] ?? '';
+  if (/^\/tarkib(\/|$)/.test(path)) return 'tarkib';
+  if (/^\/(jaddeh|race)(\/|$)/.test(path)) return 'jaddeh';
+  return null;
+}
+
+/** A new account (POST /api/auth/register): a username and a password, and a mobile number if the player gives one. */
+export function parseRegister(body: unknown): { username: string; password: string; phone: string | null; teamId: number | null } {
+  const b = obj(body);
+  return {
+    username: parseUsername(b.username),
+    password: parseNewPassword(b.password),
+    phone: parsePhone(b.phone),
+    teamId: b.teamId === undefined || b.teamId === null ? null : int(b.teamId, 'Team', 1, 2 ** 31 - 1),
+  };
 }
 
 function pos(v: unknown, label: string): Pos {
@@ -136,7 +186,8 @@ export function parseHistory(v: unknown, max = 3000): HistoryEntry[] {
       case 'force':
         return { type: h.type, a: pos(h.a, `Action ${i + 1} a`), b: pos(h.b, `Action ${i + 1} b`) };
       case 'smash':
-        return { type: 'smash', a: pos(h.a, `Action ${i + 1} a`) };
+      case 'kick':
+        return { type: h.type, a: pos(h.a, `Action ${i + 1} a`) };
       case 'extraMoves':
         return { type: 'extraMoves', count: int(h.count, `Action ${i + 1} count`, 0, 1000) };
       default:
@@ -319,6 +370,7 @@ export function parseLevelDef(v: unknown): Omit<LevelDef, 'id'> {
   if (l.ballsOnBoard !== undefined && l.ballsOnBoard !== null) def.ballsOnBoard = int(l.ballsOnBoard, 'Footballs on the board', 0, 20);
   const intro = l.intro === undefined || l.intro === null ? '' : str(l.intro, 'Intro', { max: 200 });
   if (intro) def.intro = intro;
+  if (l.difficulty !== undefined && l.difficulty !== null && l.difficulty !== '') def.difficulty = oneOf<Difficulty>(l.difficulty, 'Difficulty', DIFFICULTIES);
   if (l.board !== undefined && l.board !== null) def.board = parseBoard(l.board, rows, cols);
   return def;
 }
@@ -329,4 +381,13 @@ export function parseAdminCreate(body: unknown): { username: string; password: s
     username: str(b.username, 'Username', { pattern: /^[A-Za-z0-9_.-]{3,40}$/, hint: 'Admin usernames are 3 to 40 letters, digits, dots, dashes or underscores.' }),
     password: str(b.password, 'Password', { min: 8, max: 200, trim: false }),
   };
+}
+
+/** Coins an admin gives a player in one game (POST /api/admin/users/:id/coins). */
+export function parseCoinGift(body: unknown): { game: SignupGame; coins: number; note: string | null } {
+  const b = obj(body);
+  if (b.game !== 'tarkib' && b.game !== 'jaddeh') throw invalid('Pick the game: tarkib or jaddeh.');
+  const coins = int(b.coins, 'Coins', 1, MAX_GIFT_COINS);
+  const note = b.note === undefined || b.note === null ? '' : str(b.note, 'The note', { max: 200 });
+  return { game: b.game, coins, note: note || null };
 }

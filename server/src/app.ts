@@ -5,11 +5,15 @@ import type { Config } from './config';
 import type { ContentCache } from './content';
 import type { Db } from './db';
 import { HttpError } from './errors';
+import { localized } from './i18n';
 import { adminOnly } from './gate';
+import { createGoogleAuth, type GoogleAuth } from './google';
 import type { Logger } from './log';
 import { createMessenger, type Messenger } from './messaging';
+import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
 import { codeRoutes } from './routes/codes';
+import { googleRoutes } from './routes/google';
 import { publicRoutes } from './routes/public';
 import { raceRoutes } from './routes/race';
 
@@ -19,8 +23,10 @@ export interface Deps {
   content: ContentCache;
   log: Logger;
   now: () => Date;
-  /** Sends sign-in codes (default: from the config's SMTP and SMS settings). */
+  /** Sends sign-in codes (default: from the config's SMS settings). */
   messenger?: Messenger;
+  /** Exchanges Google sign-in codes (default: from the config's GOOGLE_CLIENT_ID and SECRET; null: no Google sign-in). */
+  google?: GoogleAuth | null;
 }
 
 /** Lets the listed origins (e.g. a Capacitor app) call the API. Tokens go in a header, so no cookies are involved. */
@@ -55,6 +61,22 @@ function staticBuild(dir: string): RequestHandler {
   });
 }
 
+/**
+ * Addresses that moved when the games did, to charehco.ir: Jaddeh (then Road Atlas) was at /race/, and Tarkib (then
+ * Matchday) at /, where the site's home page is now. The home page comes from the web server in front of this one
+ * (deploy/vps/setup-nginx.sh), so / only gets here without it: then it leads to Tarkib. /aadmin is a second way in to
+ * the admin panel.
+ */
+const movedPaths: RequestHandler = (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const p = req.path;
+  const query = req.url.slice(p.length);
+  if (p === '/race' || p.startsWith('/race/')) return res.redirect(301, `/jaddeh/${p.slice('/race/'.length)}${query}`);
+  if (p === '/aadmin' || p === '/aadmin/') return res.redirect(301, '/admin/');
+  if (p === '/' || p === '/index.html') return res.redirect(302, `/tarkib/${query}`);
+  next();
+};
+
 /** Single-page app fallback: paths without a file extension get index.html. */
 function spaFallback(dir: string, prefix: string): RequestHandler {
   const index = path.join(dir, 'index.html');
@@ -68,8 +90,10 @@ function spaFallback(dir: string, prefix: string): RequestHandler {
 export function errorHandler(log: Logger): ErrorRequestHandler {
   return (err, req, res, next) => {
     if (res.headersSent) return next(err);
+    // Messages in the game's language (Accept-Language: fa from the games in Persian).
+    const say = (message: string) => localized(req, message);
     if (err instanceof HttpError) {
-      res.status(err.status).json({ error: err.code, message: err.message, ...err.extra });
+      res.status(err.status).json({ error: err.code, message: say(err.message), ...err.extra });
       return;
     }
     const e = err as { type?: string; status?: number; statusCode?: number; message?: string };
@@ -79,12 +103,12 @@ export function errorHandler(log: Logger): ErrorRequestHandler {
     } else if (e.type === 'entity.too.large') {
       res.status(413).json({ error: 'too_large', message: 'The request body is too large.' });
     } else if (status === 404) {
-      res.status(404).json({ error: 'not_found', message: 'Not found.' });
+      res.status(404).json({ error: 'not_found', message: say('Not found.') });
     } else if (typeof status === 'number' && status >= 400 && status < 500) {
       res.status(status).json({ error: 'bad_request', message: e.message ?? 'Bad request.' });
     } else {
       log.error(`${req.method} ${req.originalUrl} failed`, err);
-      res.status(500).json({ error: 'server_error', message: 'Something went wrong on the server. Try again.' });
+      res.status(500).json({ error: 'server_error', message: say('Something went wrong on the server. Try again.') });
     }
   };
 }
@@ -102,6 +126,8 @@ export function createApp(deps: Deps): express.Express {
     next();
   });
 
+  // Before the admin-only gate, so old addresses lead everyone to the new ones.
+  app.use(movedPaths);
   // Until the games open to everyone: signed-in admins only (see gate.ts).
   if (config.adminOnly) app.use(adminOnly(deps.db, deps.now));
 
@@ -112,7 +138,10 @@ export function createApp(deps: Deps): express.Express {
   app.use('/api', express.json({ limit: '512kb' }));
   app.use('/api/admin', adminRoutes(deps));
   app.use('/api/race', raceRoutes(deps));
-  app.use('/api/auth', codeRoutes({ ...deps, messenger: deps.messenger ?? createMessenger(config, log) }));
+  // Google sign-in, if set up: off, the games hide its button and no message points players to it.
+  const google = deps.google !== undefined ? deps.google : config.google && createGoogleAuth(config.google, log, deps.now);
+  app.use('/api/auth', codeRoutes({ ...deps, google, messenger: deps.messenger ?? createMessenger(config, log) }), googleRoutes({ ...deps, google }));
+  app.use('/api', accountRoutes(deps));
   app.use('/api', publicRoutes(deps));
   app.use('/api', (req, _res, next) => next(new HttpError(404, 'not_found', `No API endpoint ${req.method} ${req.originalUrl}.`)));
 
@@ -141,20 +170,19 @@ export function createApp(deps: Deps): express.Express {
   } else {
     log.warn(`No admin build in ${config.adminDir}: /admin is not served (run npm run build).`);
   }
-  // Road Atlas, before Matchday: Matchday's page answers every other path without a file extension.
-  if (existsSync(path.join(config.raceDir, 'index.html'))) {
+  const games = [
+    ['/jaddeh', config.raceDir, 'Jaddeh'],
+    ['/tarkib', config.gameDir, 'Tarkib'],
+  ] as const;
+  for (const [prefix, dir, name] of games) {
+    if (!existsSync(path.join(dir, 'index.html'))) {
+      log.warn(`No ${name} build in ${dir}: ${prefix}/ is not served (run npm run build).`);
+      continue;
+    }
     // (Routes ignore a trailing slash, so check the path itself.)
-    app.get('/race', (req, res, next) => (req.path === '/race' ? res.redirect(301, '/race/') : next()));
-    app.use('/race', staticBuild(config.raceDir));
-    app.use(spaFallback(config.raceDir, '/race/'));
-  } else {
-    log.warn(`No Road Atlas build in ${config.raceDir}: /race/ is not served (run npm run build).`);
-  }
-  if (existsSync(path.join(config.gameDir, 'index.html'))) {
-    app.use(staticBuild(config.gameDir));
-    app.use(spaFallback(config.gameDir, '/'));
-  } else {
-    log.warn(`No game build in ${config.gameDir}: / is not served (run npm run build).`);
+    app.get(prefix, (req, res, next) => (req.path === prefix ? res.redirect(301, `${prefix}/`) : next()));
+    app.use(prefix, staticBuild(dir));
+    app.use(spaFallback(dir, `${prefix}/`));
   }
 
   app.use((req, _res, next) => next(new HttpError(404, 'not_found', `Nothing at ${req.path}.`)));

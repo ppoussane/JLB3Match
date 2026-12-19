@@ -8,16 +8,21 @@ import { cleanProgress, MAX_DISTANCE } from '@race/net/progress';
 import type { RaceEndReason, RacePerks, RaceRunResult, RaceRunStarted, RaceSaveResponse } from '@race/net/types';
 import type { Deps } from '../app';
 import { findAdminSession, userAuth } from '../auth';
+import { boardWithWins, challengeRun, challengeWins, inChallenge } from '../challenges';
 import type { Queryable } from '../db';
 import { HttpError, conflict, invalid, isDuplicateKey } from '../errors';
 import { ADMIN_COOKIE, readCookie } from '../gate';
 import { parseLimit } from '../leaderboard';
 import { json } from '../model';
+import { bestPassed } from '../notifications';
 import { ADMIN_TEST_COINS, maxRunDistance, raceBoard, raceCar, raceLevel, raceRank } from '../race';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { canDrive, findLevel } from '../userlevels';
 import { int, obj, routeId, str } from '../validate';
-import { raceLevelRoutes } from './race-levels';
+import { raceChallengeRoutes } from './race-challenges';
+import { raceCreatorRoutes, raceLevelRoutes } from './race-levels';
+import { raceNotificationRoutes } from './race-notifications';
+import { racePushRoutes } from './race-push';
 import { raceStoreRoutes } from './race-store';
 
 export const raceLimits = {
@@ -28,7 +33,8 @@ export const raceLimits = {
 /** Runs nobody finished are deleted after this long (see index.ts). */
 export const STALE_RUN_MS = 2 * 24 * 3600 * 1000;
 
-const REASONS: readonly RaceEndReason[] = ['fuel', 'wreck', 'flip'];
+/** quit: Save and quit in the pause menu (the run counts as far as it got). */
+const REASONS: readonly RaceEndReason[] = ['fuel', 'wreck', 'flip', 'quit'];
 
 interface SaveRow {
   progress: unknown;
@@ -73,6 +79,10 @@ export function raceRoutes(deps: Deps): Router {
   });
 
   r.use('/levels', raceLevelRoutes(deps));
+  r.use('/creators', raceCreatorRoutes(deps));
+  r.use('/challenges', raceChallengeRoutes(deps));
+  r.use('/notifications', raceNotificationRoutes(deps));
+  r.use('/push', racePushRoutes(deps));
   r.use(raceStoreRoutes(deps));
 
   r.get('/save', signedIn, async (req, res) => {
@@ -114,9 +124,10 @@ export function raceRoutes(deps: Deps): Router {
     const carId = str(body.carId, 'carId', { min: 1, max: 40 });
     const car = raceCar(carId);
     if (isUserLevelId(levelId)) {
-      // A player's level: its creator and the players who bought it may drive it.
+      // A player's level: its creator and the players who bought it may drive it, and whoever is taking on a challenge there.
       const level = await findLevel(db, userLevelNumber(levelId)!, u.id);
-      if (!level || !canDrive(level, u.id)) throw new HttpError(404, 'level_not_found', "That level isn't available.");
+      const open = !!level && level.status !== 'removed' && !level.creator_banned;
+      if (!open || !(canDrive(level, u.id) || (await inChallenge(db, u.id, levelId, now())))) throw new HttpError(404, 'level_not_found', "That level isn't available.");
       if (car) await db.run('UPDATE race_levels SET plays = plays + 1 WHERE id = ?', [level.id]);
     } else if (!raceLevel(levelId)) {
       throw new HttpError(404, 'level_not_found', "That level isn't available.");
@@ -159,7 +170,7 @@ export function raceRoutes(deps: Deps): Router {
       throw new HttpError(422, 'implausible_run', "That distance isn't possible in the time the run took, so it can't be counted.");
     }
 
-    const result = await db.tx(async (q): Promise<RaceRunResult> => {
+    const { result, before, beaten } = await db.tx(async (q): Promise<{ result: RaceRunResult; before: number; beaten: number[] }> => {
       const done = await q.run("UPDATE race_runs SET status = 'finished', finished_at = ?, distance = ?, coins = ?, reason = ? WHERE id = ? AND status = 'started'", [
         t,
         distance,
@@ -191,8 +202,16 @@ export function raceRoutes(deps: Deps): Router {
         ]);
       }
       const best = Math.max(before, distance);
-      return { best, newBest, rank: best > 0 ? await raceRank(q, run.level_id, best) : null };
+      const rank = best > 0 ? await raceRank(q, run.level_id, best) : null;
+      // Challenges the player is taking on here: this run may beat one.
+      const won = await challengeRun(q, u.id, run.level_id, distance, new Date(run.started_at), t);
+      const result: RaceRunResult = { best, newBest, rank, ...(won.wins.length > 0 ? { challenges: won.wins, wins: await challengeWins(q, u.id) } : {}) };
+      return { result, before, beaten: won.beaten };
     });
+    // The players a new best went past hear about it (those who lost a challenge to it heard already).
+    if (result.newBest) {
+      await bestPassed(db, u.id, run.level_id, before, distance, beaten, t).catch((e: unknown) => log.error('Road Atlas record notifications failed', e));
+    }
     res.json(result);
   });
 
@@ -204,7 +223,7 @@ export function raceRoutes(deps: Deps): Router {
     } else if (!raceLevel(levelId)) {
       throw new HttpError(404, 'level_not_found', 'Level not found.');
     }
-    res.json(await raceBoard(db, levelId, parseLimit(req.query.limit), req.user?.id ?? null));
+    res.json(await boardWithWins(db, await raceBoard(db, levelId, parseLimit(req.query.limit), req.user?.id ?? null)));
   });
 
   return r;

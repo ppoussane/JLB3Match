@@ -1,5 +1,5 @@
 /**
- * Admin API (prefix /api/admin), shared with the admin panel. Types only.
+ * Admin API (prefix /api/admin), shared with the admin panel. Types, and the limits on coin gifts.
  *
  * POST   /login {username, password}          -> AdminLoginResponse
  * GET    /me                                  -> { admin }
@@ -40,7 +40,11 @@
  * DELETE /levels/:id[?force=1]                -> { ok }        (409 level_has_runs without force)
  * GET    /users?search=&offset=&limit=        -> UsersResponse
  * POST   /users/:id/ban | /unban              -> { user }
+ * PUT    /users/:id/password {password}       -> { user }        (signs them out; closes their open password requests)
+ * POST   /users/:id/coins CoinGiftRequest     -> { user }        (into their account at once; 400 past what the game holds)
  * DELETE /users/:id                           -> { ok }
+ * GET    /password-requests                   -> PasswordRequestsResponse (forgotten passwords still open, newest first)
+ * POST   /password-requests/:id/dismiss       -> { ok }          (closed without a new password)
  * POST   /uploads (raw image body)            -> { url }
  *
  * Road Atlas:
@@ -48,13 +52,13 @@
  * PUT    /race/levels/:id {status}            -> { level: AdminRaceLevel }   (removed: gone for everyone)
  * GET    /race/purchases?store=&offset=&limit= -> AdminPurchasesResponse      (coins bought, newest first)
  */
-import type { LeaderboardResponse, PlayerDef, SeasonDef, StadiumDef, Status, TeamDef } from '@game/content/types';
+import type { LeaderboardResponse, PlayerDef, SeasonDef, SignupGame, StadiumDef, Status, TeamDef } from '@game/content/types';
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { UserLevelSettings } from '@race/game/userLevels';
 import type { CoinStore } from '@race/net/store';
 import type { RaceLevelStatus } from '@race/net/types';
 
-export type { LeaderboardResponse };
+export type { LeaderboardResponse, SignupGame };
 
 export interface AdminInfo {
   id: number;
@@ -133,21 +137,71 @@ export interface AdminSeason extends Omit<SeasonDef, 'levels'> {
 export interface AdminUser {
   id: number;
   username: string;
-  /** How they sign in with a code (accounts made with a password have neither). */
+  /** Accounts made on 2026-12-09 and 10 have an email address (nothing checked it), and Google accounts their Google one. */
   email: string | null;
+  /** The mobile number the player gave, if any (for a new password when they forget theirs). */
   phone: string | null;
-  /** null: no club yet (an account made in Road Atlas). */
+  /** Whether a texted code proved `phone`. Numbers players type in aren't checked yet. */
+  phoneVerified: boolean;
+  /** False for an account made with a texted code or Google, until an admin sets a password. */
+  hasPassword: boolean;
+  /** An admin set the password and the player hasn't picked their own since. */
+  passwordReset: boolean;
+  /** Tarkib's club. null: no club yet (an account made in Jaddeh that hasn't played Tarkib). */
   teamId: number | null;
+  /** The game the account was made in (accounts from before 2026-12-11: the one they played first). */
+  signupGame: SignupGame | null;
   banned: boolean;
   createdAt: string;
   lastSeenAt: string | null;
+  /** Tarkib's runs, and the ones won. */
   runs: number;
   wins: number;
+  /**
+   * Tarkib's coins, which follow the account since 2026-12-13, and when their game last synced them. Until it has (null),
+   * coins it kept on the player's device before aren't in `coins` yet: it moves them in at its first sync.
+   */
+  tarkibCoins: { coins: number; syncedAt: string | null };
+  /** Jaddeh: whether they have played it (a save or a run), their finished runs, the levels they made, and their coins. */
+  jaddeh: { played: boolean; runs: number; levels: number; coins: number };
+}
+
+/** The most coins an admin can give at once (an account holds no more than MAX_JADDEH_COINS or MAX_TARKIB_COINS in all). */
+export const MAX_GIFT_COINS = 100_000_000;
+/** The most coins a Jaddeh account holds (the game's MAX_BANK). */
+export const MAX_JADDEH_COINS = 100_000_000;
+/** The most coins a Tarkib account holds. */
+export { MAX_TARKIB_COINS } from '@game/content/coins';
+
+/** POST /users/:id/coins: coins for a player in one game. */
+export interface CoinGiftRequest {
+  game: SignupGame;
+  /** 1 to MAX_GIFT_COINS. */
+  coins: number;
+  /** Why, for the admins (kept with the gift; the player doesn't see it). */
+  note?: string;
 }
 
 export interface UsersResponse {
   users: AdminUser[];
   total: number;
+}
+
+/** A player who has forgotten their password and asked for a new one in a game. */
+export interface AdminPasswordRequest {
+  id: number;
+  userId: number;
+  username: string;
+  /** Where they asked for the new password to go. */
+  phone: string;
+  /** The number on their account, if any. The same as `phone`: most likely the player. Different: check first. */
+  accountPhone: string | null;
+  banned: boolean;
+  createdAt: string;
+}
+
+export interface PasswordRequestsResponse {
+  requests: AdminPasswordRequest[];
 }
 
 export type StadiumInput = Omit<StadiumDef, 'id'>;

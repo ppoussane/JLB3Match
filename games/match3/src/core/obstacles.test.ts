@@ -255,7 +255,7 @@ describe('replays', () => {
     expect(again.toString()).toBe(game.toString());
     expect(again.score).toBe(game.score);
     expect(again.movesLeft).toBe(game.movesLeft);
-    expect(scoreRun(again, 40, level.times)).toEqual(scoreRun(game, 40, level.times));
+    expect(scoreRun(again)).toEqual(scoreRun(game));
   });
 
   it('rejects a history that does not belong to the board', () => {

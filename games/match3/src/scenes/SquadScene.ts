@@ -2,8 +2,9 @@ import Phaser from 'phaser';
 import { type Lineup, ensureLineupTextures, ensurePlayerCard, ensureStadiumTexture, loadImages, tileKey } from '../art/textures';
 import { sfx } from '../audio/sfx';
 import { FONT_BODY, GAME_W, textStyle } from '../config';
-import type { PlayerDef } from '../content/types';
+import type { PlayerDef, Position } from '../content/types';
 import { goalIcon } from '../game/Hud';
+import { num, t } from '../i18n';
 import { findLevel, teamById, venueFor } from '../state/content';
 import { lineupFor, save, saveLineup } from '../state/save';
 import { syncLayout } from '../ui/layout';
@@ -11,6 +12,8 @@ import { Button, fadeIn, goTo, panel } from '../ui/ui';
 import { PIECES } from '../data/pieces';
 
 const PER_PAGE = 12;
+/** Positions as the squad cards show them. */
+const POSITION: Record<Position, string> = { GK: t('GK'), DF: t('DF'), MF: t('MF'), FW: t('FW') };
 const label = (size: number, color = '#9fc3ff'): Phaser.Types.GameObjects.Text.TextStyle =>
   textStyle(size, color, { font: FONT_BODY, strokeThickness: 0, shadow: false });
 
@@ -51,7 +54,7 @@ export class SquadScene extends Phaser.Scene {
     }
     const team = teamById(save.team);
     const stadium = venueFor(ref.season, ref.index, team);
-    const wait = this.add.text(GAME_W / 2, L.H / 2, 'Warming up…', textStyle(56)).setOrigin(0.5);
+    const wait = this.add.text(GAME_W / 2, L.H / 2, t('Warming up…'), textStyle(56)).setOrigin(0.5);
     // Photos (players, crest, stadium) load first, so the tiles and background use them.
     void loadImages(this, [...team.players.map((p) => p.photo), team.badge, stadium.image]).then(() => {
       wait.destroy();
@@ -61,25 +64,25 @@ export class SquadScene extends Phaser.Scene {
       this.add.rectangle(GAME_W / 2, L.H / 2, GAME_W, L.H, 0x020713, 0.62);
 
       new Button(this, 92, 84 + L.top, { texture: 'rbtn', icon: 'ic-home', iconScale: 0.8, onClick: () => goTo(this, 'Map') });
-      this.add.text(GAME_W / 2, 66 + L.top, 'PICK YOUR PLAYERS', textStyle(60, '#ffcf3a')).setOrigin(0.5);
-      this.add.text(GAME_W / 2, 132 + L.top, `Level ${ref.index + 1}  ·  ${ref.level.name}`, textStyle(38, '#ffffff', { font: FONT_BODY, strokeThickness: 6 })).setOrigin(0.5);
+      this.add.text(GAME_W / 2, 66 + L.top, t('PICK YOUR PLAYERS'), textStyle(60, '#ffcf3a')).setOrigin(0.5);
+      this.add.text(GAME_W / 2, 132 + L.top, t('Level {n}  ·  {name}', { n: ref.index + 1, name: t(ref.level.name) }), textStyle(38, '#ffffff', { font: FONT_BODY, strokeThickness: 6 })).setOrigin(0.5);
 
       panel(this, 40, 190 + L.top, GAME_W - 80, 190, { radius: 34 });
-      this.add.text(80, 232 + L.top, 'GOALS', label(28)).setOrigin(0, 0.5);
+      this.add.text(80, 232 + L.top, t('GOALS'), label(28)).setOrigin(0, 0.5);
       this.goalsLayer = this.add.container(0, 0);
-      this.add.text(GAME_W - 80, 232 + L.top, 'MOVES', label(28)).setOrigin(1, 0.5);
-      this.add.text(GAME_W - 80, 290 + L.top, String(ref.level.moves), textStyle(58)).setOrigin(1, 0.5);
-      this.add.text(GAME_W - 80, 346 + L.top, `at ${stadium.name}`, label(28, '#ffe066')).setOrigin(1, 0.5);
+      this.add.text(GAME_W - 80, 232 + L.top, t('MOVES'), label(28)).setOrigin(1, 0.5);
+      this.add.text(GAME_W - 80, 290 + L.top, num(ref.level.moves), textStyle(58)).setOrigin(1, 0.5);
+      this.add.text(GAME_W - 80, 346 + L.top, t('at {stadium}', { stadium: stadium.name }), label(28, '#ffe066')).setOrigin(1, 0.5);
 
       panel(this, 40, 400 + L.mid, GAME_W - 80, 300, { radius: 34 });
-      this.add.text(GAME_W / 2, 440 + L.mid, 'ON THE PITCH  ·  tap a spot, then a player', label(32)).setOrigin(0.5);
+      this.add.text(GAME_W / 2, 440 + L.mid, t('ON THE PITCH  ·  tap a spot, then a player'), label(32)).setOrigin(0.5);
       this.slotsLayer = this.add.container(0, 0);
-      this.add.text(GAME_W / 2, 760 + L.mid, 'SQUAD', label(32)).setOrigin(0.5);
+      this.add.text(GAME_W / 2, 760 + L.mid, t('SQUAD'), label(32)).setOrigin(0.5);
       this.gridLayer = this.add.container(0, 0);
 
       new Button(this, GAME_W / 2, 1790 + L.bottom, {
         texture: 'btn-green',
-        label: 'KICK OFF',
+        label: t('KICK OFF'),
         fontSize: 68,
         onClick: () => {
           saveLineup(team, this.lineup.players);
@@ -106,7 +109,7 @@ export class SquadScene extends Phaser.Scene {
       const x = 120 + i * 170;
       const [key, scale] = goalIcon(g, this.lineup, 2);
       this.goalsLayer.add(this.add.image(x, 300 + this.top, key).setScale(scale * 0.72));
-      const n = g.type === 'score' ? `${Math.round(g.target / 100) / 10}k` : `×${g.count}`;
+      const n = g.type === 'score' ? t('{n}k', { n: Math.round(g.target / 100) / 10 }) : `×${num(g.count)}`;
       this.goalsLayer.add(this.add.text(x + 40, 318 + this.top, n, textStyle(34)).setOrigin(0, 0.5));
     });
   }
@@ -160,7 +163,7 @@ export class SquadScene extends Phaser.Scene {
       card.add(bg);
       card.add(this.add.image(0, -40, ensurePlayerCard(this, this.lineup.team, p)).setScale(0.95));
       card.add(this.add.text(0, 54, p.name, label(26, '#ffffff')).setOrigin(0.5).setWordWrapWidth(210));
-      card.add(this.add.text(0, 96, `#${p.number}  ·  ${p.position}`, label(24)).setOrigin(0.5));
+      card.add(this.add.text(0, 96, `#${num(p.number)}  ·  ${POSITION[p.position] ?? p.position}`, label(24)).setOrigin(0.5));
       if (slot >= 0) card.add(this.add.image(82, -100, tileKey(this.lineup, slot)).setScale(0.42));
       card.setSize(224, 262).setInteractive({ useHandCursor: true });
       card.on('pointerup', () => this.pickPlayer(p));
@@ -182,7 +185,7 @@ export class SquadScene extends Phaser.Scene {
       };
       arrow(-150, '‹');
       arrow(150, '›');
-      this.gridLayer.add(this.add.text(GAME_W / 2, y, `${this.page + 1} / ${pages}`, label(32, '#ffffff')).setOrigin(0.5));
+      this.gridLayer.add(this.add.text(GAME_W / 2, y, `${num(this.page + 1)} / ${num(pages)}`, label(32, '#ffffff')).setOrigin(0.5));
     }
   }
 
