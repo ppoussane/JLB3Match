@@ -11,7 +11,7 @@ import { challengeWins } from '../challenges';
 import { HttpError, invalid } from '../errors';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { Serial } from '../serial';
-import { averageStars, canDrive, findLevel, levelInfo, levelNumber, listLevels, MAX_LEVELS_PER_DAY, MAX_LEVELS_PER_PLAYER, type ListSort } from '../userlevels';
+import { averageStars, canDrive, findLevel, levelInfo, levelNumber, listLevels, MAX_LEVELS_PER_DAY, MAX_LEVELS_PER_PLAYER, mayNotMakeLevels, type ListSort } from '../userlevels';
 import { obj, int } from '../validate';
 import { changeCoins, readSave } from '../wallet';
 
@@ -40,7 +40,9 @@ export function raceLevelRoutes(deps: Deps): Router {
     const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit ?? '30'), 10) || 30));
     const offset = Math.min(100_000, Math.max(0, Number.parseInt(String(req.query.offset ?? '0'), 10) || 0));
     const { rows, total } = await listLevels(db, sort, viewer, limit, offset);
-    const out: RaceLevelList = { levels: rows.map((row) => levelInfo(row, viewer)), total };
+    // The player's own list also says when an admin has stopped them from making levels, before they build another.
+    const stopped = sort === 'mine' && (await mayNotMakeLevels(db, viewer!));
+    const out: RaceLevelList = { levels: rows.map((row) => levelInfo(row, viewer)), total, ...(stopped ? { stopped } : {}) };
     res.json(out);
   });
 
@@ -55,6 +57,7 @@ export function raceLevelRoutes(deps: Deps): Router {
 
   r.post('/', signedIn, rateLimit(levelLimits.writes, byUser), async (req, res) => {
     const u = req.user!;
+    if (await mayNotMakeLevels(db, u.id)) throw new HttpError(403, 'levels_banned', 'An admin has stopped you from making levels.');
     const body = obj(req.body);
     const name = cleanLevelName(body.name);
     if (!name) throw invalid(NAME_HINT);
@@ -93,6 +96,9 @@ export function raceLevelRoutes(deps: Deps): Router {
     const price = body.price === undefined ? Number(row.price) : (body.price as number);
     const status = body.status === undefined ? row.status : body.status;
     if (status !== 'published' && status !== 'hidden') throw invalid('status must be published or hidden.');
+    // What an admin decided about a level (routes/admin-race.ts) stays.
+    if (row.admin_named_at && name !== row.name) throw new HttpError(409, 'level_renamed', "An admin gave this level its name, so you can't change it.");
+    if (row.admin_hidden_at && status === 'published') throw new HttpError(409, 'level_unpublished', "An admin unpublished this level, so you can't list it.");
     await db.run('UPDATE race_levels SET name = ?, price = ?, status = ?, updated_at = ? WHERE id = ?', [name, price, status, now(), row.id]);
     const updated = await findLevel(db, row.id, u.id);
     res.json(levelInfo(updated!, u.id));

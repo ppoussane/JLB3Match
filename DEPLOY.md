@@ -139,6 +139,8 @@ The update that added Google sign-in brings migration `005_google_sign_in.sql`: 
 
 The update that made sign-in a username and a password brings migration `008_username_sign_in.sql`: a mobile number on an account no longer has to be unique (only numbers proven by a texted code are, for signing in with codes), a mark on passwords an admin set, and the forgotten-password requests the admin panel answers. Nothing existing changes, and accounts made with an email address still sign in with it.
 
+The update that gave Jaddeh its own pages in the admin panel brings migration `014_jaddeh_admin.sql`: marks for players an admin stopped from making levels and for levels an admin renamed or unpublished, and a table for the bugs players report, whose answers go out as notifications. Nothing existing changes.
+
 ## Without Docker
 
 Needs Node.js 24 and MySQL 8.4.

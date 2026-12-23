@@ -75,6 +75,12 @@ const FA: Readonly<Record<string, string>> = {
   "It's your own level: it's open for you already.": 'این مرحله‌ی خودت است و از قبل برایت باز است.',
   "You can't rate your own level.": 'نمی‌توانی به مرحله‌ی خودت امتیاز بدهی.',
   'Finish a run on this level first, then rate it.': 'اول یک بار این مرحله را تا آخر برو، بعد امتیاز بده.',
+  'An admin has stopped you from making levels.': 'مدیر بازی اجازه‌ی ساختن مرحله را از تو گرفته است.',
+  "An admin gave this level its name, so you can't change it.": 'اسم این مرحله را مدیر بازی گذاشته، برای همین نمی‌توانی عوضش کنی.',
+  "An admin unpublished this level, so you can't list it.": 'مدیر بازی این مرحله را از فهرست برداشته، برای همین نمی‌توانی دوباره آن را در فهرست بگذاری.',
+
+  // Bug reports (routes/race-reports.ts)
+  'Say what went wrong in a few words.': 'در چند کلمه بگو چه مشکلی پیش آمده.',
 
   // Coin store (routes/race-store.ts)
   'Unknown coin pack.': 'این بسته‌ی سکه ناشناخته است.',
@@ -109,6 +115,7 @@ const PATTERNS: readonly [RegExp, (...parts: string[]) => string][] = [
   [/^The price must be one of: ([\d, ]+) coins\.$/, (list) => `قیمت باید یکی از این‌ها باشد: ${persianNumbers(list)} سکه.`],
   [/^You can have (\d+) levels at most\. Hide or remove one first\.$/, (n) => `حداکثر ${persianNumbers(n)} مرحله می‌توانی داشته باشی. اول یکی را پنهان یا حذف کن.`],
   [/^You can make (\d+) levels a day\. Come back tomorrow!$/, (n) => `روزی ${persianNumbers(n)} مرحله می‌توانی بسازی. فردا دوباره بیا!`],
+  [/^Say it in (\d+) letters or fewer\.$/, (n) => `آن را در حداکثر ${persianNumbers(n)} حرف بنویس.`],
   [/^The price of “(.+)” is now ([\d,]+) coins\.$/s, (name, price) => `قیمت «${name}» حالا ${persianNumbers(price)} سکه است.`],
   [/^You need ([\d,]+) coins; your account has ([\d,]+)\.$/, (need, have) => `${persianNumbers(need)} سکه لازم داری؛ در حسابت ${persianNumbers(have)} سکه هست.`],
   [/^.+ Try again in a moment; your purchase is safe\.$/s, () => 'فروشگاه فعلاً جواب نمی‌دهد. کمی بعد دوباره امتحان کن؛ خریدت محفوظ است.'],

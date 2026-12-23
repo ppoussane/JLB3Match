@@ -1,34 +1,96 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AdminInfo } from '@server/admin-api';
 import { api, auth } from '../api';
-import { passwordRequestsStore, usePasswordRequests } from '../lib/store';
+import { count } from '../lib/format';
+import { openReportsStore, passwordRequestsStore, useOpenReports, usePasswordRequests } from '../lib/store';
 import { Link } from '../router';
 
-const NAV: { to: string; label: string; icon: string; match: string[] }[] = [
-  { to: '', label: 'Dashboard', icon: '◎', match: [''] },
-  { to: 'seasons', label: 'Seasons & levels', icon: '▦', match: ['seasons', 'levels'] },
-  { to: 'teams', label: 'Teams & players', icon: '⛉', match: ['teams'] },
-  { to: 'stadiums', label: 'Stadiums', icon: '⌂', match: ['stadiums'] },
-  { to: 'users', label: 'Players', icon: '☺', match: ['users'] },
-  { to: 'leaderboards', label: 'Leaderboards', icon: '★', match: ['leaderboards'] },
-  { to: 'race', label: 'Jaddeh', icon: '⛰', match: ['race'] },
-  { to: 'admins', label: 'Admins', icon: '⚿', match: ['admins'] },
+type Game = 'tarkib' | 'jaddeh';
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: string;
+  /** Sections whose pages it stands for, when there are more than its own. */
+  match?: string[];
+}
+
+/** Each game has its own menu; Jaddeh's pages are all under race/. */
+const GAMES: Record<Game, { name: string; home: string; play: string; nav: NavItem[] }> = {
+  tarkib: {
+    name: 'Tarkib',
+    home: '',
+    play: '/tarkib/',
+    nav: [
+      { to: '', label: 'Dashboard', icon: '◎' },
+      { to: 'seasons', label: 'Seasons & levels', icon: '▦', match: ['seasons', 'levels'] },
+      { to: 'teams', label: 'Teams & players', icon: '⛉' },
+      { to: 'stadiums', label: 'Stadiums', icon: '⌂' },
+      { to: 'leaderboards', label: 'Leaderboards', icon: '★' },
+    ],
+  },
+  jaddeh: {
+    name: 'Jaddeh',
+    home: 'race',
+    play: '/jaddeh/',
+    nav: [
+      { to: 'race', label: 'Overview', icon: '◎' },
+      { to: 'race/levels', label: 'Levels', icon: '⛰' },
+      { to: 'race/vehicles', label: 'Vehicles', icon: '⛟' },
+      { to: 'race/players', label: 'Players', icon: '☺' },
+      { to: 'race/coins', label: 'Coins', icon: '◉' },
+      { to: 'race/reports', label: 'Bug reports', icon: '⚑' },
+    ],
+  },
+};
+
+/** An account is the same one in both games, and so are the admins. */
+const BOTH: NavItem[] = [
+  { to: 'users', label: 'Accounts', icon: '▤' },
+  { to: 'admins', label: 'Admins', icon: '⚿' },
 ];
 
-/** The games on this server. */
-const GAMES = [
-  { href: '/tarkib/', label: 'Tarkib' },
-  { href: '/jaddeh/', label: 'Jaddeh' },
-];
+const GAME_KEY = 'games.admin.game';
+
+/** The game whose menu to show: the page's own; on a page of both games, the one last looked at. */
+function useGame(section: string): Game {
+  const own: Game | null = section === 'race' ? 'jaddeh' : BOTH.some((n) => n.to === section) ? null : 'tarkib';
+  useEffect(() => {
+    try {
+      if (own) localStorage.setItem(GAME_KEY, own);
+    } catch {
+      // storage blocked: those pages come with Tarkib's menu
+    }
+  }, [own]);
+  if (own) return own;
+  try {
+    return localStorage.getItem(GAME_KEY) === 'jaddeh' ? 'jaddeh' : 'tarkib';
+  } catch {
+    return 'tarkib';
+  }
+}
+
+/** How many of something wait for an admin (nothing when none do). */
+function Waiting({ n, what }: { n: number | null | undefined; what: string }) {
+  return n ? (
+    <span className="nav-count" title={`${count(n, what)} to answer`}>
+      {n}
+    </span>
+  ) : null;
+}
 
 export function Layout({ path, me, children }: { path: string; me: AdminInfo; children: ReactNode }) {
-  const section = path.split('/')[0];
+  const [section, page] = path.split('/');
+  const here = section === 'race' && page ? `race/${page}` : section;
+  const game = useGame(section);
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
-  // How many players wait for a new password, checked again on every page.
+  // How many players wait for a new password, and how many bug reports for an answer: checked again on every page.
   const requests = usePasswordRequests();
+  const reports = useOpenReports();
   useEffect(() => {
     passwordRequestsStore.refresh().catch(() => undefined);
+    openReportsStore.refresh().catch(() => undefined);
   }, [path]);
   const logout = async (): Promise<void> => {
     try {
@@ -38,6 +100,15 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
     }
     auth.set(null);
   };
+  const link = (n: NavItem, waiting?: ReactNode) => (
+    <Link key={n.to} to={n.to} className={`nav-link${(n.match ?? [n.to]).includes(here) ? ' active' : ''}`}>
+      <span className="nav-icon" aria-hidden>
+        {n.icon}
+      </span>
+      {n.label}
+      {waiting}
+    </Link>
+  );
   return (
     <div className={`shell${open ? ' nav-open' : ''}`}>
       <aside className="sidebar">
@@ -53,28 +124,23 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
           </button>
         </div>
         <nav>
-          {NAV.map((n) => (
-            <Link key={n.to} to={n.to} className={`nav-link${n.match.includes(section) ? ' active' : ''}`}>
-              <span className="nav-icon" aria-hidden>
-                {n.icon}
-              </span>
-              {n.label}
-              {n.to === 'users' && !!requests?.length && (
-                <span className="nav-count" title={`${requests.length} forgotten password${requests.length === 1 ? '' : 's'} to answer`}>
-                  {requests.length}
-                </span>
-              )}
-            </Link>
-          ))}
-          <div className="nav-heading">Play</div>
-          {GAMES.map((g) => (
-            <a key={g.href} href={g.href} target="_blank" rel="noopener" className="nav-link">
-              <span className="nav-icon" aria-hidden>
-                ▶
-              </span>
-              {g.label}
-            </a>
-          ))}
+          <div className="game-switch">
+            {(['tarkib', 'jaddeh'] as const).map((g) => (
+              <Link key={g} to={GAMES[g].home} className={g === game ? 'active' : ''}>
+                {GAMES[g].name}
+                {g === 'jaddeh' && game !== g && <Waiting n={reports} what="bug report" />}
+              </Link>
+            ))}
+          </div>
+          {GAMES[game].nav.map((n) => link(n, n.to === 'race/reports' && <Waiting n={reports} what="bug report" />))}
+          <a href={GAMES[game].play} target="_blank" rel="noopener" className="nav-link">
+            <span className="nav-icon" aria-hidden>
+              ▶
+            </span>
+            Play {GAMES[game].name}
+          </a>
+          <div className="nav-heading">Both games</div>
+          {BOTH.map((n) => link(n, n.to === 'users' && <Waiting n={requests?.length} what="forgotten password" />))}
         </nav>
         <div className="sidebar-foot">
           <span className="muted-light">Signed in as {me.username}</span>

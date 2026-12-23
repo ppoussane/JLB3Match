@@ -55,6 +55,12 @@ export const playerChallenges = (q: Queryable, userId: number, now: Date): Promi
     [userId, userId, new Date(now.getTime() - KEEP_ENDED_MS)],
   );
 
+/** All the challenges one player sent or got, or those set on one level, newest first (for the admin panel). */
+export const allChallenges = (q: Queryable, by: { userId: number } | { levelId: string }, limit: number): Promise<ChallengeRow[]> =>
+  'userId' in by
+    ? q.rows<ChallengeRow>(`${SELECT} WHERE c.challenger_id = ? OR c.opponent_id = ? ORDER BY c.id DESC LIMIT ?`, [by.userId, by.userId, limit])
+    : q.rows<ChallengeRow>(`${SELECT} WHERE c.level_id = ? ORDER BY c.id DESC LIMIT ?`, [by.levelId, limit]);
+
 /**
  * A level a challenge can be set on: null for one of the game's own, the level as the viewer sees it for a listed
  * player's level, and undefined for anything else (unknown, hidden or removed, or its maker banned).

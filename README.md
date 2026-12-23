@@ -9,7 +9,7 @@ The stack is TypeScript everywhere: [Phaser 4](https://phaser.io) for the games,
 | `games/match3` | **Tarkib** (code name Matchday), the football match-3 (Phaser), at `/tarkib/` |
 | `games/race` | **Jaddeh** (code name Road Atlas), the hill-climb racer (Phaser and React), at `/jaddeh/`. Details in [games/race/README.md](games/race/README.md) |
 | `server` | The game server: accounts for every game, Tarkib's content, verified scores and season tables, Jaddeh's cloud saves and leaderboards, the admin API (Express + MySQL) |
-| `admin` | The admin panel at `/admin/` (or `/aadmin`): levels, seasons, teams, players, stadiums, users (React) |
+| `admin` | The admin panel at `/admin/` (or `/aadmin`): Tarkib's levels, seasons, teams, players and stadiums, Jaddeh's levels, vehicles, players, coins and bug reports, and the accounts (React) |
 
 The site's home page (charehco.ir/, in English at /en/) has its own repository, `charehgames` (`~/charehgames` on this computer): plain HTML that nginx serves, passing the games' addresses on to this server.
 
@@ -41,7 +41,7 @@ npm run dev:server   # the server on :3000; the games' dev servers pass /api to 
 npm run dev:admin    # the admin panel on http://localhost:5181/admin/
 ```
 
-No MySQL on this computer? `npm run dev:memory` runs the same server with accounts, Jaddeh data and admin sign-in kept in memory (gone when it stops; Tarkib's levels and the admin panel's pages need MySQL).
+No MySQL on this computer? `npm run dev:memory` runs the same server with accounts, admin sign-in and Jaddeh's data kept in memory, Jaddeh's admin pages included (gone when it stops; Tarkib's levels and its admin pages need MySQL).
 
 Or the production build, all on one port (Tarkib at `/tarkib/`, Jaddeh at `/jaddeh/`, admin at `/admin/`, API at `/api`; `/` opens Tarkib, and Jaddeh's old address `/race/` leads to `/jaddeh/`):
 
@@ -89,15 +89,29 @@ Other commands: `npm test` runs every test (engine, server, admin, Jaddeh's save
 
 ## The admin panel
 
-Sign in at `/admin/` with the first admin from `.env` (add more admins and change passwords there).
+Sign in at `/admin/` with the first admin from `.env` (add more admins and change passwords there). The switch at the top goes between Tarkib's pages and Jaddeh's; the accounts and the admins are the same for both games.
+
+Tarkib:
 
 - **Seasons and levels:** create, order and publish seasons, set where each is played (home stadium or a list of stadiums in order), its pitch colour and its competition dates. Add, duplicate, order and publish levels. Only published levels in published seasons reach the game.
 - **Random levels:** one at a time ("New level"), or a whole season's at once ("Random levels": how many, the difficulty rising through the season or the same for all, the board size). Each is drawn from the shapes, obstacles and goals, then played by simulated players to set its moves for its difficulty. A level gets a name from a fixed list for its main goal (`RANDOM_NAMES` in `games/match3/src/content/generate.ts`, each with its Persian in `i18n/fa.ts`), one no other level of its season has while there are names left.
 - **Level editor:** pick a board size, paint the board (cells on and off, or start from a preset shape), place ice, frozen players, stones and buses, and set goals, moves, stars and times. It checks the level as you go, plays it 90 times with simulated players to suggest stars and times, and opens it in the game for a play test before you publish.
 - **Teams and players:** kits, crests, home stadiums and squads, with face settings or uploaded pictures, previewed as the game draws them.
 - **Stadiums:** name, city, capacity, colours, sky and an optional photo, with a live preview.
-- **Users and tables:** find players (by username, email or phone), ban or unban them, and see each season's tables. The dashboard shows plays and win rates per level.
-- **Jaddeh:** players' levels (search, filter by status, remove a level or put it back) and the coins bought through Cafe Bazaar and Myket, with totals per store.
+- **Dashboard and tables:** plays and win rates per level, and each season's tables.
+
+Jaddeh (`/admin/race`). A play is a run a signed-in player finished; guests' runs stay on their phones, so they aren't counted:
+
+- **Overview:** players, plays, time played, levels made, coins bought and open bug reports, the last 30 days' plays, and the most played levels and vehicles.
+- **Levels:** the game's own and the players', with how often each was played, by how many players, and how many opened it; most or least played first, over all time or the last days. A level's page adds who plays it, with which vehicles, how the runs ended and who opened it. A player's level can be renamed (its maker can't change the name afterwards), unpublished (off the game's lists, and its maker can't list it again; players who opened it keep it) or removed for everyone, and published again.
+- **Vehicles:** every car and motorcycle by how much it's driven, how many players own it, and how many drive it now.
+- **Players:** plays, levels made, challenges and coins bought, searched, filtered and sorted. A player's page has the levels they made and opened, what they play and drive, their challenges, their garage, coins bought, latest plays and bug reports. "Ban from making levels" stops them from making more (the ones they made stay as they are).
+- **Coins:** what players bought through Cafe Bazaar and Myket, with totals per store.
+- **Bug reports:** what players reported from the game, with the level, the vehicle and the phone or browser. Your answer reaches the player as a notification in the game (and as an alert on their phone, if they turned those on).
+
+Both games:
+
+- **Accounts:** find players by username, email or phone, ban or unban them, set a new password for one who forgot theirs, and give coins.
 
 ## Code map
 
@@ -116,7 +130,7 @@ Sign in at `/admin/` with the first admin from `.env` (add more admins and chang
 
 `games/race/src`: see [games/race/README.md](games/race/README.md). Its `net/` folder holds the account code: `types.ts` (the API contract, shared with the server), `progress.ts` (cleaning and merging saves, shared with the server, with tests), `session.ts` (the shared sign-in), `sync.ts` (cloud saves), `runs.ts` (leaderboard runs) and `api.ts`.
 
-`server/src`: `routes/public.ts` (accounts and Tarkib's API), `routes/codes.ts` and `messaging.ts` (sign-in codes by SMS), `routes/google.ts` and `google.ts` (signing in with Google), `routes/race.ts` and `race.ts` (Jaddeh's API: saves, runs, leaderboards), `routes/race-levels.ts` and `userlevels.ts` (players' levels), `routes/race-store.ts` and `stores.ts` (coins bought through Cafe Bazaar and Myket), `routes/admin*.ts` (the admin API), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run and the Title Race, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/`, the board painter in `pages/BoardPainter.tsx`.
+`server/src`: `routes/public.ts` (accounts and Tarkib's API), `routes/codes.ts` and `messaging.ts` (sign-in codes by SMS), `routes/google.ts` and `google.ts` (signing in with Google), `routes/race.ts` and `race.ts` (Jaddeh's API: saves, runs, leaderboards), `routes/race-levels.ts` and `userlevels.ts` (players' levels), `routes/race-store.ts` and `stores.ts` (coins bought through Cafe Bazaar and Myket), `routes/race-reports.ts` and `reports.ts` (bug reports and their answers), `routes/admin*.ts` (the admin API; its contract is `admin-api.ts`), `race-stats.ts` (the figures on Jaddeh's admin pages), `runs.ts` (score checks), `leaderboard.ts`, `livetimes.ts` (real players' times), `content.ts`, `seed.ts` (fills an empty database with the built-in content, and adds built-in seasons that came later, such as the Cup Run and the Title Race, to an older one once), and `migrations/` for the database. `server/test/memory-server.ts` is the in-memory server behind `npm run dev:memory`. `admin/src`: one file per page in `pages/` (Jaddeh's in `pages/race/`), the board painter in `pages/BoardPainter.tsx`.
 
 In the game's dev server, `window.__game` exposes the running level for testing in the browser console.
 

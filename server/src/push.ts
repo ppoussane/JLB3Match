@@ -138,7 +138,7 @@ export type PushLang = 'en' | 'fa';
 export interface PushMessage {
   title: string;
   body: string;
-  /** A newer alert about the same challenge, or the same level's record, takes the place of the older one. */
+  /** A newer alert about the same challenge, bug report or level's record takes the place of the older one. */
   tag: string;
   lang: PushLang;
   dir: 'ltr' | 'rtl';
@@ -167,6 +167,8 @@ interface NoteRow {
   actor_banned: number | null;
   level_id: string | null;
   challenge_id: number | null;
+  report_id: number | null;
+  report_answer: string | null;
   mine: number | null;
   theirs: number | null;
   flag: number;
@@ -181,11 +183,11 @@ export function pushMessage(n: NoteRow, lang: PushLang, players: ReadonlyMap<str
     : isUserLevelId(n.level_id)
       ? (players.get(n.level_id)?.name ?? say(lang, 'A removed level'))
       : say(lang, LEVELS.find((l) => l.id === n.level_id)?.name ?? n.level_id);
-  const { text, vars } = noteWords({ kind: n.kind, mine: n.mine, theirs: n.theirs, flag: Number(n.flag) === 1 });
+  const { text, vars } = noteWords({ kind: n.kind, mine: n.mine, theirs: n.theirs, flag: Number(n.flag) === 1, report: { answer: n.report_answer ?? '' } });
   return {
     title: say(lang, 'Jaddeh'),
     body: say(lang, text, { ...vars, name: n.actor_name ?? '?', level }),
-    tag: n.kind.startsWith('challenge_') ? `challenge-${n.challenge_id}` : `record-${n.level_id}`,
+    tag: n.kind.startsWith('challenge_') ? `challenge-${n.challenge_id}` : n.kind === 'report_answered' ? `report-${n.report_id}` : `record-${n.level_id}`,
     lang,
     dir: lang === 'fa' ? 'rtl' : 'ltr',
   };
@@ -227,8 +229,9 @@ export class Pusher {
     try {
       for (;;) {
         const notes = await this.db.rows<NoteRow>(
-          `SELECT n.id, n.user_id, n.game, n.kind, a.username AS actor_name, a.banned AS actor_banned, n.level_id, n.challenge_id, n.mine, n.theirs, n.flag, n.created_at, n.read_at
-             FROM notifications n LEFT JOIN users a ON a.id = n.actor_id
+          `SELECT n.id, n.user_id, n.game, n.kind, a.username AS actor_name, a.banned AS actor_banned, n.level_id, n.challenge_id, n.report_id, p.answer AS report_answer,
+                  n.mine, n.theirs, n.flag, n.created_at, n.read_at
+             FROM notifications n LEFT JOIN users a ON a.id = n.actor_id LEFT JOIN race_reports p ON p.id = n.report_id
             WHERE n.pushed_at IS NULL ORDER BY n.id LIMIT ${BATCH}`,
         );
         if (notes.length === 0) break;

@@ -5,12 +5,12 @@ import { MAX_TARKIB_COINS } from '@game/content/coins';
 import { MAX_JADDEH_COINS } from '../admin-api';
 import type { AdminInfo, AdminPasswordRequest, AdminUser, DashboardResponse, LevelStats, PasswordRequestsResponse, SignupGame, UsersResponse } from '../admin-api';
 import { adminAuth, createSession, deleteSession } from '../auth';
-import { normalizePhone } from '../contact';
 import { HttpError, invalid, isDuplicateKey, notFound } from '../errors';
 import { clearAdminCookie, setAdminCookie } from '../gate';
 import { parseKind, parseLimit, seasonLeaderboard } from '../leaderboard';
 import { iso } from '../model';
 import { RateLimiter, clientKey, rateLimit } from '../ratelimit';
+import { userSearch } from '../search';
 import { fakeVerify, hashPassword, hashToken, verifyPassword } from '../security';
 import { IMAGE_TYPES, MAX_UPLOAD_BYTES, saveImage, sniffImage } from '../uploads';
 import { idOf, obj, parseAdminCreate, parseCoinGift, parseLogin, parseNewPassword, str } from '../validate';
@@ -156,21 +156,9 @@ export function adminRoutes(deps: Deps): Router {
     const conditions: string[] = [];
     const params: unknown[] = [];
     if (search) {
-      // Usernames, and the email addresses and phone numbers players sign in with.
-      const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
-      let found = 'u.username LIKE ? OR u.email LIKE ? OR u.phone LIKE ?';
-      params.push(like, like, like);
-      // Phones are kept as +98912...: find 0912... (and Persian digits) too.
-      const phone = normalizePhone(search);
-      if (phone) {
-        found += ' OR u.phone = ?';
-        params.push(phone);
-      }
-      if (/^\d{1,10}$/.test(search)) {
-        found += ' OR u.id = ?';
-        params.push(Number(search));
-      }
-      conditions.push(`(${found})`);
+      const s = userSearch(search);
+      conditions.push(s.where);
+      params.push(...s.params);
     }
     // The players who signed up in one game.
     if (req.query.game === 'tarkib' || req.query.game === 'jaddeh') {
@@ -325,7 +313,7 @@ const USER_SELECT = `SELECT u.id, u.username, u.email, u.phone, u.phone_verified
        (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id) AS runs,
        (SELECT COUNT(*) FROM runs r WHERE r.user_id = u.id AND r.status = 'won') AS wins,
        (SELECT COUNT(*) FROM race_runs rr WHERE rr.user_id = u.id AND rr.status = 'finished') AS race_runs,
-       (SELECT COUNT(*) FROM race_levels rl WHERE rl.creator_id = u.id AND rl.status <> 'removed') AS race_levels,
+       (SELECT COUNT(*) FROM race_levels rl WHERE rl.creator_id = u.id) AS race_levels,
        EXISTS (SELECT 1 FROM race_saves s WHERE s.user_id = u.id) AS race_save,
        (SELECT s.progress->>'$.bank' FROM race_saves s WHERE s.user_id = u.id) AS race_coins,
        (SELECT w.coins FROM tarkib_wallets w WHERE w.user_id = u.id) AS tarkib_coins,

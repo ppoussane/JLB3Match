@@ -47,16 +47,26 @@
  * POST   /password-requests/:id/dismiss       -> { ok }          (closed without a new password)
  * POST   /uploads (raw image body)            -> { url }
  *
- * Road Atlas:
- * GET    /race/levels?status=&search=&offset=&limit= -> AdminRaceLevelsResponse   (players' levels, newest first)
- * PUT    /race/levels/:id {status}            -> { level: AdminRaceLevel }   (removed: gone for everyone)
+ * Jaddeh (its own pages in the panel). A play is a run the server counted (guests' runs never reach it):
+ * GET    /race/overview                       -> AdminRaceOverview
+ * GET    /race/levels?kind=&status=&search=&sort=&period=&offset=&limit= -> AdminRaceLevelsResponse   (the game's own and players')
+ * GET    /race/levels/:id                     -> AdminRaceLevelDetails  (:id as the game has it: "tehran", "u12")
+ * PUT    /race/levels/:id AdminRaceLevelChange -> { level: AdminRaceLevel }   (a player's level: another name, unpublished, removed...)
+ * GET    /race/vehicles?period=               -> AdminRaceVehiclesResponse   (every vehicle, in garage order)
+ * GET    /race/players?filter=&search=&sort=&offset=&limit= -> AdminRacePlayersResponse
+ * GET    /race/players/:id                    -> AdminRacePlayerDetails
+ * POST   /race/players/:id/levels-ban | /levels-unban -> { player: AdminRacePlayer }   (whether they may make levels)
  * GET    /race/purchases?store=&offset=&limit= -> AdminPurchasesResponse      (coins bought, newest first)
+ * GET    /race/reports?status=&offset=&limit= -> AdminRaceReportsResponse     (bugs players reported, newest first)
+ * GET    /race/reports/open                   -> AdminRaceReportsOpen         (how many wait for an answer, for the menu)
+ * POST   /race/reports/:id/answer {answer}    -> { report: AdminRaceReport }  (the player gets it as a notification; again: a new answer)
+ * PUT    /race/reports/:id {status}           -> { report: AdminRaceReport }  (closed: put away without an answer; open: back again)
  */
 import type { LeaderboardResponse, PlayerDef, SeasonDef, SignupGame, StadiumDef, Status, TeamDef } from '@game/content/types';
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { UserLevelSettings } from '@race/game/userLevels';
 import type { CoinStore } from '@race/net/store';
-import type { RaceLevelStatus } from '@race/net/types';
+import type { RaceChallengeStatus, RaceEndReason, RaceLevelStatus } from '@race/net/types';
 
 export type { LeaderboardResponse, SignupGame };
 
@@ -162,7 +172,7 @@ export interface AdminUser {
    * coins it kept on the player's device before aren't in `coins` yet: it moves them in at its first sync.
    */
   tarkibCoins: { coins: number; syncedAt: string | null };
-  /** Jaddeh: whether they have played it (a save or a run), their finished runs, the levels they made, and their coins. */
+  /** Jaddeh: whether they have played it (a save or a run), their finished runs, the levels they made (removed ones too), and their coins. */
   jaddeh: { played: boolean; runs: number; levels: number; coins: number };
 }
 
@@ -221,39 +231,221 @@ export interface AdminApiError {
   errors?: string[];
 }
 
-/** A Road Atlas level made by a player. */
-export interface AdminRaceLevel {
-  /** race_levels.id: the game calls it "u" + id (gameId). */
+// ---------------------------------------------------------------- Jaddeh
+
+/** A player, as the lists name them. */
+export interface AdminPerson {
   id: number;
-  gameId: string;
+  username: string;
+}
+
+/** A level ("tehran", "u12") or a vehicle ("toyota-corolla"), with the name to show for it. */
+export interface AdminRef {
+  id: string;
   name: string;
-  creator: { id: number; username: string; banned: boolean };
-  settings: UserLevelSettings;
-  /** Coins to open it. */
-  price: number;
-  /** published: listed; hidden: by its creator (buyers keep it); removed: by an admin (gone for everyone). */
-  status: RaceLevelStatus;
+  /** It's not in the game any more (a level goes with its maker's account), so there's nothing more to see. */
+  gone?: true;
+}
+
+/** Plays counted since the start, or in the last 30 or 7 days. */
+export const RACE_PERIODS = ['all', '30d', '7d'] as const;
+export type AdminRacePeriod = (typeof RACE_PERIODS)[number];
+
+/** How much something was played. */
+export interface AdminRacePlays {
+  /** Runs the server counted. */
   plays: number;
-  unlocks: number;
-  /** Average stars, and how many players rated it. */
+  /** The players who drove them. */
+  players: number;
+  /** Meters, and roughly how many seconds (a run left paused counts half an hour at most). */
+  distance: number;
+  seconds: number;
+  /** The longest run, in meters. */
+  best: number;
+  lastPlayedAt: string | null;
+}
+
+/** One of the game's own levels, or one a player made. */
+export interface AdminRaceLevel extends AdminRacePlays {
+  /** "tehran"; players' levels are "u" and their number. */
+  id: string;
+  name: string;
+  /** Where the road is. */
+  place: string;
+  /** Who made it. null: one of the game's own. */
+  creator: (AdminPerson & { banned: boolean; levelsBanned: boolean }) | null;
+  /** Coins to open it (0: open for everyone from the start). */
+  price: number;
+  /** published: listed; hidden: by its maker, or an admin (`unpublished`): buyers keep it; removed: gone for everyone. */
+  status: RaceLevelStatus;
+  /** An admin hid it, so its maker can't list it again. */
+  unpublished: boolean;
+  /** An admin gave it its name, so its maker can't change it. */
+  renamed: boolean;
+  /** Players who have it open: they paid for it (or picked it free, or it's open from the start). */
+  opened: number;
+  /** Players' levels: average stars, how many players rated it, and the coins its maker got from it. */
   rating: number;
   ratings: number;
-  /** Coins its creator got from its sales. */
   earned: number;
-  createdAt: string;
-  updatedAt: string;
+  /** null: one of the game's own. */
+  createdAt: string | null;
 }
+
+export const RACE_LEVEL_KINDS = ['all', 'game', 'players'] as const;
+export type AdminRaceLevelKind = (typeof RACE_LEVEL_KINDS)[number];
+/** hidden: by the maker; unpublished: by an admin. */
+export const RACE_LEVEL_STATES = ['published', 'hidden', 'unpublished', 'removed'] as const;
+export type AdminRaceLevelState = (typeof RACE_LEVEL_STATES)[number];
+export const RACE_LEVEL_SORTS = ['most_played', 'least_played', 'most_opened', 'least_opened', 'newest', 'oldest', 'best_rated', 'most_earned'] as const;
+export type AdminRaceLevelSort = (typeof RACE_LEVEL_SORTS)[number];
 
 export interface AdminRaceLevelsResponse {
   levels: AdminRaceLevel[];
+  /** How many there are with these filters, and all their plays together. */
+  total: number;
+  plays: number;
+  /** The plays of the most played one of them, to draw the others against. */
+  mostPlays: number;
+}
+
+/** Changes to a player's level (the game's own can't be changed). What isn't there stays as it is. */
+export interface AdminRaceLevelChange {
+  /** By the game's rules: 3 to 32 letters, digits or spaces. Its maker can't change it afterwards. */
+  name?: string;
+  /** published: back on the list; hidden: unpublished (its maker can't list it again); removed: gone for everyone. */
+  status?: RaceLevelStatus;
+}
+
+/** A finished run. */
+export interface AdminRaceRun {
+  id: number;
+  user: AdminPerson;
+  level: AdminRef;
+  vehicle: AdminRef;
+  distance: number;
+  coins: number;
+  reason: RaceEndReason | null;
+  startedAt: string;
+  finishedAt: string;
+}
+
+export interface AdminRaceChallenge {
+  id: number;
+  level: AdminRef;
+  challenger: AdminPerson;
+  opponent: AdminPerson;
+  /** The challenger's best, to beat, and the opponent's best since they accepted. */
+  target: number;
+  best: number | null;
+  status: RaceChallengeStatus;
+  winnerId: number | null;
+  createdAt: string;
+  endsAt: string;
+  finishedAt: string | null;
+}
+
+export interface AdminRaceLevelDetails {
+  level: AdminRaceLevel;
+  /** A player's level: the road's settings, and runs started on it (the count players see, abandoned ones too). */
+  settings: UserLevelSettings | null;
+  starts: number | null;
+  /** How the runs on it ended. */
+  endings: Record<RaceEndReason, number>;
+  /** What it was driven with, most plays first. */
+  vehicles: (AdminRef & AdminRacePlays)[];
+  /** Who has driven it, most plays first, and who opened it, latest first (LEVEL_PEOPLE of each at most). */
+  drivers: (AdminPerson & AdminRacePlays)[];
+  /** `at` and `price`: players' levels only (saves don't say when a level was opened). */
+  openers: (AdminPerson & { at: string | null; price: number | null })[];
+  recent: AdminRaceRun[];
+  challenges: AdminRaceChallenge[];
+  reports: AdminRaceReport[];
+}
+
+export interface AdminRaceVehicle extends AdminRacePlays {
+  id: string;
+  /** "Toyota Corolla Cross". */
+  name: string;
+  brand: string;
+  kind: 'car' | 'bike';
+  /** "Crossover", "Trail bike"... */
+  segment: string;
+  /** Coins (0: everyone starts with it). */
+  price: number;
+  /** Players who have it in their garage, and those who have it picked to drive. */
+  owners: number;
+  picked: number;
+}
+
+export interface AdminRaceVehiclesResponse {
+  vehicles: AdminRaceVehicle[];
+}
+
+/** A player as Jaddeh's pages list them. */
+export interface AdminRacePlayer {
+  id: number;
+  username: string;
+  banned: boolean;
+  /** An admin stopped them from making levels. */
+  levelsBanned: boolean;
+  createdAt: string;
+  /** In either game. */
+  lastSeenAt: string | null;
+  plays: number;
+  distance: number;
+  lastPlayedAt: string | null;
+  /** Levels they made, removed ones too. */
+  levels: number;
+  /** Coins in their save, and coins they bought in the stores. */
+  coins: number;
+  coinsBought: number;
+  challengesSent: number;
+  challengesReceived: number;
+  challengesWon: number;
+}
+
+/** makers: made a level; buyers: bought coins; challengers: sent or got a challenge; stopped: may not make levels. */
+export const RACE_PLAYER_FILTERS = ['all', 'makers', 'buyers', 'challengers', 'stopped', 'banned'] as const;
+export type AdminRacePlayerFilter = (typeof RACE_PLAYER_FILTERS)[number];
+export const RACE_PLAYER_SORTS = ['most_played', 'least_played', 'most_levels', 'most_challenges', 'most_bought', 'most_coins', 'last_seen', 'newest'] as const;
+export type AdminRacePlayerSort = (typeof RACE_PLAYER_SORTS)[number];
+
+export interface AdminRacePlayersResponse {
+  players: AdminRacePlayer[];
   total: number;
 }
+
+/** Everything one player has done in Jaddeh. */
+export interface AdminRacePlayerDetails {
+  player: AdminRacePlayer;
+  account: { email: string | null; phone: string | null; phoneVerified: boolean; signupGame: SignupGame | null; levelsBannedAt: string | null };
+  /** From their save (null: none yet): the vehicles they own, with upgrades bought, and the game's levels they opened. */
+  garage: { picked: AdminRef; owned: (AdminRef & { upgrades: number })[]; levels: AdminRef[]; level: AdminRef; savedAt: string } | null;
+  /** All their plays, by level and by vehicle, most plays first. */
+  played: AdminRacePlays;
+  byLevel: (AdminRef & AdminRacePlays)[];
+  byVehicle: (AdminRef & AdminRacePlays)[];
+  recent: AdminRaceRun[];
+  /** Levels they made, newest first. */
+  made: AdminRaceLevel[];
+  challenges: AdminRaceChallenge[];
+  /** Players' levels they opened, and the stars they gave. */
+  opened: { level: AdminRef; price: number; at: string }[];
+  ratings: { level: AdminRef; stars: number; at: string }[];
+  /** Coins the server added or took: bought, given by an admin, spent on players' levels, earned from their own. */
+  coinLog: { coins: number; kind: AdminCoinKind; level: AdminRef | null; at: string }[];
+  reports: AdminRaceReport[];
+}
+
+/** challenge_prize: for winning a challenge, when that still paid coins (2026-12-09). */
+export type AdminCoinKind = 'purchase' | 'level_unlock' | 'level_earning' | 'challenge_prize' | 'admin_grant';
 
 /** Coins bought in a store, after the store confirmed the purchase. */
 export interface AdminPurchase {
   id: number;
   /** null: the account was deleted since. */
-  user: { id: number; username: string } | null;
+  user: AdminPerson | null;
   store: CoinStore;
   productId: string;
   coins: number;
@@ -266,4 +458,69 @@ export interface AdminPurchasesResponse {
   total: number;
   /** All purchases so far, per store. */
   stores: { store: CoinStore; purchases: number; coins: number }[];
+  /** All coins bought for money (the test store's aren't), and who bought the most. */
+  bought: AdminCoinsBought;
+  buyers: (AdminPerson & { purchases: number; coins: number })[];
+  /** Coins that moved in players' accounts in other ways, all time: given, spent on players' levels, earned from them. */
+  moved: { kind: AdminCoinKind; times: number; coins: number }[];
+}
+
+export interface AdminCoinsBought {
+  coins: number;
+  purchases: number;
+  buyers: number;
+}
+
+export const RACE_REPORT_STATUSES = ['open', 'answered', 'closed'] as const;
+/** open: waits for an answer; closed: put away without one. */
+export type AdminRaceReportStatus = (typeof RACE_REPORT_STATUSES)[number];
+/** Characters an answer may have. */
+export const MAX_REPORT_ANSWER = 1000;
+
+/** A bug a player reported. */
+export interface AdminRaceReport {
+  id: number;
+  user: AdminPerson & { banned: boolean };
+  level: AdminRef | null;
+  vehicle: AdminRef | null;
+  message: string;
+  /** The language their game was in. */
+  lang: 'en' | 'fa';
+  /** "Android app · Android 14 · SM-A546E", "Chrome 131 · Windows". */
+  device: string;
+  status: AdminRaceReportStatus;
+  answer: string | null;
+  answeredAt: string | null;
+  answeredBy: string | null;
+  createdAt: string;
+}
+
+export interface AdminRaceReportsResponse extends AdminRaceReportsOpen {
+  reports: AdminRaceReport[];
+  total: number;
+}
+
+export interface AdminRaceReportsOpen {
+  /** Reports waiting for an answer. */
+  open: number;
+}
+
+export interface AdminRaceOverview {
+  /** Accounts made in Jaddeh, or that have played it; the ones made in the last 7 days. */
+  players: number;
+  newPlayers7d: number;
+  /** Players with a counted run in the last 7 days. */
+  active7d: number;
+  played: AdminRacePlays;
+  plays7d: number;
+  levels: { made: number; published: number; hidden: number; unpublished: number; removed: number };
+  challenges: { sent: number; going: number };
+  bought: AdminCoinsBought;
+  openReports: number;
+  /** Plays each day (Iran's) for the last 30 days, oldest first; days without any are there too. */
+  days: { day: string; plays: number; players: number }[];
+  /** The five most played levels and vehicles, all time. */
+  topLevels: (AdminRef & AdminRacePlays)[];
+  topVehicles: (AdminRef & AdminRacePlays)[];
+  recent: AdminRaceRun[];
 }

@@ -1,5 +1,8 @@
 import { type ButtonHTMLAttributes, type ChangeEvent, type InputHTMLAttributes, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../api';
+import { num } from '../lib/format';
+import { Link } from '../router';
 
 // ---------------------------------------------------------------- toasts
 
@@ -118,6 +121,7 @@ export function IconButton({ label, children, ...rest }: { label: string; childr
   );
 }
 
+/** Over the whole page, and outside of what opened it: a dialog opened from a table isn't styled like its cells. */
 export function Modal({ title, onClose, children, small, wide }: { title: string; onClose: () => void; children: ReactNode; small?: boolean; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -126,7 +130,7 @@ export function Modal({ title, onClose, children, small, wide }: { title: string
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  return (
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal${small ? ' modal-small' : ''}${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal aria-label={title}>
         <div className="modal-head">
@@ -137,7 +141,8 @@ export function Modal({ title, onClose, children, small, wide }: { title: string
         </div>
         <div className="modal-body">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -295,6 +300,68 @@ export function Card({ title, actions, children, className }: { title?: ReactNod
       )}
       {children}
     </section>
+  );
+}
+
+/** A headline number; with `to`, a link to the page that has more. */
+export function Stat({ label, value, hint, to }: { label: string; value: string; hint?: string; to?: string }) {
+  const inside = (
+    <>
+      <span className="stat-value">{value}</span>
+      <span className="stat-label">{label}</span>
+      {hint && <span className="stat-hint">{hint}</span>}
+    </>
+  );
+  return to === undefined ? (
+    <div className="stat">{inside}</div>
+  ) : (
+    <Link to={to} className="stat">
+      {inside}
+    </Link>
+  );
+}
+
+/** A few choices in a row, one of them on. */
+export function Tabs<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, ReactNode])[]; onChange: (v: T) => void }) {
+  return (
+    <div className="tabs" role="tablist" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={v} type="button" role="tab" aria-selected={value === v} className={`tab${value === v ? ' active' : ''}`} onClick={() => onChange(v)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A choice of a few in a list's toolbar. */
+export function Select<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
+  return (
+    <select className="pick" aria-label={label} title={label} value={value} onChange={(e) => onChange(e.target.value as T)}>
+      {options.map(([v, text]) => (
+        <option key={v} value={v}>
+          {text}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Steps through a long list, `size` at a time (nothing when it fits on one page). */
+export function Pager({ from, size, total, onChange }: { from: number; size: number; total: number; onChange: (from: number) => void }) {
+  if (total <= size && from === 0) return null;
+  return (
+    <div className="pager">
+      <Button small disabled={from === 0} onClick={() => onChange(Math.max(0, from - size))}>
+        ← Back
+      </Button>
+      <span className="muted">
+        {num(Math.min(from + 1, total))}–{num(Math.min(from + size, total))} of {num(total)}
+      </span>
+      <Button small disabled={from + size >= total} onClick={() => onChange(from + size)}>
+        More →
+      </Button>
+    </div>
   );
 }
 

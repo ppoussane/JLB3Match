@@ -19,6 +19,7 @@ import { codeLimits } from './routes/codes';
 import { raceLimits, STALE_RUN_MS } from './routes/race';
 import { challengeLimits } from './routes/race-challenges';
 import { pushLimits } from './routes/race-push';
+import { reportLimits } from './routes/race-reports';
 import { levelLimits } from './routes/race-levels';
 import { storeLimits } from './routes/race-store';
 import { applyBuiltinUpdates, ensureAdmin, seedIfEmpty } from './seed';
@@ -79,7 +80,7 @@ async function main(): Promise<void> {
       db.run('DELETE FROM notifications WHERE created_at < ? LIMIT 10000', [new Date(Date.now() - NOTIFICATION_DAYS * 24 * 3600 * 1000)]).catch((e) =>
         log.error('Notification cleanup failed', e),
       );
-      const limiters = [limits, adminLimits, raceLimits, codeLimits, levelLimits, storeLimits, challengeLimits, pushLimits].flatMap((group) => Object.values(group));
+      const limiters = [limits, adminLimits, raceLimits, codeLimits, levelLimits, storeLimits, challengeLimits, pushLimits, reportLimits].flatMap((group) => Object.values(group));
       for (const l of limiters) l.sweep();
     }, CLEANUP_MS),
     setInterval(() => void settleDueChallenges(db, new Date()).catch((e) => log.error('Ending challenges failed', e)), SETTLE_MS),

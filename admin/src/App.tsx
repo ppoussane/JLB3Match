@@ -13,12 +13,21 @@ import { Seasons } from './pages/Seasons';
 import { Stadiums } from './pages/Stadiums';
 import { TeamPage } from './pages/TeamPage';
 import { Teams } from './pages/Teams';
-import { RaceAdmin } from './pages/RaceAdmin';
+import { racePage } from './pages/race';
 import { Users } from './pages/Users';
 import { nextPage, usePath } from './router';
 
+function NoPage({ path }: { path: string }) {
+  return (
+    <div className="card">
+      <h2>Page not found</h2>
+      <p className="muted">There is nothing at /admin/{path}.</p>
+    </div>
+  );
+}
+
 function Page({ path, me }: { path: string; me: AdminInfo }) {
-  const [section, id] = path.split('/');
+  const [section, id, raceId] = path.split('/');
   switch (section) {
     case '':
       return <Dashboard />;
@@ -35,16 +44,11 @@ function Page({ path, me }: { path: string; me: AdminInfo }) {
     case 'leaderboards':
       return <Leaderboards />;
     case 'race':
-      return <RaceAdmin />;
+      return racePage(id, raceId) ?? <NoPage path={path} />;
     case 'admins':
       return <Admins me={me} />;
     default:
-      return (
-        <div className="card">
-          <h2>Page not found</h2>
-          <p className="muted">There is nothing at /admin/{path}.</p>
-        </div>
-      );
+      return <NoPage path={path} />;
   }
 }
 

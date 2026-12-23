@@ -155,6 +155,49 @@ p {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* A menu taller than the screen scrolls, with the brand and Sign out staying where they are. */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--navy-3) transparent;
+}
+
+/* Which game's menu it is. */
+.game-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  flex: none;
+  margin-bottom: 12px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--navy-2);
+}
+
+.game-switch a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px;
+  border-radius: 9px;
+  color: #c8d2ea;
+  font-weight: 600;
+}
+
+.game-switch a:hover {
+  color: #fff;
+  text-decoration: none;
+}
+
+.game-switch a.active {
+  background: #fff;
+  color: var(--navy);
+}
+
+.game-switch .nav-count {
+  margin: 0;
 }
 
 .nav-link {
@@ -184,7 +227,7 @@ p {
   opacity: 0.85;
 }
 
-/* Forgotten passwords waiting, on the Players link. */
+/* How many of something wait for an admin: forgotten passwords, bug reports. */
 .nav-count {
   margin-inline-start: auto;
   min-width: 20px;
@@ -260,6 +303,9 @@ p {
   .nav-open .sidebar-foot {
     display: flex;
     padding-top: 10px;
+  }
+  .nav-open .sidebar {
+    max-height: 100dvh;
   }
   .content {
     padding: 18px 16px 48px;
@@ -421,6 +467,17 @@ p {
   margin-bottom: 14px;
 }
 
+/* A choice of a few, as wide as its words (on phones, two next to each other). */
+.pick {
+  width: auto;
+}
+
+@media (max-width: 600px) {
+  .toolbar .pick {
+    flex: 1 1 40%;
+  }
+}
+
 .center-screen {
   min-height: 100vh;
   display: grid;
@@ -577,6 +634,11 @@ select:disabled {
 
 .search {
   max-width: 340px;
+}
+
+/* Next to a list's other choices, it gives up some of its width before they go to a second line. */
+.toolbar .search {
+  flex: 1 1 200px;
 }
 
 .field {
@@ -791,7 +853,17 @@ select:disabled {
   margin-left: 6px;
 }
 
-/* A player's coins in a game (Players page). */
+.pill-red {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.pill-amber {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+
+/* A player's coins in a game (Accounts page). */
 .coins {
   display: flex;
   align-items: center;
@@ -1236,6 +1308,376 @@ a.row-title:hover {
 .stat-hint {
   font-size: 0.78rem;
   color: #9fb0d6;
+}
+
+/* A tile that opens the page with more about its number. */
+a.stat {
+  color: #fff;
+}
+
+a.stat:hover {
+  background: var(--navy-2);
+  text-decoration: none;
+}
+
+a.stat .stat-label::after {
+  content: ' →';
+  color: #9fb0d6;
+}
+
+/* ------------------------------------------------------------ Jaddeh (pages/race) */
+
+.two-even {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 18px;
+}
+
+@media (max-width: 1100px) {
+  .two-even {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* What is known about a level or a player, in a line under its name. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  margin: -8px 0 18px;
+  color: var(--muted);
+}
+
+.facts > span:not(:last-child)::after {
+  content: '·';
+  margin: 0 7px;
+}
+
+.list-sum {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.list-note {
+  margin: 10px 0 0;
+}
+
+/* The list as it was, while another order or filter loads. */
+.stale {
+  opacity: 0.55;
+}
+
+.sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sort span {
+  opacity: 0.4;
+}
+
+.sort.on,
+.sort:hover {
+  color: var(--text);
+}
+
+.sort.on span {
+  opacity: 1;
+}
+
+/* Bars: one colour for how much of anything, square where they start and rounded where they end. */
+.bar {
+  display: block;
+  height: 10px;
+  border-left: 1px solid #cfd6e4;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--blue);
+}
+
+.bar-cell {
+  display: grid;
+  grid-template-columns: 3.2em minmax(64px, 130px);
+  align-items: center;
+  gap: 8px;
+}
+
+.compact .bar-cell {
+  grid-template-columns: 2.6em minmax(28px, 120px);
+}
+
+.bar-n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bars {
+  display: grid;
+  grid-template-columns: fit-content(48%) minmax(48px, 1fr) auto;
+  gap: 0 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.92rem;
+}
+
+.bars li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: 7px;
+}
+
+.bars li:hover {
+  background: #f4f6fb;
+}
+
+.bars-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bars-n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.more {
+  margin: 10px 0 0 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.more:hover {
+  text-decoration: underline;
+}
+
+/* Plays a day (DayColumns). */
+.chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 10px;
+}
+
+.chart-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin: -0.7em 0;
+  text-align: right;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.chart-plot {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  height: 190px;
+  background:
+    linear-gradient(#b9c3da, #b9c3da) 0 100% / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat;
+}
+
+.chart-plot:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 4px;
+}
+
+.chart-day {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 1px;
+}
+
+.chart-day i {
+  width: 100%;
+  max-width: 24px;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--blue);
+}
+
+.chart-day.on {
+  background: rgba(47, 111, 223, 0.1);
+}
+
+.chart-tip {
+  position: absolute;
+  left: clamp(5.5em, var(--x), calc(100% - 5.5em));
+  bottom: calc(var(--y) + 8px);
+  transform: translateX(-50%);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--navy);
+  color: #c8d2ea;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(11, 22, 48, 0.25);
+  pointer-events: none;
+}
+
+.chart-tip strong {
+  color: #fff;
+  font-size: 0.95rem;
+}
+
+.chart-days {
+  grid-column: 2;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.chart-days span {
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.chart-table {
+  margin-top: 14px;
+}
+
+.chart-table summary {
+  width: fit-content;
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.chart-table .table-wrap {
+  max-height: 340px;
+  max-width: 420px;
+  margin-top: 8px;
+  overflow: auto;
+}
+
+/* A list whose first column, the name, gets what room there is. */
+.name-first th:first-child {
+  width: 26%;
+}
+
+/* A name that breaks anywhere, rather than pushing a narrow table's last column out of sight. */
+.long-name {
+  overflow-wrap: anywhere;
+}
+
+/* A long table in a card keeps the card short. */
+.scroll {
+  max-height: 380px;
+  overflow: auto;
+}
+
+.scroll th,
+.chart-table th {
+  position: sticky;
+  top: 0;
+  background: var(--card);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.chips li {
+  padding: 3px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #f8f9fc;
+  font-size: 0.88rem;
+}
+
+.chips li.on {
+  border-color: var(--gold-dark);
+  background: var(--amber-bg);
+}
+
+/* A bug a player reported, and its answer. */
+.report {
+  max-width: 900px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.report header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.report-text,
+.report-answer p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.report-text {
+  margin: 8px 0 12px;
+}
+
+.report-answer {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #f6f8fc;
+}
+
+.report-answer p {
+  margin: 2px 0 0;
+}
+
+.report textarea {
+  resize: vertical;
+}
+
+.report-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 8px;
 }
 
 /* ------------------------------------------------------------ login */

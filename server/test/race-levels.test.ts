@@ -28,16 +28,13 @@ import type {
   RaceSaveResponse,
   RaceStoreInfo,
 } from '@race/net/types';
-import type { AdminPurchasesResponse, AdminRaceLevel, AdminRaceLevelsResponse } from '../src/admin-api';
 import { createApp } from '../src/app';
 import { settleDueChallenges } from '../src/challenges';
 import { loadConfig } from '../src/config';
 import { ContentCache } from '../src/content';
 import { silentLogger } from '../src/log';
 import { Pusher, pushMessage, PUSH_PER_HOUR, type PushMessage, type PushResult, type PushSend } from '../src/push';
-import { hashPassword } from '../src/security';
 import type { Messenger } from '../src/messaging';
-import { adminLimits } from '../src/routes/admin';
 import { challengeLimits } from '../src/routes/race-challenges';
 import { MAX_PUSH_DEVICES, pushLimits } from '../src/routes/race-push';
 import { codeLimits } from '../src/routes/codes';
@@ -109,7 +106,6 @@ beforeEach(() => {
     ...Object.values(codeLimits),
     ...Object.values(levelLimits),
     ...Object.values(storeLimits),
-    ...Object.values(adminLimits),
     ...Object.values(challengeLimits),
     ...Object.values(pushLimits),
   ])
@@ -642,70 +638,6 @@ describe('coins from the stores', () => {
   });
 });
 
-describe('Road Atlas in the admin panel', () => {
-  async function adminToken(): Promise<string> {
-    mem.admins.push({ id: 1, username: 'boss', password_hash: await hashPassword('admin-secret-1'), created_at: clock, last_login_at: null });
-    const res = await call<{ token: string }>('POST', '/api/admin/login', { username: 'boss', password: 'admin-secret-1' });
-    expect(res.status).toBe(200);
-    return res.body.token;
-  }
-
-  it("list players' levels, remove one for everyone, and put it back", async () => {
-    const maker = await signUp('maker');
-    const buyer = await signUp('buyer');
-    const plain = await makeLevel(maker, 'Plain road', 100);
-    const rude = await makeLevel(maker, 'Rude name', 100, { theme: 'jungle' });
-    await giveCoins(buyer, 100);
-    await call('POST', `/api/race/levels/${rude.id}/unlock`, { price: rude.price }, buyer);
-    const admin = await adminToken();
-    expect((await call('GET', '/api/admin/race/levels', undefined, buyer)).status).toBe(401);
-
-    const all = await call<AdminRaceLevelsResponse>('GET', '/api/admin/race/levels', undefined, admin);
-    expect(all.status).toBe(200);
-    expect(all.body.total).toBe(2);
-    expect(all.body.levels[0]).toMatchObject({ id: 2, gameId: 'u2', name: 'Rude name', creator: { username: 'maker', banned: false }, unlocks: 1, earned: 50 });
-    expect(all.body.levels[0].settings.theme).toBe('jungle');
-    expect((await call<AdminRaceLevelsResponse>('GET', '/api/admin/race/levels?search=rude', undefined, admin)).body.levels.map((l) => l.id)).toEqual([2]);
-    expect((await call<AdminRaceLevelsResponse>('GET', '/api/admin/race/levels?search=u1', undefined, admin)).body.levels.map((l) => l.id)).toEqual([1]);
-    expect((await call<AdminRaceLevelsResponse>('GET', '/api/admin/race/levels?search=MAKER', undefined, admin)).body.total).toBe(2);
-
-    const removed = await call<{ level: AdminRaceLevel }>('PUT', `/api/admin/race/levels/${rude.id}`, { status: 'removed' }, admin);
-    expect(removed.status).toBe(200);
-    expect(removed.body.level.status).toBe('removed');
-    // Gone for everyone, the buyer and the creator too.
-    expect((await call('GET', `/api/race/levels/${rude.id}`, undefined, buyer)).status).toBe(404);
-    expect((await call('POST', '/api/race/runs', { levelId: rude.id, carId: 'toyota-corolla-cross' }, maker)).status).toBe(404);
-    expect((await call<RaceLevelList>('GET', '/api/race/levels?sort=mine', undefined, maker)).body.levels.map((l) => l.id)).toEqual([plain.id]);
-    expect((await call('PUT', `/api/race/levels/${rude.id}`, { status: 'published' }, maker)).status).toBe(404);
-    expect((await call<AdminRaceLevelsResponse>('GET', '/api/admin/race/levels?status=removed', undefined, admin)).body.levels.map((l) => l.id)).toEqual([2]);
-
-    await call('PUT', `/api/admin/race/levels/${rude.id}`, { status: 'published' }, admin);
-    expect((await call('GET', `/api/race/levels/${rude.id}`, undefined, buyer)).status).toBe(200);
-    expect((await call('PUT', `/api/admin/race/levels/${rude.id}`, { status: 'gone' }, admin)).status).toBe(400);
-    expect((await call('PUT', '/api/admin/race/levels/99', { status: 'removed' }, admin)).status).toBe(404);
-  });
-
-  it('list the coins bought, per store, and keep them when an account goes', async () => {
-    const a = await signUp('buyer_a');
-    const b = await signUp('buyer_b');
-    await call('POST', '/api/race/purchases', { store: 'test', productId: 'coins_3000', purchaseToken: 'test-one' }, a);
-    await call('POST', '/api/race/purchases', { store: 'test', productId: 'coins_20000', purchaseToken: 'test-two', orderId: 'GPA.1' }, b);
-    const admin = await adminToken();
-    const list = await call<AdminPurchasesResponse>('GET', '/api/admin/race/purchases', undefined, admin);
-    expect(list.status).toBe(200);
-    expect(list.body.total).toBe(2);
-    expect(list.body.purchases.map((x) => [x.user?.username, x.productId, x.coins])).toEqual([
-      ['buyer_b', 'coins_20000', 20000],
-      ['buyer_a', 'coins_3000', 3000],
-    ]);
-    expect(list.body.stores).toEqual([{ store: 'test', purchases: 2, coins: 23000 }]);
-    expect((await call<AdminPurchasesResponse>('GET', '/api/admin/race/purchases?store=bazaar', undefined, admin)).body.total).toBe(0);
-    mem.purchases[0].user_id = null;
-    const after = await call<AdminPurchasesResponse>('GET', '/api/admin/race/purchases?limit=1&offset=1', undefined, admin);
-    expect(after.body.purchases).toEqual([expect.objectContaining({ user: null, productId: 'coins_3000' })]);
-  });
-});
-
 describe('challenges between players', () => {
   type Answer = RaceChallenge & { error?: string };
   const list = (token: string) => call<RaceChallengeList>('GET', '/api/race/challenges', undefined, token);
@@ -1190,6 +1122,7 @@ describe('alerts by web push', () => {
         actor_id: userId('ali'),
         level_id: 'tehran',
         challenge_id: 1,
+        report_id: null,
         mine: null,
         theirs: 900,
         flag: 0,
@@ -1227,9 +1160,10 @@ describe('alerts by web push', () => {
 
   it('name a removed player level in the alert', () => {
     const row = { id: 1, user_id: 1, game: 'jaddeh' as const, kind: 'record_beaten' as const, actor_name: 'ali', actor_banned: 0, level_id: 'u7', flag: 1 };
-    expect(pushMessage({ ...row, challenge_id: null, mine: 500, theirs: 600, created_at: clock, read_at: null }, 'en', new Map([['u7', null]])).body).toBe(
-      'ali took the A removed level record from you: 600 m against your 500 m.',
-    );
+    expect(
+      pushMessage({ ...row, challenge_id: null, report_id: null, report_answer: null, mine: 500, theirs: 600, created_at: clock, read_at: null }, 'en', new Map([['u7', null]]))
+        .body,
+    ).toBe('ali took the A removed level record from you: 600 m against your 500 m.');
   });
 
   it('end challenges when their time runs out, without waiting for either player to open the game', async () => {

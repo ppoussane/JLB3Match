@@ -17,9 +17,13 @@ export interface LevelRow {
   username: string;
   creator_banned: number;
   name: string;
+  /** When an admin named it: its maker can't change the name any more. */
+  admin_named_at: Date | null;
   settings: unknown;
   price: number;
   status: RaceLevelStatus;
+  /** When an admin unpublished it (status hidden): its maker can't list it again. */
+  admin_hidden_at: Date | null;
   plays: number;
   unlocks: number;
   rating_sum: number;
@@ -31,8 +35,8 @@ export interface LevelRow {
   my_stars: number | null;
 }
 
-const COLUMNS = `l.id, l.creator_id, u.username, u.banned AS creator_banned, l.name, l.settings, l.price, l.status, l.plays, l.unlocks,
-  l.rating_sum, l.rating_count, l.earned, l.created_at, k.user_id IS NOT NULL AS unlocked, r.stars AS my_stars`;
+const COLUMNS = `l.id, l.creator_id, u.username, u.banned AS creator_banned, l.name, l.admin_named_at, l.settings, l.price, l.status, l.admin_hidden_at,
+  l.plays, l.unlocks, l.rating_sum, l.rating_count, l.earned, l.created_at, k.user_id IS NOT NULL AS unlocked, r.stars AS my_stars`;
 const FROM = `FROM race_levels l
   JOIN users u ON u.id = l.creator_id
   LEFT JOIN race_level_unlocks k ON k.level_id = l.id AND k.user_id = ?
@@ -87,6 +91,12 @@ export function levelNumber(raw: unknown): number | null {
   return n !== null && Number.isSafeInteger(n) && n > 0 && n < 2 ** 32 ? n : null;
 }
 
+/** Whether an admin has stopped a player from making levels. */
+export async function mayNotMakeLevels(q: Queryable, userId: number): Promise<boolean> {
+  const row = await q.one<{ levels_banned_at: Date | null }>('SELECT levels_banned_at FROM users WHERE id = ?', [userId]);
+  return !!row?.levels_banned_at;
+}
+
 /** Whether the viewer may drive it: its creator, or a buyer, while an admin hasn't removed it. */
 export const canDrive = (row: LevelRow, viewerId: number | null): boolean =>
   row.status !== 'removed' && !row.creator_banned && viewerId !== null && (row.creator_id === viewerId || !!row.unlocked);
@@ -113,6 +123,7 @@ export function levelInfo(r: LevelRow, viewerId: number | null): RaceLevelInfo {
     unlocked: mine || !!Number(r.unlocked),
     myRating: r.my_stars === null || r.my_stars === undefined ? null : Number(r.my_stars),
     earned: mine ? Number(r.earned) : 0,
+    ...(mine && r.status === 'hidden' && r.admin_hidden_at ? { unpublished: true as const } : {}),
   };
 }
 

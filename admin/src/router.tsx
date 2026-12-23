@@ -51,6 +51,49 @@ export function usePath(): string {
   return path;
 }
 
+/** What each list was last set to: the ?... of its address. */
+const lastQuery = new Map<string, string>();
+
+/** A list's address with the filters, order and page it was left with, for links back to it. */
+export const asLeft = (path: string): string => path + (lastQuery.get(path) ?? '');
+
+/**
+ * A list's filters, order and page, kept in its address (?sort=newest&from=50), so they are still there after a look at
+ * something in the list, or a reload. What is as in `defaults` stays out of the address. `from` (where the page of the
+ * list starts) goes back to its default when anything else changes.
+ */
+export function useQuery<T extends Record<string, string>>(defaults: T): [T, (change: Partial<T>) => void] {
+  const [path] = useState(currentPath);
+  const read = (): T => {
+    const q = new URLSearchParams(location.search);
+    return Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, q.get(k) ?? v])) as T;
+  };
+  const [query, setQuery] = useState(read);
+  const text = (q: T): string => {
+    const set = Object.entries(q).filter(([k, v]) => v !== defaults[k]);
+    return set.length ? `?${new URLSearchParams(set)}` : '';
+  };
+  lastQuery.set(path, text(query));
+  useEffect(() => {
+    // Back, forward, or a link to this same page.
+    const update = (): void => {
+      if (currentPath() === path) setQuery(read());
+    };
+    window.addEventListener('popstate', update);
+    window.addEventListener('app:navigate', update);
+    return () => {
+      window.removeEventListener('popstate', update);
+      window.removeEventListener('app:navigate', update);
+    };
+  }, []);
+  const change = (c: Partial<T>): void => {
+    const next = { ...query, ...('from' in defaults ? { from: defaults.from } : {}), ...c };
+    history.replaceState(history.state, '', `${BASE}/${path}${text(next)}`);
+    setQuery(next);
+  };
+  return [query, change];
+}
+
 export function Link({ to, className, children, title }: { to: string; className?: string; children: ReactNode; title?: string }) {
   const onClick = (e: MouseEvent<HTMLAnchorElement>): void => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

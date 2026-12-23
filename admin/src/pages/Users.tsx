@@ -3,22 +3,21 @@ import { MAX_GIFT_COINS, MAX_JADDEH_COINS, MAX_TARKIB_COINS } from '@server/admi
 import type { AdminPasswordRequest, AdminUser, CoinGiftRequest, SignupGame, UsersResponse } from '@server/admin-api';
 import { api } from '../api';
 import { Crest } from '../components/art';
-import { Button, Card, ErrorBox, Field, Modal, NumberInput, PageHeader, Spinner, confirmDialog, toast, toastError } from '../components/ui';
-import { ago, date, num, phone } from '../lib/format';
+import { Button, Card, ErrorBox, Field, Modal, NumberInput, PageHeader, Pager, Spinner, Tabs, confirmDialog, toast, toastError } from '../components/ui';
+import { ago, count, date, num, phone } from '../lib/format';
 import { useDebounced, useLoad } from '../lib/hooks';
 import { passwordRequestsStore, usePasswordRequests, useTeams } from '../lib/store';
+import { Link, useQuery } from '../router';
 
 const PAGE = 50;
 
 const GAME_NAME: Record<SignupGame, string> = { tarkib: 'Tarkib', jaddeh: 'Jaddeh' };
 /** The tabs over the list: everyone, or the players who made their account in one game. */
-const GAME_TABS: { key: SignupGame | ''; label: string }[] = [
-  { key: '', label: 'All' },
-  { key: 'tarkib', label: 'Joined in Tarkib' },
-  { key: 'jaddeh', label: 'Joined in Jaddeh' },
+const GAME_TABS: [string, string][] = [
+  ['', 'All'],
+  ['tarkib', 'Joined in Tarkib'],
+  ['jaddeh', 'Joined in Jaddeh'],
 ];
-
-const count = (n: number, one: string, many = `${one}s`): string => `${num(n)} ${n === 1 ? one : many}`;
 
 /** Who gets a new password: a player, and the request they sent if they asked for it. */
 interface Resetting {
@@ -29,9 +28,8 @@ interface Resetting {
 }
 
 export function Users() {
-  const [search, setSearch] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [game, setGame] = useState<SignupGame | ''>('');
+  const [{ search, game, from }, set] = useQuery({ search: '', game: '', from: '0' });
+  const offset = Number(from) || 0;
   const q = useDebounced(search.trim(), 300);
   const users = useLoad(
     () => api.get<UsersResponse>(`/users?search=${encodeURIComponent(q)}&offset=${offset}&limit=${PAGE}${game ? `&game=${game}` : ''}`),
@@ -77,36 +75,11 @@ export function Users() {
   const d = users.data;
   return (
     <>
-      <PageHeader title="Players" />
+      <PageHeader title="Accounts" />
       <PasswordRequests onAnswer={(r) => setResetting({ userId: r.userId, username: r.username, accountPhone: r.accountPhone, request: r })} />
       <div className="toolbar">
-        <input
-          type="search"
-          className="search"
-          placeholder="Search by username, mobile number, email or id"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setOffset(0);
-          }}
-        />
-        <div className="tabs" role="tablist" aria-label="Game the account was made in">
-          {GAME_TABS.map((g) => (
-            <button
-              key={g.key}
-              type="button"
-              role="tab"
-              aria-selected={game === g.key}
-              className={`tab${game === g.key ? ' active' : ''}`}
-              onClick={() => {
-                setGame(g.key);
-                setOffset(0);
-              }}
-            >
-              {g.label}
-            </button>
-          ))}
-        </div>
+        <input type="search" className="search" placeholder="Search by username, mobile number, email or id" value={search} onChange={(e) => set({ search: e.target.value })} />
+        <Tabs label="Game the account was made in" value={game} options={GAME_TABS} onChange={(g) => set({ game: g })} />
         {d && <span className="muted">{count(d.total, 'player')}</span>}
       </div>
       {users.error && <ErrorBox error={users.error} onRetry={users.reload} />}
@@ -174,7 +147,9 @@ export function Users() {
                     <td className="nowrap">
                       {u.jaddeh.played ? (
                         <>
-                          {count(u.jaddeh.runs, 'drive')}
+                          <Link to={`race/players/${u.id}`} title="Everything they've done in Jaddeh">
+                            {count(u.jaddeh.runs, 'play')}
+                          </Link>
                           {u.jaddeh.levels > 0 && <div className="muted small">{count(u.jaddeh.levels, 'level')} made</div>}
                           <div className="coins">{count(u.jaddeh.coins, 'coin')}</div>
                         </>
@@ -205,19 +180,7 @@ export function Users() {
           </table>
         </div>
       )}
-      {d && d.total > PAGE && (
-        <div className="pager">
-          <Button small disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
-            ← Newer
-          </Button>
-          <span className="muted">
-            {offset + 1}–{Math.min(offset + PAGE, d.total)} of {num(d.total)}
-          </span>
-          <Button small disabled={offset + PAGE >= d.total} onClick={() => setOffset(offset + PAGE)}>
-            Older →
-          </Button>
-        </div>
-      )}
+      {d && <Pager from={offset} size={PAGE} total={d.total} onChange={(n) => set({ from: String(n) })} />}
       {giving && <GiveCoins user={giving} onClose={() => setGiving(null)} onDone={replace} />}
       {resetting && (
         <SetPassword

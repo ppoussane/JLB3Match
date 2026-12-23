@@ -1,8 +1,9 @@
 /**
  * Notifications (the notifications table): what happened that a Jaddeh player should hear about, for the bell in the
  * game. Challenges sent to them, and how the ones they sent or took on went (challenges.ts, routes/race-challenges.ts);
- * and players who went past their best on a level (routes/race.ts). The game asks for the list about once a minute
- * while it's open (routes/race-notifications.ts) and pops up the new ones.
+ * players who went past their best on a level (routes/race.ts); and admins' answers to the bugs they reported
+ * (reports.ts). The game asks for the list about once a minute while it's open (routes/race-notifications.ts) and pops
+ * up the new ones.
  */
 import type { RaceNotification, RaceNotificationKind, RaceNotificationList } from '@race/net/types';
 import type { Queryable } from './db';
@@ -18,10 +19,11 @@ export const MAX_PASSED = 100;
 export interface NewNotification {
   userId: number;
   kind: RaceNotificationKind;
-  /** The other player. */
-  actorId: number;
-  levelId: string;
+  /** The other player (null: there is none, for an admin's answer). */
+  actorId: number | null;
+  levelId: string | null;
   challengeId?: number;
+  reportId?: number;
   mine?: number | null;
   theirs?: number | null;
   flag?: boolean;
@@ -32,17 +34,10 @@ const meters = (v: number | null | undefined): number | null => (v === null || v
 
 /** Adds a notification for a Jaddeh player. */
 export async function notify(q: Queryable, n: NewNotification): Promise<void> {
-  await q.run("INSERT INTO notifications (user_id, game, kind, actor_id, level_id, challenge_id, mine, theirs, flag, created_at) VALUES (?, 'jaddeh', ?, ?, ?, ?, ?, ?, ?, ?)", [
-    n.userId,
-    n.kind,
-    n.actorId,
-    n.levelId,
-    n.challengeId ?? null,
-    meters(n.mine),
-    meters(n.theirs),
-    n.flag ? 1 : 0,
-    n.at,
-  ]);
+  await q.run(
+    "INSERT INTO notifications (user_id, game, kind, actor_id, level_id, challenge_id, report_id, mine, theirs, flag, created_at) VALUES (?, 'jaddeh', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [n.userId, n.kind, n.actorId, n.levelId, n.challengeId ?? null, n.reportId ?? null, meters(n.mine), meters(n.theirs), n.flag ? 1 : 0, n.at],
+  );
 }
 
 /**
@@ -91,25 +86,37 @@ interface NotificationRow {
   mine: number | null;
   theirs: number | null;
   flag: number;
+  report_id: number | null;
+  report_car: string | null;
+  report_message: string | null;
+  report_answer: string | null;
   created_at: Date;
   read_at: Date | null;
 }
 
+/**
+ * Games from before bug reports (`reports` false; the store apps carry their own copy) stop working at a kind they don't
+ * know, so they never get to see that there are answers.
+ */
+const known = (reports: boolean): string => (reports ? '' : " AND n.kind <> 'report_answered'");
+
 /** How many of a player's Jaddeh notifications they haven't read (as the list shows them). */
-export async function unreadNotifications(q: Queryable, userId: number): Promise<number> {
+export async function unreadNotifications(q: Queryable, userId: number, reports: boolean): Promise<number> {
   const r = await q.one<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM notifications n LEFT JOIN users a ON a.id = n.actor_id WHERE n.user_id = ? AND n.game = 'jaddeh' AND n.read_at IS NULL AND (a.id IS NULL OR a.banned = 0)",
+    `SELECT COUNT(*) AS n FROM notifications n LEFT JOIN users a ON a.id = n.actor_id
+      WHERE n.user_id = ? AND n.game = 'jaddeh' AND n.read_at IS NULL AND (a.id IS NULL OR a.banned = 0)${known(reports)}`,
     [userId],
   );
   return Number(r?.n ?? 0);
 }
 
 /** A player's latest Jaddeh notifications, newest first. Those about players banned since don't show. */
-export async function notificationList(q: Queryable, userId: number): Promise<RaceNotificationList> {
+export async function notificationList(q: Queryable, userId: number, reports: boolean): Promise<RaceNotificationList> {
   const rows = await q.rows<NotificationRow>(
-    `SELECT n.id, n.kind, n.actor_id, a.username AS actor_name, n.level_id, n.challenge_id, n.mine, n.theirs, n.flag, n.created_at, n.read_at
-       FROM notifications n LEFT JOIN users a ON a.id = n.actor_id
-      WHERE n.user_id = ? AND n.game = 'jaddeh' AND (a.id IS NULL OR a.banned = 0)
+    `SELECT n.id, n.kind, n.actor_id, a.username AS actor_name, n.level_id, n.challenge_id, n.mine, n.theirs, n.flag,
+            n.report_id, p.car_id AS report_car, p.message AS report_message, p.answer AS report_answer, n.created_at, n.read_at
+       FROM notifications n LEFT JOIN users a ON a.id = n.actor_id LEFT JOIN race_reports p ON p.id = n.report_id
+      WHERE n.user_id = ? AND n.game = 'jaddeh' AND (a.id IS NULL OR a.banned = 0)${known(reports)}
       ORDER BY n.id DESC
       LIMIT ${NOTIFICATION_LIST}`,
     [userId],
@@ -129,8 +136,9 @@ export async function notificationList(q: Queryable, userId: number): Promise<Ra
     mine: meters(r.mine),
     theirs: meters(r.theirs),
     flag: Number(r.flag) === 1,
+    report: r.report_id === null ? null : { id: Number(r.report_id), carId: r.report_car, message: r.report_message ?? '', answer: r.report_answer ?? '' },
     createdAt: new Date(r.created_at).toISOString(),
     read: r.read_at !== null,
   }));
-  return { notifications, unread: await unreadNotifications(q, userId) };
+  return { notifications, unread: await unreadNotifications(q, userId, reports) };
 }

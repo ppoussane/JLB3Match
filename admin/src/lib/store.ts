@@ -1,6 +1,6 @@
-/** Teams and stadiums are needed on many pages, and the forgotten passwords on two: load them once and share, refreshing after edits. */
+/** Teams and stadiums are needed on many pages, and what waits for an admin on two: load them once and share, refreshing after edits. */
 import { useEffect, useState } from 'react';
-import type { AdminPasswordRequest, AdminStadium, AdminTeam, PasswordRequestsResponse } from '@server/admin-api';
+import type { AdminPasswordRequest, AdminRaceReportsOpen, AdminStadium, AdminTeam, PasswordRequestsResponse } from '@server/admin-api';
 import { api } from '../api';
 
 function shared<T>(load: () => Promise<T>) {
@@ -46,6 +46,10 @@ export const stadiumsStore = shared(async () => (await api.get<{ stadiums: Admin
 export const useTeams = (): AdminTeam[] | null => teamsStore.use();
 export const useStadiums = (): AdminStadium[] | null => stadiumsStore.use();
 
-/** Players who have forgotten their password and wait for a new one: listed on the Players page, counted in the menu. */
+/** Players who have forgotten their password and wait for a new one: listed on the Accounts page, counted in the menu. */
 export const passwordRequestsStore = shared(async () => (await api.get<PasswordRequestsResponse>('/password-requests')).requests);
 export const usePasswordRequests = (): AdminPasswordRequest[] | null => passwordRequestsStore.use();
+
+/** How many bugs Jaddeh's players reported wait for an answer: counted in the menu. */
+export const openReportsStore = shared(async () => (await api.get<AdminRaceReportsOpen>('/race/reports/open')).open);
+export const useOpenReports = (): number | null => openReportsStore.use();

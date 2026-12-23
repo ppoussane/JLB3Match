@@ -1,5 +1,8 @@
 export const num = (n: number | null | undefined): string => (n === null || n === undefined ? '–' : n.toLocaleString('en-US'));
 
+/** "1 level", "12 levels". */
+export const count = (n: number, one: string, many = `${one}s`): string => `${num(n)} ${n === 1 ? one : many}`;
+
 export const pct = (x: number | null | undefined): string => (x === null || x === undefined ? '–' : `${Math.round(x * 100)}%`);
 
 export function dateTime(iso: string | null | undefined): string {
@@ -39,6 +42,19 @@ export function fromLocalInput(v: string): string | null {
 }
 
 export const seconds = (s: number): string => (Number.isInteger(s) ? `${s} s` : `${s.toFixed(1)} s`);
+
+/** Meters: 840 m, 12.4 km, 1,204 km. */
+export const meters = (m: number): string => (m < 1000 ? `${num(Math.round(m))} m` : `${m < 100_000 ? (m / 1000).toFixed(1) : num(Math.round(m / 1000))} km`);
+
+/** How long, roughly: 45 s, 12 min, 3 h 20 min, 86 h. */
+export function duration(s: number): string {
+  const sec = Math.round(s);
+  if (sec < 60) return `${sec} s`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return h < 10 && min % 60 > 0 ? `${h} h ${min % 60} min` : `${num(Math.round(min / 60))} h`;
+}
 
 /** A slug from a name: 'Crimson Lions' -> 'crimson-lions'. */
 export const slugify = (name: string): string =>

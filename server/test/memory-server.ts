@@ -1,7 +1,7 @@
 /**
- * The real games server on in-memory tables instead of MySQL, for trying accounts, Road Atlas and admin
- * sign-in (ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_ONLY) on a computer without a database. Matchday's levels and
- * the admin panel's pages need MySQL. Everything is gone when it stops. Start it with `npm run dev:memory`
+ * The real games server on in-memory tables instead of MySQL, for trying accounts, Jaddeh, admin sign-in
+ * (ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_ONLY) and Jaddeh's admin pages on a computer without a database. Tarkib's
+ * levels and its admin pages need MySQL. Everything is gone when it stops. Start it with `npm run dev:memory`
  * (see memory-server.mjs).
  *
  * GOOGLE_FAKE=1 stands in for Google, to try "Continue with Google" without a Google client: the games get a

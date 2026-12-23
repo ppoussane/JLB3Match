@@ -1,6 +1,6 @@
 import type { AdminSeason, DashboardResponse } from '@server/admin-api';
 import { api } from '../api';
-import { Card, ErrorBox, PageHeader, Spinner, StatusPill } from '../components/ui';
+import { Card, ErrorBox, PageHeader, Spinner, Stat, StatusPill } from '../components/ui';
 import { num, pct } from '../lib/format';
 import { useLoad } from '../lib/hooks';
 import { Link } from '../router';
@@ -71,15 +71,5 @@ export function Dashboard() {
         </>
       )}
     </>
-  );
-}
-
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="stat">
-      <span className="stat-value">{value}</span>
-      <span className="stat-label">{label}</span>
-      {hint && <span className="stat-hint">{hint}</span>}
-    </div>
   );
 }
