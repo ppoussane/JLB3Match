@@ -1,11 +1,22 @@
 /** What Jaddeh's pages in the panel share: links, bars, the tables of plays and challenges, and what an admin can do to a level. */
 import { type ReactNode, useState } from 'react';
 import { cleanLevelName, NAME_MAX, NAME_MIN } from '@race/game/userLevels';
-import type { RaceEndReason, RaceLevelStatus } from '@race/net/types';
-import type { AdminPerson, AdminRaceChallenge, AdminRaceLevel, AdminRaceLevelChange, AdminRaceLevelState, AdminRacePlays, AdminRaceRun, AdminRef } from '@server/admin-api';
+import type { RaceEndReason } from '@race/net/types';
+import {
+  raceLevelState,
+  type AdminPerson,
+  type AdminRaceChallenge,
+  type AdminRaceLevel,
+  type AdminRaceLevelChange,
+  type AdminRaceLevelState,
+  type AdminRacePlays,
+  type AdminRaceRun,
+  type AdminRef,
+} from '@server/admin-api';
 import { api } from '../../api';
 import { Button, Field, Modal, confirmDialog, toast, toastError } from '../../components/ui';
 import { ago, count, dateTime, duration, meters, num } from '../../lib/format';
+import { openChecksStore } from '../../lib/store';
 import { Link } from '../../router';
 
 /** Rows of a list on one page. */
@@ -28,14 +39,26 @@ export function LevelLink({ level }: { level: AdminRef }) {
 
 export const PlayerLink = ({ user }: { user: AdminPerson }) => <Link to={`race/players/${user.id}`}>{user.username}</Link>;
 
-export const levelState = (l: AdminRaceLevel): AdminRaceLevelState => (l.unpublished ? 'unpublished' : l.status);
-
-export const STATE_TEXT: Record<AdminRaceLevelState, string> = { published: 'Listed', hidden: 'Hidden by its maker', unpublished: 'Unpublished', removed: 'Removed' };
-const STATE_PILL: Record<AdminRaceLevelState, string> = { published: 'pill-published', hidden: 'pill-draft', unpublished: 'pill-amber', removed: 'pill-red' };
+export const STATE_TEXT: Record<AdminRaceLevelState, string> = {
+  pending: 'Waiting for approval',
+  published: 'Listed',
+  hidden: 'Hidden by its maker',
+  unpublished: 'Unpublished',
+  refused: 'Not approved',
+  removed: 'Removed',
+};
+const STATE_PILL: Record<AdminRaceLevelState, string> = {
+  pending: 'pill-amber',
+  published: 'pill-published',
+  hidden: 'pill-draft',
+  unpublished: 'pill-amber',
+  refused: 'pill-red',
+  removed: 'pill-red',
+};
 
 /** Where a player's level stands (the game's own are always there). */
 export function LevelPill({ level }: { level: AdminRaceLevel }) {
-  const state = levelState(level);
+  const state = raceLevelState(level);
   return level.creator ? <span className={`pill ${STATE_PILL[state]}`}>{STATE_TEXT[state]}</span> : <span className="pill pill-jaddeh">Jaddeh's own</span>;
 }
 
@@ -230,8 +253,8 @@ export function ChallengesTable({ challenges, without }: { challenges: AdminRace
 // ---------------------------------------------------------------- a player's level
 
 /**
- * What an admin can do to a player's level: another name, unpublish it, remove it, and the way back (nothing for the
- * game's own). `inList`: without Remove, which is on the level's own page.
+ * What an admin can do to a player's level: approve a new one or refuse it, give it another name, unpublish it, remove
+ * it, and the way back (nothing for the game's own). `inList`: without Remove, which is on the level's own page.
  */
 export function LevelButtons({ level, onChange, inList }: { level: AdminRaceLevel; onChange: (l: AdminRaceLevel) => void; inList?: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -244,6 +267,7 @@ export function LevelButtons({ level, onChange, inList }: { level: AdminRaceLeve
     setBusy(true);
     try {
       const r = await api.put<{ level: AdminRaceLevel }>(`/race/levels/${level.id}`, body);
+      openChecksStore.refresh().catch(() => undefined);
       onChange(r.level);
       toast(done(r.level));
       return true;
@@ -254,19 +278,29 @@ export function LevelButtons({ level, onChange, inList }: { level: AdminRaceLeve
       setBusy(false);
     }
   };
-  const status = async (next: RaceLevelStatus): Promise<void> => {
+  // A new level goes out by the name on the screen: its maker may have given it another one meanwhile.
+  const publish = (): Promise<boolean> =>
+    level.approved
+      ? change({ status: 'published' }, (l) => `“${l.name}” is listed again`)
+      : change({ name: level.name, status: 'published' }, (l) => `“${l.name}” is approved: other players can find it now`);
+  const hide = async (): Promise<void> => {
+    const sure = level.approved
+      ? await confirmDialog({
+          title: `Unpublish “${level.name}”?`,
+          message: `It leaves the lists in the game, and ${maker} can't list it again.${level.opened > 0 ? ` ${openers} can still drive it.` : ''} You can publish it again later.`,
+          confirm: 'Unpublish',
+          danger: true,
+        })
+      : await confirmDialog({
+          title: `Refuse “${level.name}”?`,
+          message: `Only ${maker} can drive it.${level.status === 'pending' ? " The game tells them it wasn't approved." : ''} You can still approve it later.`,
+          confirm: 'Refuse',
+          danger: true,
+        });
+    if (sure) await change({ status: 'hidden' }, (l) => (level.approved ? `“${l.name}” is unpublished` : `“${l.name}” isn't approved`));
+  };
+  const remove = async (): Promise<void> => {
     if (
-      next === 'hidden' &&
-      !(await confirmDialog({
-        title: `Unpublish “${level.name}”?`,
-        message: `It leaves the lists in the game, and ${maker} can't list it again.${level.opened > 0 ? ` ${openers} can still drive it.` : ''} You can publish it again later.`,
-        confirm: 'Unpublish',
-        danger: true,
-      }))
-    )
-      return;
-    if (
-      next === 'removed' &&
       !(await confirmDialog({
         title: `Remove “${level.name}”?`,
         message: `It disappears for everyone, ${maker} too.${level.opened > 0 ? ` ${openers} can't drive it any more, and the coins they paid aren't given back.` : ''} You can put it back later.`,
@@ -275,32 +309,39 @@ export function LevelButtons({ level, onChange, inList }: { level: AdminRaceLeve
       }))
     )
       return;
-    await change({ status: next }, (l) => (next === 'hidden' ? `“${l.name}” is unpublished` : next === 'removed' ? `“${l.name}” is removed` : `“${l.name}” is listed again`));
+    await change({ status: 'removed' }, (l) => `“${l.name}” is removed`);
   };
 
-  const state = levelState(level);
+  const state = raceLevelState(level);
+  const hideButton = (
+    <Button small disabled={busy} onClick={hide}>
+      {level.approved ? 'Unpublish' : 'Refuse'}
+    </Button>
+  );
   return (
     <>
+      {(state === 'pending' || state === 'refused') && (
+        <Button small kind="primary" disabled={busy} onClick={publish}>
+          Approve
+        </Button>
+      )}
+      {state === 'pending' && hideButton}
       <Button small disabled={busy} onClick={() => setNaming(true)}>
         Rename
       </Button>
-      {(state === 'published' || state === 'hidden') && (
-        <Button small disabled={busy} onClick={() => status('hidden')}>
-          Unpublish
-        </Button>
-      )}
+      {(state === 'published' || state === 'hidden') && hideButton}
       {state === 'unpublished' && (
-        <Button small disabled={busy} onClick={() => status('published')}>
+        <Button small disabled={busy} onClick={publish}>
           Publish again
         </Button>
       )}
       {state === 'removed' ? (
-        <Button small disabled={busy} onClick={() => status('published')}>
+        <Button small disabled={busy} onClick={publish}>
           Put back
         </Button>
       ) : (
         !inList && (
-          <Button small kind="danger" disabled={busy} onClick={() => status('removed')}>
+          <Button small kind="danger" disabled={busy} onClick={remove}>
             Remove
           </Button>
         )

@@ -1,6 +1,6 @@
 /** Teams and stadiums are needed on many pages, and what waits for an admin on two: load them once and share, refreshing after edits. */
 import { useEffect, useState } from 'react';
-import type { AdminPasswordRequest, AdminRaceReportsOpen, AdminStadium, AdminTeam, PasswordRequestsResponse } from '@server/admin-api';
+import type { AdminPasswordRequest, AdminRaceChecksOpen, AdminRaceReportsOpen, AdminStadium, AdminTeam, PasswordRequestsResponse } from '@server/admin-api';
 import { api } from '../api';
 
 function shared<T>(load: () => Promise<T>) {
@@ -53,3 +53,7 @@ export const usePasswordRequests = (): AdminPasswordRequest[] | null => password
 /** How many bugs Jaddeh's players reported wait for an answer: counted in the menu. */
 export const openReportsStore = shared(async () => (await api.get<AdminRaceReportsOpen>('/race/reports/open')).open);
 export const useOpenReports = (): number | null => openReportsStore.use();
+
+/** How many levels by Jaddeh's players wait for an admin, new ones and reported ones: counted in the menu. */
+export const openChecksStore = shared(() => api.get<AdminRaceChecksOpen>('/race/checks/open'));
+export const useOpenChecks = (): AdminRaceChecksOpen | null => openChecksStore.use();

@@ -1,9 +1,9 @@
 /**
  * Notifications (the notifications table): what happened that a Jaddeh player should hear about, for the bell in the
  * game. Challenges sent to them, and how the ones they sent or took on went (challenges.ts, routes/race-challenges.ts);
- * players who went past their best on a level (routes/race.ts); and admins' answers to the bugs they reported
- * (reports.ts). The game asks for the list about once a minute while it's open (routes/race-notifications.ts) and pops
- * up the new ones.
+ * players who went past their best on a level (routes/race.ts); admins' answers to the bugs they reported (reports.ts);
+ * and whether an admin approved a level they made (routes/admin-race.ts). The game asks for the list about once a minute
+ * while it's open (routes/race-notifications.ts) and pops up the new ones.
  */
 import type { RaceNotification, RaceNotificationKind, RaceNotificationList } from '@race/net/types';
 import type { Queryable } from './db';
@@ -19,7 +19,7 @@ export const MAX_PASSED = 100;
 export interface NewNotification {
   userId: number;
   kind: RaceNotificationKind;
-  /** The other player (null: there is none, for an admin's answer). */
+  /** The other player (null: there is none, for what an admin answered or decided). */
   actorId: number | null;
   levelId: string | null;
   challengeId?: number;
@@ -96,9 +96,10 @@ interface NotificationRow {
 
 /**
  * Games from before bug reports (`reports` false; the store apps carry their own copy) stop working at a kind they don't
- * know, so they never get to see that there are answers.
+ * know, so they never get to see the kinds that came with those or later. (The ones after say that they need an update.)
  */
-const known = (reports: boolean): string => (reports ? '' : " AND n.kind <> 'report_answered'");
+export const LATER_KINDS = "('report_answered', 'level_approved', 'level_refused')";
+const known = (reports: boolean): string => (reports ? '' : ` AND n.kind NOT IN ${LATER_KINDS}`);
 
 /** How many of a player's Jaddeh notifications they haven't read (as the list shows them). */
 export async function unreadNotifications(q: Queryable, userId: number, reports: boolean): Promise<number> {

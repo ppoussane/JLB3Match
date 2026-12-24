@@ -7,31 +7,34 @@ import { BRANDS, CARS, carId, fullName } from '@race/game/car/carData';
 import { LEVELS } from '@race/game/levels';
 import { cleanSettings, DEFAULT_SETTINGS, themeById, userLevelId } from '@race/game/userLevels';
 import type { RaceEndReason, RaceLevelStatus } from '@race/net/types';
-import type {
-  AdminCoinKind,
-  AdminCoinsBought,
-  AdminPerson,
-  AdminRaceChallenge,
-  AdminRaceLevel,
-  AdminRaceLevelDetails,
-  AdminRaceLevelKind,
-  AdminRaceLevelSort,
-  AdminRaceLevelsResponse,
-  AdminRaceLevelState,
-  AdminRaceOverview,
-  AdminRacePeriod,
-  AdminRacePlayer,
-  AdminRacePlayerDetails,
-  AdminRacePlayerFilter,
-  AdminRacePlayersResponse,
-  AdminRacePlays,
-  AdminRacePlayerSort,
-  AdminRaceRun,
-  AdminRaceVehicle,
-  SignupGame,
+import {
+  raceLevelState,
+  type AdminCoinKind,
+  type AdminCoinsBought,
+  type AdminPerson,
+  type AdminRaceChallenge,
+  type AdminRaceChecks,
+  type AdminRaceLevel,
+  type AdminRaceLevelDetails,
+  type AdminRaceLevelKind,
+  type AdminRaceLevelSort,
+  type AdminRaceLevelsResponse,
+  type AdminRaceLevelState,
+  type AdminRaceOverview,
+  type AdminRacePeriod,
+  type AdminRacePlayer,
+  type AdminRacePlayerDetails,
+  type AdminRacePlayerFilter,
+  type AdminRacePlayersResponse,
+  type AdminRacePlays,
+  type AdminRacePlayerSort,
+  type AdminRaceRun,
+  type AdminRaceVehicle,
+  type SignupGame,
 } from './admin-api';
 import { allChallenges, type ChallengeRow } from './challenges';
 import type { Queryable } from './db';
+import { checksOpen, levelReports, reportedLevels } from './level-checks';
 import { iso, json } from './model';
 import { coinItem, levelRefs, vehicleRef } from './race-names';
 import { adminReports, countReports, listReports } from './reports';
@@ -46,6 +49,9 @@ const MAX_RUN_SECONDS = 1800;
 const IRAN_OFFSET_MIN = 210;
 /** Players on a level's page: those with the most plays, and the latest to open it. */
 export const LEVEL_PEOPLE = 50;
+/** Levels waiting for approval, and reported ones, listed at once; and the reports shown for each. */
+const CHECKS_LIST = 50;
+const LEVEL_REPORTS_LIST = 20;
 
 const NO_PLAYS: AdminRacePlays = { plays: 0, players: 0, distance: 0, seconds: 0, best: 0, lastPlayedAt: null };
 
@@ -199,6 +205,7 @@ export interface AdminLevelRow {
   settings: unknown;
   price: number;
   status: RaceLevelStatus;
+  approved_at: Date | null;
   admin_hidden_at: Date | null;
   plays: number;
   unlocks: number;
@@ -209,11 +216,12 @@ export interface AdminLevelRow {
 }
 
 const LEVEL_SELECT = `SELECT l.id, l.creator_id, u.username, u.banned AS creator_banned, u.levels_banned_at, l.name, l.admin_named_at, l.settings, l.price, l.status,
-    l.admin_hidden_at, l.plays, l.unlocks, l.rating_sum, l.rating_count, l.earned, l.created_at
+    l.approved_at, l.admin_hidden_at, l.plays, l.unlocks, l.rating_sum, l.rating_count, l.earned, l.created_at
   FROM race_levels l JOIN users u ON u.id = l.creator_id`;
 
-/** A player's level by its number, as the admin panel reads it. */
-export const levelRow = (q: Queryable, id: number): Promise<AdminLevelRow | undefined> => q.one<AdminLevelRow>(`${LEVEL_SELECT} WHERE l.id = ?`, [id]);
+/** A player's level by its number, as the admin panel reads it (`lock`: until the end of the transaction, to change it). */
+export const levelRow = (q: Queryable, id: number, lock = false): Promise<AdminLevelRow | undefined> =>
+  q.one<AdminLevelRow>(`${LEVEL_SELECT} WHERE l.id = ?${lock ? ' FOR UPDATE' : ''}`, [id]);
 
 const settingsOf = (r: AdminLevelRow) => cleanSettings(json(r.settings)) ?? DEFAULT_SETTINGS;
 
@@ -225,6 +233,7 @@ const playerLevel = (r: AdminLevelRow, plays: AdminRacePlays): AdminRaceLevel =>
   creator: { id: Number(r.creator_id), username: r.username, banned: !!Number(r.creator_banned), levelsBanned: !!r.levels_banned_at },
   price: Number(r.price),
   status: r.status,
+  approved: !!r.approved_at,
   unpublished: r.status === 'hidden' && !!r.admin_hidden_at,
   renamed: !!r.admin_named_at,
   opened: Number(r.unlocks),
@@ -251,6 +260,7 @@ const gameLevels = (plays: ReadonlyMap<string, AdminRacePlays>, opened: Readonly
     creator: null,
     price: l.price,
     status: 'published',
+    approved: true,
     unpublished: false,
     renamed: false,
     opened: opened.get(l.id) ?? 0,
@@ -286,8 +296,6 @@ const LEVEL_ORDER: Record<AdminRaceLevelSort, Compare<AdminRaceLevel>> = {
   most_earned: (a, b) => b.earned - a.earned || b.opened - a.opened,
 };
 
-const levelState = (l: AdminRaceLevel): AdminRaceLevelState => (l.unpublished ? 'unpublished' : l.status);
-
 /** The game's own levels and players' together, narrowed down and in order, with their plays in a period. */
 export async function levelList(
   q: Queryable,
@@ -302,7 +310,7 @@ export async function levelList(
     ...(want.kind === 'game' ? [] : rows.map((r) => playerLevel(r, plays.get(userLevelId(Number(r.id))) ?? NO_PLAYS))),
   ].filter(
     (l) =>
-      (!want.status || levelState(l) === want.status) &&
+      (!want.status || raceLevelState(l) === want.status) &&
       // By name, place or maker, or an id ("u12", 12).
       (!text || [l.name, l.place, l.creator?.username ?? ''].some((s) => s.toLowerCase().includes(text)) || (number !== null && l.id === userLevelId(number))),
   );
@@ -312,6 +320,37 @@ export async function levelList(
     total: found.length,
     plays: found.reduce((n, l) => n + l.plays, 0),
     mostPlays: Math.max(0, ...found.map((l) => l.plays)),
+  };
+}
+
+/** Players' levels as the lists show them, all their plays counted, in the order of `rows`. */
+async function withPlays(q: Queryable, rows: readonly AdminLevelRow[]): Promise<AdminRaceLevel[]> {
+  const plays = byId(await playsBy(q, 'level_id', { levels: rows.map((r) => userLevelId(Number(r.id))) }));
+  return rows.map((r) => playerLevel(r, plays.get(userLevelId(Number(r.id))) ?? NO_PLAYS));
+}
+
+/** What waits for an admin: new levels to approve, and those players reported (level-checks.ts). */
+export async function levelChecks(q: Queryable): Promise<AdminRaceChecks> {
+  const [open, pending, reported] = await Promise.all([
+    checksOpen(q),
+    q.rows<AdminLevelRow>(`${LEVEL_SELECT} WHERE l.status = 'pending' AND u.banned = 0 ORDER BY l.id LIMIT ?`, [CHECKS_LIST]),
+    reportedLevels(q, CHECKS_LIST),
+  ]);
+  const rows = reported.length
+    ? await q.rows<AdminLevelRow>(
+        `${LEVEL_SELECT} WHERE l.id IN (${reported.map(() => '?').join(', ')})`,
+        reported.map((r) => r.levelId),
+      )
+    : [];
+  const levels = new Map((await withPlays(q, rows)).map((l) => [levelNumber(l.id), l]));
+  const reports = await Promise.all(reported.map((r) => levelReports(q, r.levelId, LEVEL_REPORTS_LIST, true)));
+  return {
+    open,
+    waiting: await withPlays(q, pending),
+    reported: reported.flatMap(({ levelId, count }, i) => {
+      const level = levels.get(levelId);
+      return level ? [{ level, count, reports: reports[i] }] : [];
+    }),
   };
 }
 
@@ -327,7 +366,7 @@ export async function levelDetails(q: Queryable, id: string): Promise<AdminRaceL
   const level = await oneLevel(q, id);
   if (!level) return null;
   const row = level.creator ? await levelRow(q, levelNumber(level.id)!) : null;
-  const [vehicles, drivers, ends, openers, recent, challenges, reports] = await Promise.all([
+  const [vehicles, drivers, ends, openers, recent, challenges, reports, inappropriate] = await Promise.all([
     playsBy(q, 'car_id', { levels: [level.id] }),
     playsBy(q, 'user_id', { levels: [level.id], limit: LEVEL_PEOPLE }),
     q.rows<{ reason: RaceEndReason | null; n: number }>(
@@ -349,6 +388,7 @@ export async function levelDetails(q: Queryable, id: string): Promise<AdminRaceL
     recentRuns(q, { level: level.id }, 20),
     allChallenges(q, { levelId: level.id }, 20).then((c) => challengeList(q, c)),
     listReports(q, { levelId: level.id }, 20).then((r) => adminReports(q, r)),
+    row ? levelReports(q, Number(row.id), LEVEL_REPORTS_LIST) : [],
   ]);
   const people = await persons(
     q,
@@ -370,6 +410,7 @@ export async function levelDetails(q: Queryable, id: string): Promise<AdminRaceL
     recent,
     challenges,
     reports,
+    levelReports: inappropriate,
   };
 }
 
@@ -604,7 +645,7 @@ export async function overview(q: Queryable, now: Date): Promise<AdminRaceOvervi
   const week = new Date(now.getTime() - 7 * DAY_MS);
   const days = iranDays(now, 30);
   const firstDay = new Date(Date.parse(`${days[0]}T00:00:00.000Z`) - IRAN_OFFSET_MIN * 60_000);
-  const [players, newPlayers, active, everyone, byLevel, byVehicle, daily, levels, challenges, bought, openReports, recent] = await Promise.all([
+  const [players, newPlayers, active, everyone, byLevel, byVehicle, daily, levels, checks, challenges, bought, openReports, recent] = await Promise.all([
     q.one<{ n: number }>(`SELECT COUNT(*) AS n ${PLAYER_FROM} WHERE ${IS_PLAYER}`),
     q.one<{ n: number }>(`SELECT COUNT(*) AS n ${PLAYER_FROM} WHERE ${IS_PLAYER} AND u.created_at >= ?`, [week]),
     q.one<{ plays: number; players: number }>(
@@ -619,9 +660,11 @@ export async function overview(q: Queryable, now: Date): Promise<AdminRaceOvervi
          FROM race_runs r WHERE r.status = 'finished' AND r.user_id IS NOT NULL AND r.finished_at >= ? GROUP BY day`,
       [firstDay],
     ),
-    q.rows<{ status: RaceLevelStatus; n: number; by_admin: number | null }>(
-      'SELECT l.status, COUNT(*) AS n, SUM(l.admin_hidden_at IS NOT NULL) AS by_admin FROM race_levels l GROUP BY l.status',
+    q.rows<{ status: RaceLevelStatus; n: number; by_admin: number | null; refused: number | null }>(
+      `SELECT l.status, COUNT(*) AS n, SUM(l.admin_hidden_at IS NOT NULL) AS by_admin, SUM(l.admin_hidden_at IS NOT NULL AND l.approved_at IS NULL) AS refused
+         FROM race_levels l GROUP BY l.status`,
     ),
+    checksOpen(q),
     q.one<{ n: number; going: number | null }>("SELECT COUNT(*) AS n, SUM(c.status IN ('pending', 'active')) AS going FROM race_challenges c"),
     coinsBought(q),
     countReports(q, 'open'),
@@ -634,7 +677,8 @@ export async function overview(q: Queryable, now: Date): Promise<AdminRaceOvervi
   );
   const made = (status: RaceLevelStatus) => levels.find((l) => l.status === status);
   const count = (status: RaceLevelStatus) => Number(made(status)?.n ?? 0);
-  const unpublished = Number(made('hidden')?.by_admin ?? 0);
+  const byAdmin = Number(made('hidden')?.by_admin ?? 0);
+  const refused = Number(made('hidden')?.refused ?? 0);
   const perDay = new Map(daily.map((d) => [d.day, d]));
   return {
     players: Number(players?.n ?? 0),
@@ -642,7 +686,16 @@ export async function overview(q: Queryable, now: Date): Promise<AdminRaceOvervi
     active7d: Number(active?.players ?? 0),
     played: together(byLevel, Number(everyone?.n ?? 0)),
     plays7d: Number(active?.plays ?? 0),
-    levels: { made: levels.reduce((n, l) => n + Number(l.n), 0), published: count('published'), hidden: count('hidden') - unpublished, unpublished, removed: count('removed') },
+    levels: {
+      made: levels.reduce((n, l) => n + Number(l.n), 0),
+      pending: count('pending'),
+      published: count('published'),
+      hidden: count('hidden') - byAdmin,
+      unpublished: byAdmin - refused,
+      refused,
+      removed: count('removed'),
+    },
+    checks,
     challenges: { sent: Number(challenges?.n ?? 0), going: Number(challenges?.going ?? 0) },
     bought,
     openReports,

@@ -78,6 +78,10 @@ const FA: Readonly<Record<string, string>> = {
   'An admin has stopped you from making levels.': 'مدیر بازی اجازه‌ی ساختن مرحله را از تو گرفته است.',
   "An admin gave this level its name, so you can't change it.": 'اسم این مرحله را مدیر بازی گذاشته، برای همین نمی‌توانی عوضش کنی.',
   "An admin unpublished this level, so you can't list it.": 'مدیر بازی این مرحله را از فهرست برداشته، برای همین نمی‌توانی دوباره آن را در فهرست بگذاری.',
+  "An admin approved this level with its name, so you can't change it.": 'مدیر بازی این مرحله را با همین اسم تأیید کرده، برای همین نمی‌توانی عوضش کنی.',
+  "An admin didn't approve this level, so you can't list it.": 'مدیر بازی این مرحله را تأیید نکرده، برای همین نمی‌توانی آن را در فهرست بگذاری.',
+  "You can't report your own level.": 'نمی‌توانی مرحله‌ی خودت را گزارش کنی.',
+  "Say what's inappropriate in a few words.": 'در چند کلمه بگو چه چیزی نامناسب است.',
 
   // Bug reports (routes/race-reports.ts)
   'Say what went wrong in a few words.': 'در چند کلمه بگو چه مشکلی پیش آمده.',

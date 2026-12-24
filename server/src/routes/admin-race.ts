@@ -1,13 +1,12 @@
 /**
  * Jaddeh's own pages in the admin panel (/api/admin/race; the contract is in admin-api.ts): how much the levels and
  * vehicles are played, what each player has done, the coins bought in the stores, and the bugs players report. An
- * admin can also give a player's level another name, unpublish it or remove it, stop a player from making levels, and
- * answer the reports.
+ * admin approves players' new levels before others see them, looks at the ones players report, can give a level another
+ * name, unpublish it or remove it, stop a player from making levels, and answer the bug reports.
  */
 import { Router } from 'express';
 import { cleanLevelName, userLevelId } from '@race/game/userLevels';
 import type { CoinStore } from '@race/net/store';
-import type { RaceLevelStatus } from '@race/net/types';
 import {
   MAX_REPORT_ANSWER,
   RACE_LEVEL_KINDS,
@@ -20,6 +19,7 @@ import {
   type AdminCoinKind,
   type AdminPurchase,
   type AdminPurchasesResponse,
+  type AdminRaceLevelChange,
   type AdminRaceReport,
   type AdminRaceReportsOpen,
   type AdminRaceReportsResponse,
@@ -28,13 +28,15 @@ import {
 import type { Deps } from '../app';
 import { conflict, invalid, notFound } from '../errors';
 import { parseLimit } from '../leaderboard';
+import { checksOpen, closeLevelReports } from '../level-checks';
 import { iso } from '../model';
-import { coinsBought, levelDetails, levelList, levelRow, oneLevel, onePlayer, overview, periodStart, playerDetails, playerList, vehicleList } from '../race-stats';
+import { notify } from '../notifications';
+import { coinsBought, levelChecks, levelDetails, levelList, levelRow, oneLevel, onePlayer, overview, periodStart, playerDetails, playerList, vehicleList } from '../race-stats';
 import { adminReports, answerReport, countReports, findReport, listReports, type ReportRow } from '../reports';
 import { levelNumber } from '../userlevels';
 import { idOf, obj, oneOf, str } from '../validate';
 
-const LEVEL_STATUSES: readonly RaceLevelStatus[] = ['published', 'hidden', 'removed'];
+const LEVEL_STATUSES: readonly NonNullable<AdminRaceLevelChange['status']>[] = ['published', 'hidden', 'removed'];
 const STORES: readonly CoinStore[] = ['bazaar', 'myket', 'test'];
 
 interface PurchaseRow {
@@ -96,29 +98,67 @@ export function adminRaceRoutes(deps: Deps): Router {
   });
 
   /**
-   * What an admin decides about a player's level stays decided: its maker can't change a name an admin gave it, nor list
-   * a level an admin hid (routes/race-levels.ts). Publishing it again gives it back to them.
+   * What an admin decides about a player's level stays decided: its maker can't change a name an admin gave it or
+   * approved, nor list a level an admin hid (routes/race-levels.ts). Publishing it again gives it back to them. The maker
+   * of a new level hears whether it was approved; and what players reported about a level is dealt with once it's off the
+   * list, or, if it was the name, has another one.
    */
   r.put('/levels/:id', async (req, res) => {
-    const id = levelNumber(req.params.id);
-    const level = id ? await levelRow(db, id) : undefined;
-    if (!level) throw notFound('Level');
-    const body = obj(req.body);
+    const number = levelNumber(req.params.id);
+    const admin = req.admin!.id;
     const t = now();
-    const what = `Jaddeh level ${userLevelId(level.id)} "${level.name}"`;
-    const name = body.name === undefined ? null : cleanLevelName(body.name);
-    if (body.name !== undefined && !name) throw invalid('Level names are 3 to 32 letters, digits or spaces.');
-    const status = body.status === undefined ? null : oneOf(body.status, 'status', LEVEL_STATUSES);
-    if (!name && !status) throw invalid('Nothing to change: give a name or a status.');
-    if (name && name !== level.name) {
-      await db.run('UPDATE race_levels SET name = ?, admin_named_at = ?, updated_at = ? WHERE id = ?', [name, t, t, level.id]);
-      log.info(`${what} is now called "${name}" (by ${by(req)})`);
-    }
-    if (status) {
-      await db.run('UPDATE race_levels SET status = ?, admin_hidden_at = ?, updated_at = ? WHERE id = ?', [status, status === 'hidden' ? t : null, t, level.id]);
-      log.info(`${what} is now ${status === 'hidden' ? 'unpublished' : status} (by ${by(req)})`);
-    }
-    res.json({ level: await oneLevel(db, userLevelId(level.id)) });
+    const done: string[] = [];
+    const id = await db.tx(async (q) => {
+      const level = number ? await levelRow(q, number, true) : undefined;
+      if (!level) throw notFound('Level');
+      const body = obj(req.body);
+      const what = `Jaddeh level ${userLevelId(level.id)} "${level.name}"`;
+      const name = body.name === undefined ? null : cleanLevelName(body.name);
+      if (body.name !== undefined && !name) throw invalid('Level names are 3 to 32 letters, digits or spaces.');
+      const status = body.status === undefined ? null : oneOf(body.status, 'status', LEVEL_STATUSES);
+      if (!name && !status) throw invalid('Nothing to change: give a name or a status.');
+      if (name && name !== level.name) {
+        await q.run('UPDATE race_levels SET name = ?, admin_named_at = ?, updated_at = ? WHERE id = ?', [name, t, t, level.id]);
+        await closeLevelReports(q, level.id, admin, t, 'name');
+        done.push(`${what} is now called "${name}"`);
+      }
+      if (status) {
+        const approved = status === 'published' && !level.approved_at;
+        const refused = status === 'hidden' && level.status === 'pending';
+        await q.run('UPDATE race_levels SET status = ?, approved_at = ?, admin_hidden_at = ?, updated_at = ? WHERE id = ?', [
+          status,
+          approved ? t : level.approved_at,
+          status === 'hidden' ? t : null,
+          t,
+          level.id,
+        ]);
+        if (status !== 'published') await closeLevelReports(q, level.id, admin, t);
+        if (approved || refused)
+          await notify(q, { userId: level.creator_id, kind: approved ? 'level_approved' : 'level_refused', actorId: null, levelId: userLevelId(level.id), at: t });
+        done.push(`${what} is now ${approved ? 'approved' : refused ? 'refused' : status === 'hidden' ? 'unpublished' : status}`);
+      }
+      return userLevelId(level.id);
+    });
+    for (const line of done) log.info(`${line} (by ${by(req)})`);
+    res.json({ level: await oneLevel(db, id) });
+  });
+
+  // Nothing wrong with it: the level stays as it is, and what players reported about it is put away.
+  r.post('/levels/:id/reports/close', async (req, res) => {
+    const number = levelNumber(req.params.id);
+    const level = number ? await levelRow(db, number) : undefined;
+    if (!level) throw notFound('Level');
+    await closeLevelReports(db, level.id, req.admin!.id, now());
+    log.info(`Jaddeh level ${userLevelId(level.id)} "${level.name}" stays as it is: the reports about it are closed (by ${by(req)})`);
+    res.json({ ok: true });
+  });
+
+  r.get('/checks', async (_req, res) => {
+    res.json(await levelChecks(db));
+  });
+
+  r.get('/checks/open', async (_req, res) => {
+    res.json(await checksOpen(db));
   });
 
   // ---- vehicles

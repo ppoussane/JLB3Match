@@ -138,7 +138,7 @@ export type PushLang = 'en' | 'fa';
 export interface PushMessage {
   title: string;
   body: string;
-  /** A newer alert about the same challenge, bug report or level's record takes the place of the older one. */
+  /** A newer alert about the same challenge, bug report, level's record or level of the player's own takes the place of the older one. */
   tag: string;
   lang: PushLang;
   dir: 'ltr' | 'rtl';
@@ -187,7 +187,13 @@ export function pushMessage(n: NoteRow, lang: PushLang, players: ReadonlyMap<str
   return {
     title: say(lang, 'Jaddeh'),
     body: say(lang, text, { ...vars, name: n.actor_name ?? '?', level }),
-    tag: n.kind.startsWith('challenge_') ? `challenge-${n.challenge_id}` : n.kind === 'report_answered' ? `report-${n.report_id}` : `record-${n.level_id}`,
+    tag: n.kind.startsWith('challenge_')
+      ? `challenge-${n.challenge_id}`
+      : n.kind === 'report_answered'
+        ? `report-${n.report_id}`
+        : n.kind.startsWith('level_')
+          ? `level-${n.level_id}`
+          : `record-${n.level_id}`,
     lang,
     dir: lang === 'fa' ? 'rtl' : 'ltr',
   };

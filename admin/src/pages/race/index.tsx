@@ -1,3 +1,4 @@
+import { Checks } from './Checks';
 import { Coins } from './Coins';
 import { LevelPage } from './LevelPage';
 import { Levels } from './Levels';
@@ -14,6 +15,8 @@ export function racePage(page = '', id = '') {
       return <Overview />;
     case 'levels':
       return id ? <LevelPage key={id} id={id} /> : <Levels />;
+    case 'checks':
+      return <Checks />;
     case 'vehicles':
       return <Vehicles />;
     case 'players':

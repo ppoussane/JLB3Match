@@ -83,6 +83,15 @@ export function idList(v: unknown, label: string, max = 500): number[] {
   return v.map((x, i) => int(x, `${label} entry ${i + 1}`, 1, 2 ** 31 - 1));
 }
 
+/** What a player wrote in a box with room for lines: the lines stay, other control characters don't. */
+export const written = (v: unknown): string =>
+  typeof v === 'string'
+    ? v
+        .replace(/\r\n?/g, '\n')
+        .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
+        .trim()
+    : '';
+
 /** The same ids in any order, each once. */
 export function isPermutation(ids: readonly number[], of: readonly number[]): boolean {
   if (ids.length !== of.length || new Set(ids).size !== ids.length) return false;

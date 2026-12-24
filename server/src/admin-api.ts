@@ -1,5 +1,5 @@
 /**
- * Admin API (prefix /api/admin), shared with the admin panel. Types, and the limits on coin gifts.
+ * Admin API (prefix /api/admin), shared with the admin panel. Types, and what both sides need to agree on.
  *
  * POST   /login {username, password}          -> AdminLoginResponse
  * GET    /me                                  -> { admin }
@@ -51,7 +51,10 @@
  * GET    /race/overview                       -> AdminRaceOverview
  * GET    /race/levels?kind=&status=&search=&sort=&period=&offset=&limit= -> AdminRaceLevelsResponse   (the game's own and players')
  * GET    /race/levels/:id                     -> AdminRaceLevelDetails  (:id as the game has it: "tehran", "u12")
- * PUT    /race/levels/:id AdminRaceLevelChange -> { level: AdminRaceLevel }   (a player's level: another name, unpublished, removed...)
+ * PUT    /race/levels/:id AdminRaceLevelChange -> { level: AdminRaceLevel }   (a player's level: approved, another name, unpublished, removed...)
+ * POST   /race/levels/:id/reports/close       -> { ok }          (nothing wrong with it: puts away what players reported)
+ * GET    /race/checks                         -> AdminRaceChecks              (new levels to approve, and reported ones)
+ * GET    /race/checks/open                    -> AdminRaceChecksOpen          (how many there are, for the menu)
  * GET    /race/vehicles?period=               -> AdminRaceVehiclesResponse   (every vehicle, in garage order)
  * GET    /race/players?filter=&search=&sort=&offset=&limit= -> AdminRacePlayersResponse
  * GET    /race/players/:id                    -> AdminRacePlayerDetails
@@ -65,6 +68,7 @@
 import type { LeaderboardResponse, PlayerDef, SeasonDef, SignupGame, StadiumDef, Status, TeamDef } from '@game/content/types';
 import type { LevelDef, SpeedTimes } from '@game/core/types';
 import type { UserLevelSettings } from '@race/game/userLevels';
+import type { LevelReportReason } from '@race/net/reportRules';
 import type { CoinStore } from '@race/net/store';
 import type { RaceChallengeStatus, RaceEndReason, RaceLevelStatus } from '@race/net/types';
 
@@ -276,9 +280,14 @@ export interface AdminRaceLevel extends AdminRacePlays {
   creator: (AdminPerson & { banned: boolean; levelsBanned: boolean }) | null;
   /** Coins to open it (0: open for everyone from the start). */
   price: number;
-  /** published: listed; hidden: by its maker, or an admin (`unpublished`): buyers keep it; removed: gone for everyone. */
+  /**
+   * pending: waits for an admin to approve it, only its maker sees it; published: listed; hidden: by its maker, or an
+   * admin (`unpublished`): buyers keep it; removed: gone for everyone.
+   */
   status: RaceLevelStatus;
-  /** An admin hid it, so its maker can't list it again. */
+  /** An admin has approved it, so other players have been able to see it. (The game's own: always.) */
+  approved: boolean;
+  /** An admin hid it (or didn't approve it), so its maker can't list it again. */
   unpublished: boolean;
   /** An admin gave it its name, so its maker can't change it. */
   renamed: boolean;
@@ -294,9 +303,11 @@ export interface AdminRaceLevel extends AdminRacePlays {
 
 export const RACE_LEVEL_KINDS = ['all', 'game', 'players'] as const;
 export type AdminRaceLevelKind = (typeof RACE_LEVEL_KINDS)[number];
-/** hidden: by the maker; unpublished: by an admin. */
-export const RACE_LEVEL_STATES = ['published', 'hidden', 'unpublished', 'removed'] as const;
+/** pending: waits for approval; refused: an admin didn't approve it; hidden: by the maker; unpublished: by an admin, once approved. */
+export const RACE_LEVEL_STATES = ['pending', 'published', 'hidden', 'unpublished', 'refused', 'removed'] as const;
 export type AdminRaceLevelState = (typeof RACE_LEVEL_STATES)[number];
+export const raceLevelState = (l: Pick<AdminRaceLevel, 'status' | 'approved' | 'unpublished'>): AdminRaceLevelState =>
+  l.unpublished ? (l.approved ? 'unpublished' : 'refused') : l.status;
 export const RACE_LEVEL_SORTS = ['most_played', 'least_played', 'most_opened', 'least_opened', 'newest', 'oldest', 'best_rated', 'most_earned'] as const;
 export type AdminRaceLevelSort = (typeof RACE_LEVEL_SORTS)[number];
 
@@ -313,8 +324,42 @@ export interface AdminRaceLevelsResponse {
 export interface AdminRaceLevelChange {
   /** By the game's rules: 3 to 32 letters, digits or spaces. Its maker can't change it afterwards. */
   name?: string;
-  /** published: back on the list; hidden: unpublished (its maker can't list it again); removed: gone for everyone. */
-  status?: RaceLevelStatus;
+  /**
+   * published: on the list (a new one is approved with that); hidden: unpublished, or not approved (its maker can't list
+   * it again); removed: gone for everyone. The last two put away what players reported about it. The maker of a new level
+   * gets a notification when it's approved, or isn't.
+   */
+  status?: Exclude<RaceLevelStatus, 'pending'>;
+}
+
+/** Something a player found inappropriate about a player's level: its name, its maker's name, or what the message says. */
+export interface AdminRaceLevelReport {
+  id: number;
+  /** Who reported it. null: a guest, or an account deleted since. */
+  user: (AdminPerson & { banned: boolean }) | null;
+  reason: LevelReportReason;
+  message: string;
+  /** The language their game was in. */
+  lang: 'en' | 'fa';
+  createdAt: string;
+  /** When an admin dealt with it, and who. null: it still waits. */
+  closedAt: string | null;
+  closedBy: string | null;
+}
+
+export interface AdminRaceChecksOpen {
+  /** New levels waiting for approval, and levels with reports nobody has dealt with (banned players' left out). */
+  waiting: number;
+  reported: number;
+}
+
+/** What waits for an admin. `open` says how many there are in all: the lists have the first 50 of each. */
+export interface AdminRaceChecks {
+  open: AdminRaceChecksOpen;
+  /** The one made first comes first. */
+  waiting: AdminRaceLevel[];
+  /** The one reported last comes first. `count`: its open reports in all, `reports`: the latest 20 of them. */
+  reported: { level: AdminRaceLevel; count: number; reports: AdminRaceLevelReport[] }[];
 }
 
 /** A finished run. */
@@ -360,7 +405,9 @@ export interface AdminRaceLevelDetails {
   openers: (AdminPerson & { at: string | null; price: number | null })[];
   recent: AdminRaceRun[];
   challenges: AdminRaceChallenge[];
+  /** Bugs players reported on it, and what they found inappropriate (players' levels only), newest first. */
   reports: AdminRaceReport[];
+  levelReports: AdminRaceLevelReport[];
 }
 
 export interface AdminRaceVehicle extends AdminRacePlays {
@@ -517,7 +564,9 @@ export interface AdminRaceOverview {
   active7d: number;
   played: AdminRacePlays;
   plays7d: number;
-  levels: { made: number; published: number; hidden: number; unpublished: number; removed: number };
+  /** Players' levels, by state. */
+  levels: { made: number } & Record<AdminRaceLevelState, number>;
+  checks: AdminRaceChecksOpen;
   challenges: { sent: number; going: number };
   bought: AdminCoinsBought;
   openReports: number;

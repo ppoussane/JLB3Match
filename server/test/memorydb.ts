@@ -54,7 +54,8 @@ export interface MemLevel {
   admin_named_at: Date | null;
   settings: string;
   price: number;
-  status: 'published' | 'hidden' | 'removed';
+  status: 'pending' | 'published' | 'hidden' | 'removed';
+  approved_at: Date | null;
   admin_hidden_at: Date | null;
   plays: number;
   unlocks: number;
@@ -199,6 +200,19 @@ export interface MemReport {
   created_at: Date;
 }
 
+export interface MemLevelReport {
+  id: number;
+  level_id: number;
+  /** null: a guest, or an account deleted since. */
+  user_id: number | null;
+  reason: 'name' | 'maker' | 'other';
+  message: string;
+  lang: 'en' | 'fa';
+  created_at: Date;
+  closed_at: Date | null;
+  closed_by: number | null;
+}
+
 export interface MemPushSubscription {
   id: number;
   user_id: number;
@@ -210,6 +224,9 @@ export interface MemPushSubscription {
   created_at: Date;
   updated_at: Date;
 }
+
+/** The kinds of notification that games from before bug reports don't get (LATER_KINDS in notifications.ts). */
+const LATER_KINDS = ['report_answered', 'level_approved', 'level_refused'];
 
 const duplicate = (): Error => Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY', errno: 1062 });
 const p = (params: unknown[], i: number) => params[i];
@@ -236,6 +253,7 @@ export function memoryDb() {
   const pushSubscriptions: MemPushSubscription[] = [];
   let lastPushSubscription = 0;
   const reports: MemReport[] = [];
+  const levelReports: MemLevelReport[] = [];
   const passwordRequests: MemPasswordRequest[] = [];
   const coinGrants: MemCoinGrant[] = [];
   /** Tarkib's coins in each account, and every change to them. */
@@ -272,6 +290,7 @@ export function memoryDb() {
     else rows = rows.filter((l) => l.status === 'published' && !l.creator_banned);
     const score = (l: MemLevel) => (l.rating_sum + 9) / (l.rating_count + 3);
     if (sql.includes('ORDER BY (l.rating_sum')) rows.sort((a, b) => score(b) - score(a) || b.rating_count - a.rating_count || b.plays - a.plays || b.id - a.id);
+    else if (sql.includes('ORDER BY l.approved_at DESC')) rows.sort((a, b) => time(b.approved_at) - time(a.approved_at) || b.id - a.id);
     else rows.sort((a, b) => b.id - a.id);
     return rows;
   };
@@ -350,6 +369,8 @@ export function memoryDb() {
     const u = userById(x.user_id)!;
     return { ...x, username: u.username, banned: u.banned, admin_name: admins.find((a) => a.id === x.answered_by)?.username ?? null };
   };
+  /** The reports about levels nobody has dealt with, but for a banned player's levels (level-checks.ts). */
+  const openLevelReports = () => levelReports.filter((x) => !x.closed_at && !userById(levelById(x.level_id)!.creator_id)!.banned);
   /** An answer to a report, for the notification about it. */
   const answered = (id: number | null) => {
     const r = reports.find((x) => x.id === id);
@@ -659,24 +680,82 @@ export function memoryDb() {
       return { insertId: user.id, affectedRows: 1 };
     })
     // ---- Jaddeh in the admin panel (race-stats.ts, routes/admin-race.ts); before the players' queries, which look alike
-    .on(/^SELECT l\.id, .* u\.levels_banned_at, .* FROM race_levels l JOIN users u ON u\.id = l\.creator_id( WHERE l\.(id|creator_id) = \?)?( ORDER BY l\.id DESC)?$/, (params) => {
-      const column = / WHERE l\.(id|creator_id) = /.exec(currentSql())?.[1] as 'id' | 'creator_id' | undefined;
-      return levels
-        .filter((l) => !column || l[column] === p(params, 0))
-        .sort((a, b) => b.id - a.id)
-        .map(adminLevelRow);
-    })
+    .on(/^SELECT l\.id, .* u\.levels_banned_at, .* FROM race_levels l JOIN users u ON u\.id = l\.creator_id WHERE l\.id IN \(\?(, \?)*\)$/, (params) =>
+      levels.filter((l) => params.includes(l.id)).map(adminLevelRow),
+    )
+    .on(
+      /^SELECT l\.id, .* u\.levels_banned_at, .* FROM race_levels l JOIN users u ON u\.id = l\.creator_id WHERE l\.status = 'pending' AND u\.banned = 0 ORDER BY l\.id LIMIT \?$/,
+      (params) =>
+        levels
+          .map(adminLevelRow)
+          .filter((l) => l.status === 'pending' && !l.creator_banned)
+          .slice(0, p(params, 0) as number),
+    )
+    .on(
+      /^SELECT l\.id, .* u\.levels_banned_at, .* FROM race_levels l JOIN users u ON u\.id = l\.creator_id( WHERE l\.(id|creator_id) = \?)?( ORDER BY l\.id DESC| FOR UPDATE)?$/,
+      (params) => {
+        const column = / WHERE l\.(id|creator_id) = /.exec(currentSql())?.[1] as 'id' | 'creator_id' | undefined;
+        return levels
+          .filter((l) => !column || l[column] === p(params, 0))
+          .sort((a, b) => b.id - a.id)
+          .map(adminLevelRow);
+      },
+    )
     .on(/^SELECT id, name FROM race_levels WHERE id IN \(\?(, \?)*\)$/, (params) => levels.filter((l) => params.includes(l.id)).map((l) => ({ id: l.id, name: l.name })))
     .on(/^UPDATE race_levels SET name = \?, admin_named_at = \?, updated_at = \? WHERE id = \?$/, (params) => {
       const l = levelById(p(params, 3));
       if (l) Object.assign(l, { name: p(params, 0), admin_named_at: p(params, 1), updated_at: p(params, 2) });
       return changed(l ? 1 : 0);
     })
-    .on(/^UPDATE race_levels SET status = \?, admin_hidden_at = \?, updated_at = \? WHERE id = \?$/, (params) => {
-      const l = levelById(p(params, 3));
-      if (l) Object.assign(l, { status: p(params, 0), admin_hidden_at: p(params, 1), updated_at: p(params, 2) });
+    .on(/^UPDATE race_levels SET status = \?, approved_at = \?, admin_hidden_at = \?, updated_at = \? WHERE id = \?$/, (params) => {
+      const l = levelById(p(params, 4));
+      if (l) Object.assign(l, { status: p(params, 0), approved_at: p(params, 1), admin_hidden_at: p(params, 2), updated_at: p(params, 3) });
       return changed(l ? 1 : 0);
     })
+    // ---- what admins check about players' levels (level-checks.ts)
+    .on(/^UPDATE race_level_reports SET message = \?, lang = \?, created_at = \? WHERE level_id = \? AND user_id = \? AND reason = \? AND closed_at IS NULL$/, (params) => {
+      const x = levelReports.find((r) => r.level_id === p(params, 3) && r.user_id === p(params, 4) && r.reason === p(params, 5) && !r.closed_at);
+      if (x) Object.assign(x, { message: p(params, 0), lang: p(params, 1), created_at: p(params, 2) });
+      return changed(x ? 1 : 0);
+    })
+    .on(/^INSERT INTO race_level_reports \(level_id, user_id, reason, message, lang, created_at\) VALUES \(\?, \?, \?, \?, \?, \?\)$/, (params) => {
+      const [level_id, user_id, reason, message, lang, created_at] = params as [number, number | null, MemLevelReport['reason'], string, 'en' | 'fa', Date];
+      const x: MemLevelReport = { id: levelReports.length + 1, level_id, user_id, reason, message, lang, created_at, closed_at: null, closed_by: null };
+      levelReports.push(x);
+      return { insertId: x.id, affectedRows: 1 };
+    })
+    .on(/^UPDATE race_level_reports SET closed_at = \?, closed_by = \? WHERE level_id = \? AND closed_at IS NULL( AND reason = \?)?$/, (params) => {
+      const hit = levelReports.filter((r) => r.level_id === p(params, 2) && !r.closed_at && (params.length === 3 || r.reason === p(params, 3)));
+      for (const x of hit) Object.assign(x, { closed_at: p(params, 0), closed_by: p(params, 1) });
+      return changed(hit.length);
+    })
+    .on(
+      /^SELECT p\.id, p\.level_id, p\.user_id, u\.username, u\.banned, .* FROM race_level_reports p LEFT JOIN users u .* LEFT JOIN admins a .* WHERE p\.level_id = \?( AND p\.closed_at IS NULL)? ORDER BY p\.id DESC LIMIT \?$/,
+      (params) => {
+        const open = currentSql().includes('AND p.closed_at IS NULL');
+        return levelReports
+          .filter((r) => r.level_id === p(params, 0) && (!open || !r.closed_at))
+          .reverse()
+          .slice(0, p(params, 1) as number)
+          .map((r) => {
+            const u = userById(r.user_id);
+            return { ...r, username: u?.username ?? null, banned: u?.banned ?? null, admin_name: admins.find((a) => a.id === r.closed_by)?.username ?? null };
+          });
+      },
+    )
+    .on(
+      /^SELECT p\.level_id, COUNT\(\*\) AS n FROM race_level_reports p JOIN race_levels l .* JOIN users m .* WHERE p\.closed_at IS NULL AND m\.banned = 0 GROUP BY p\.level_id ORDER BY MAX\(p\.id\) DESC LIMIT \?$/,
+      (params) => {
+        const list = openLevelReports().reverse();
+        return [...new Set(list.map((r) => r.level_id))].slice(0, p(params, 0) as number).map((level_id) => ({ level_id, n: list.filter((r) => r.level_id === level_id).length }));
+      },
+    )
+    .on(/^SELECT COUNT\(DISTINCT p\.level_id\) AS n FROM race_level_reports p JOIN race_levels l .* JOIN users m .* WHERE p\.closed_at IS NULL AND m\.banned = 0$/, () => [
+      { n: new Set(openLevelReports().map((r) => r.level_id)).size },
+    ])
+    .on(/^SELECT COUNT\(\*\) AS n FROM race_levels l JOIN users m ON m\.id = l\.creator_id WHERE l\.status = 'pending' AND m\.banned = 0$/, () => [
+      { n: levels.filter((l) => l.status === 'pending' && !userById(l.creator_id)!.banned).length },
+    ])
     .on(
       /^SELECT r\.(level_id|car_id|user_id) AS id, COUNT\(\*\) AS plays, .* FROM race_runs r WHERE r\.status = 'finished' AND r\.user_id IS NOT NULL.* GROUP BY r\.\w+ ORDER BY plays DESC, last_played_at DESC( LIMIT \?)?$/,
       (params) => {
@@ -820,8 +899,13 @@ export function memoryDb() {
         return counted(list.map((x) => x.day)).map(({ id, n }) => ({ day: id, plays: n, players: new Set(list.filter((x) => x.day === id).map((x) => x.user)).size }));
       },
     )
-    .on(/^SELECT l\.status, COUNT\(\*\) AS n, SUM\(l\.admin_hidden_at IS NOT NULL\) AS by_admin FROM race_levels l GROUP BY l\.status$/, () =>
-      counted(levels.map((l) => l.status)).map(({ id, n }) => ({ status: id, n, by_admin: levels.filter((l) => l.status === id && l.admin_hidden_at).length })),
+    .on(
+      /^SELECT l\.status, COUNT\(\*\) AS n, SUM\(l\.admin_hidden_at IS NOT NULL\) AS by_admin, SUM\(l\.admin_hidden_at IS NOT NULL AND l\.approved_at IS NULL\) AS refused FROM race_levels l GROUP BY l\.status$/,
+      () =>
+        counted(levels.map((l) => l.status)).map(({ id, n }) => {
+          const byAdmin = levels.filter((l) => l.status === id && l.admin_hidden_at);
+          return { status: id, n, by_admin: byAdmin.length, refused: byAdmin.filter((l) => !l.approved_at).length };
+        }),
     )
     .on(/^SELECT COUNT\(\*\) AS n, SUM\(c\.status IN \('pending', 'active'\)\) AS going FROM race_challenges c$/, () => [
       { n: challenges.length, going: challenges.filter(open).length },
@@ -917,7 +1001,7 @@ export function memoryDb() {
       const mine = levels.filter((l) => l.creator_id === p(params, 1) && l.status !== 'removed');
       return [{ total: mine.length, today: mine.filter((l) => l.created_at > (p(params, 0) as Date)).length }];
     })
-    .on(/^INSERT INTO race_levels \(creator_id, name, settings, price, status, created_at, updated_at\) VALUES \(\?, \?, \?, \?, 'published', \?, \?\)$/, (params) => {
+    .on(/^INSERT INTO race_levels \(creator_id, name, settings, price, status, created_at, updated_at\) VALUES \(\?, \?, \?, \?, 'pending', \?, \?\)$/, (params) => {
       const level: MemLevel = {
         id: levels.length + 1,
         creator_id: p(params, 0) as number,
@@ -925,7 +1009,8 @@ export function memoryDb() {
         admin_named_at: null,
         settings: p(params, 2) as string,
         price: p(params, 3) as number,
-        status: 'published',
+        status: 'pending',
+        approved_at: null,
         admin_hidden_at: null,
         plays: 0,
         unlocks: 0,
@@ -1424,42 +1509,43 @@ export function memoryDb() {
       return changed(gone.length);
     })
     .on(
-      /^SELECT n\.id, n\.kind, .* FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id LEFT JOIN race_reports p ON p\.id = n\.report_id WHERE n\.user_id = \? AND n\.game = 'jaddeh' AND \(a\.id IS NULL OR a\.banned = 0\)( AND n\.kind <> 'report_answered')? ORDER BY n\.id DESC LIMIT (\d+)$/,
+      /^SELECT n\.id, n\.kind, .* FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id LEFT JOIN race_reports p ON p\.id = n\.report_id WHERE n\.user_id = \? AND n\.game = 'jaddeh' AND \(a\.id IS NULL OR a\.banned = 0\)( AND n\.kind NOT IN \('report_answered', 'level_approved', 'level_refused'\))? ORDER BY n\.id DESC LIMIT (\d+)$/,
       (params) => {
         const limit = Number(/LIMIT (\d+)$/.exec(currentSql())![1]);
-        const answers = !currentSql().includes("n.kind <> 'report_answered'");
+        const all = !currentSql().includes('n.kind NOT IN');
         return notifications
-          .filter(
-            (n) => n.user_id === p(params, 0) && n.game === 'jaddeh' && (n.actor_id === null || userById(n.actor_id)?.banned === 0) && (answers || n.kind !== 'report_answered'),
-          )
+          .filter((n) => n.user_id === p(params, 0) && n.game === 'jaddeh' && (n.actor_id === null || userById(n.actor_id)?.banned === 0) && (all || !LATER_KINDS.includes(n.kind)))
           .sort((a, b) => b.id - a.id)
           .slice(0, limit)
           .map((n) => ({ ...n, ...answered(n.report_id), actor_name: n.actor_id === null ? null : (userById(n.actor_id)?.username ?? null) }));
       },
     )
     .on(
-      /^SELECT COUNT\(\*\) AS n FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id WHERE n\.user_id = \? AND n\.game = 'jaddeh' AND n\.read_at IS NULL AND \(a\.id IS NULL OR a\.banned = 0\)( AND n\.kind <> 'report_answered')?$/,
+      /^SELECT COUNT\(\*\) AS n FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id WHERE n\.user_id = \? AND n\.game = 'jaddeh' AND n\.read_at IS NULL AND \(a\.id IS NULL OR a\.banned = 0\)( AND n\.kind NOT IN \('report_answered', 'level_approved', 'level_refused'\))?$/,
       (params) => {
-        const answers = !currentSql().includes("n.kind <> 'report_answered'");
+        const all = !currentSql().includes('n.kind NOT IN');
         const unread = notifications.filter(
           (n) =>
             n.user_id === p(params, 0) &&
             n.game === 'jaddeh' &&
             n.read_at === null &&
             (n.actor_id === null || userById(n.actor_id)?.banned === 0) &&
-            (answers || n.kind !== 'report_answered'),
+            (all || !LATER_KINDS.includes(n.kind)),
         );
         return [{ n: unread.length }];
       },
     )
-    .on(/^UPDATE notifications SET read_at = \? WHERE user_id = \? AND game = 'jaddeh' AND id <= \? AND read_at IS NULL( AND kind <> 'report_answered')?$/, (params) => {
-      const answers = !currentSql().includes("kind <> 'report_answered'");
-      const read = notifications.filter(
-        (n) => n.user_id === p(params, 1) && n.game === 'jaddeh' && n.id <= (p(params, 2) as number) && n.read_at === null && (answers || n.kind !== 'report_answered'),
-      );
-      for (const n of read) n.read_at = p(params, 0) as Date;
-      return changed(read.length);
-    })
+    .on(
+      /^UPDATE notifications SET read_at = \? WHERE user_id = \? AND game = 'jaddeh' AND id <= \? AND read_at IS NULL( AND kind NOT IN \('report_answered', 'level_approved', 'level_refused'\))?$/,
+      (params) => {
+        const all = !currentSql().includes('kind NOT IN');
+        const read = notifications.filter(
+          (n) => n.user_id === p(params, 1) && n.game === 'jaddeh' && n.id <= (p(params, 2) as number) && n.read_at === null && (all || !LATER_KINDS.includes(n.kind)),
+        );
+        for (const n of read) n.read_at = p(params, 0) as Date;
+        return changed(read.length);
+      },
+    )
     // ---- alerts by web push (push.ts, routes/race-push.ts) and challenges ended by the server (challenges.ts)
     .on(
       /^SELECT n\.id, n\.user_id, n\.game, n\.kind, a\.username AS actor_name, a\.banned AS actor_banned, n\.level_id, n\.challenge_id, n\.report_id, p\.answer AS report_answer, n\.mine, n\.theirs, n\.flag, n\.created_at, n\.read_at FROM notifications n LEFT JOIN users a ON a\.id = n\.actor_id LEFT JOIN race_reports p ON p\.id = n\.report_id WHERE n\.pushed_at IS NULL ORDER BY n\.id LIMIT (\d+)$/,
@@ -1526,7 +1612,7 @@ export function memoryDb() {
   /** Everything in the tables, to put back (into the same objects, which a test may be holding). */
   const tables: object[][] = [
     ...[users, sessions, admins, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, claims, challenges, notifications],
-    ...[pushSubscriptions, reports, passwordRequests, coinGrants, tarkibCoinLog],
+    ...[pushSubscriptions, reports, levelReports, passwordRequests, coinGrants, tarkibCoinLog],
   ];
   const keep = (): (() => void) => {
     const rows = tables.map((table) => table.map((row) => [row, { ...row }] as const));
@@ -1574,6 +1660,7 @@ export function memoryDb() {
     notifications,
     pushSubscriptions,
     reports,
+    levelReports,
     passwordRequests,
     coinGrants,
     tarkibWallets,

@@ -1,22 +1,27 @@
 /**
  * Road Atlas levels made by players (/api/race/levels; see the contract in @race/net/types): listing them top
- * rated first, making them, buying them with coins (the creator gets a share), and rating them after a run.
+ * rated first, making them, buying them with coins (the creator gets a share), and rating them after a run. An admin
+ * approves a new level before other players see it, and players can report what's inappropriate (level-checks.ts).
  */
 import { Router } from 'express';
 import { CREATOR_SHARE, cleanLevelName, cleanSettings, isLevelPrice, LEVEL_PRICES, userLevelId } from '@race/game/userLevels';
+import { LEVEL_REPORT_MAX, LEVEL_REPORT_REASONS, LEVEL_REPORTS_PER_HOUR, REPORT_MIN } from '@race/net/reportRules';
 import type { RaceCreatorProfile, RaceLevelInfo, RaceLevelList, RaceLevelUnlocked } from '@race/net/types';
 import type { Deps } from '../app';
 import { userAuth } from '../auth';
 import { challengeWins } from '../challenges';
 import { HttpError, invalid } from '../errors';
-import { RateLimiter, rateLimit } from '../ratelimit';
+import { wantsPersian } from '../i18n';
+import { reportLevel } from '../level-checks';
+import { clientKey, RateLimiter, rateLimit } from '../ratelimit';
 import { Serial } from '../serial';
-import { averageStars, canDrive, findLevel, levelInfo, levelNumber, listLevels, MAX_LEVELS_PER_DAY, MAX_LEVELS_PER_PLAYER, mayNotMakeLevels, type ListSort } from '../userlevels';
-import { obj, int } from '../validate';
+import { averageStars, canSee, findLevel, levelInfo, levelNumber, listLevels, MAX_LEVELS_PER_DAY, MAX_LEVELS_PER_PLAYER, mayNotMakeLevels, type ListSort } from '../userlevels';
+import { int, obj, oneOf, written } from '../validate';
 import { changeCoins, readSave } from '../wallet';
 
 export const levelLimits = {
   writes: new RateLimiter(60, 60 * 1000),
+  reports: new RateLimiter(LEVEL_REPORTS_PER_HOUR, 3600 * 1000),
 };
 
 const SORTS: readonly ListSort[] = ['top', 'new', 'mine', 'bought'];
@@ -32,6 +37,7 @@ export function raceLevelRoutes(deps: Deps): Router {
   const byUser = (req: { user?: { id: number }; ip?: string }) => `race-levels:${req.user?.id ?? req.ip}`;
   // One new level per player at a time, so two sent at once can't both slip under the limits.
   const making = new Serial();
+  const reporting = new Serial();
 
   r.get('/', maybeSignedIn, async (req, res) => {
     const sort = (SORTS as readonly string[]).includes(String(req.query.sort)) ? (String(req.query.sort) as ListSort) : 'top';
@@ -50,8 +56,8 @@ export function raceLevelRoutes(deps: Deps): Router {
     const id = levelNumber(req.params.id);
     const viewer = req.user?.id ?? null;
     const row = id ? await findLevel(db, id, viewer) : undefined;
-    // Removed levels are gone; hidden ones stay visible to their creator and buyers.
-    if (!row || row.status === 'removed' || row.creator_banned || (row.status === 'hidden' && !canDrive(row, viewer))) throw notFound();
+    // Removed levels are gone; hidden ones stay visible to their creator and buyers, new ones to their creator.
+    if (!row || !canSee(row, viewer)) throw notFound();
     res.json(levelInfo(row, viewer));
   });
 
@@ -73,35 +79,51 @@ export function raceLevelRoutes(deps: Deps): Router {
       );
       if (Number(counts?.total ?? 0) >= MAX_LEVELS_PER_PLAYER) throw new HttpError(409, 'too_many_levels', `You can have ${MAX_LEVELS_PER_PLAYER} levels at most. Hide or remove one first.`);
       if (Number(counts?.today ?? 0) >= MAX_LEVELS_PER_DAY) throw new HttpError(429, 'rate_limited', `You can make ${MAX_LEVELS_PER_DAY} levels a day. Come back tomorrow!`);
-      const made = await db.run(
-        "INSERT INTO race_levels (creator_id, name, settings, price, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'published', ?, ?)",
-        [u.id, name, JSON.stringify(settings), price, t, t],
-      );
+      const made = await db.run("INSERT INTO race_levels (creator_id, name, settings, price, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)", [
+        u.id,
+        name,
+        JSON.stringify(settings),
+        price,
+        t,
+        t,
+      ]);
       return made.insertId;
     });
     const row = await findLevel(db, insertId, u.id);
-    log.info(`Road Atlas level ${userLevelId(insertId)} "${name}" made by ${u.username}`);
+    log.info(`Road Atlas level ${userLevelId(insertId)} "${name}" made by ${u.username}: it waits for approval`);
     res.status(201).json(levelInfo(row!, u.id));
   });
 
   r.put('/:id', signedIn, rateLimit(levelLimits.writes, byUser), async (req, res) => {
     const u = req.user!;
     const id = levelNumber(req.params.id);
-    const row = id ? await findLevel(db, id, u.id) : undefined;
-    if (!row || row.creator_id !== u.id || row.status === 'removed') throw notFound();
     const body = obj(req.body);
-    const name = body.name === undefined ? row.name : cleanLevelName(body.name);
-    if (!name) throw invalid(NAME_HINT);
-    if (body.price !== undefined && !isLevelPrice(body.price)) throw invalid(`The price must be one of: ${LEVEL_PRICES.join(', ')} coins.`);
-    const price = body.price === undefined ? Number(row.price) : (body.price as number);
-    const status = body.status === undefined ? row.status : body.status;
-    if (status !== 'published' && status !== 'hidden') throw invalid('status must be published or hidden.');
-    // What an admin decided about a level (routes/admin-race.ts) stays.
-    if (row.admin_named_at && name !== row.name) throw new HttpError(409, 'level_renamed', "An admin gave this level its name, so you can't change it.");
-    if (row.admin_hidden_at && status === 'published') throw new HttpError(409, 'level_unpublished', "An admin unpublished this level, so you can't list it.");
-    await db.run('UPDATE race_levels SET name = ?, price = ?, status = ?, updated_at = ? WHERE id = ?', [name, price, status, now(), row.id]);
-    const updated = await findLevel(db, row.id, u.id);
-    res.json(levelInfo(updated!, u.id));
+    // (Locked: an admin may be deciding about the level right now.)
+    const updated = await db.tx(async (q) => {
+      const row = id ? await findLevel(q, id, u.id, true) : undefined;
+      if (!row || row.creator_id !== u.id || row.status === 'removed') throw notFound();
+      const name = body.name === undefined ? row.name : cleanLevelName(body.name);
+      if (!name) throw invalid(NAME_HINT);
+      if (body.price !== undefined && !isLevelPrice(body.price)) throw invalid(`The price must be one of: ${LEVEL_PRICES.join(', ')} coins.`);
+      const price = body.price === undefined ? Number(row.price) : (body.price as number);
+      const wanted = body.status;
+      if (wanted !== undefined && wanted !== 'published' && wanted !== 'hidden') throw invalid('status must be published or hidden.');
+      // What an admin decided about a level (routes/admin-race.ts) stays.
+      if (name !== row.name) {
+        if (row.admin_named_at) throw new HttpError(409, 'level_renamed', "An admin gave this level its name, so you can't change it.");
+        if (row.approved_at) throw new HttpError(409, 'level_approved', "An admin approved this level with its name, so you can't change it.");
+      }
+      if (row.admin_hidden_at && wanted === 'published') {
+        throw row.approved_at
+          ? new HttpError(409, 'level_unpublished', "An admin unpublished this level, so you can't list it.")
+          : new HttpError(409, 'level_refused', "An admin didn't approve this level, so you can't list it.");
+      }
+      // Listing a level no admin has approved puts it back in line for that.
+      const status = wanted === 'published' && !row.approved_at ? 'pending' : (wanted ?? row.status);
+      await q.run('UPDATE race_levels SET name = ?, price = ?, status = ?, updated_at = ? WHERE id = ?', [name, price, status, now(), row.id]);
+      return (await findLevel(q, row.id, u.id))!;
+    });
+    res.json(levelInfo(updated, u.id));
   });
 
   r.post('/:id/unlock', signedIn, rateLimit(levelLimits.writes, byUser), async (req, res) => {
@@ -160,6 +182,29 @@ export function raceLevelRoutes(deps: Deps): Router {
     });
     res.json(info);
   });
+
+  // Guests too: they see the lists.
+  r.post(
+    '/:id/report',
+    maybeSignedIn,
+    rateLimit(levelLimits.reports, (req) => `race-level-reports:${req.user?.id ?? clientKey(req.ip)}`),
+    async (req, res) => {
+      const viewer = req.user?.id ?? null;
+      const id = levelNumber(req.params.id);
+      const row = id ? await findLevel(db, id, viewer) : undefined;
+      if (!row || !canSee(row, viewer)) throw notFound();
+      if (row.creator_id === viewer) throw new HttpError(409, 'own_level', "You can't report your own level.");
+      const body = obj(req.body);
+      const reason = oneOf(body.reason, 'reason', LEVEL_REPORT_REASONS);
+      const message = written(body.message);
+      if (reason === 'other' && [...message].length < REPORT_MIN) throw invalid("Say what's inappropriate in a few words.");
+      if ([...message].length > LEVEL_REPORT_MAX) throw invalid(`Say it in ${LEVEL_REPORT_MAX} letters or fewer.`);
+      // (In turn: of the same report sent twice at once, the second takes the first one's place.)
+      await reporting.run(String(viewer), () => reportLevel(db, { levelId: row.id, userId: viewer, reason, message, lang: wantsPersian(req) ? 'fa' : 'en', at: now() }));
+      log.info(`Jaddeh level ${userLevelId(row.id)} "${row.name}" reported (${reason}) by ${req.user?.username ?? 'a guest'}`);
+      res.status(204).end();
+    },
+  );
 
   return r;
 }

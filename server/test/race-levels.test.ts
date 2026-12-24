@@ -152,10 +152,16 @@ const coinLog = () => mem.wallet.filter((w) => w.kind !== 'carried');
 
 const settings = (over: Partial<UserLevelSettings> = {}): UserLevelSettings => ({ ...DEFAULT_SETTINGS, theme: 'tehran', seed: 4242, ...over });
 
+/** A level other players see: an admin has approved it (what happens until then is in race-admin.test.ts). */
 async function makeLevel(token: string, name: string, price = 300, over: Partial<UserLevelSettings> = {}): Promise<RaceLevelInfo> {
   const res = await call<RaceLevelInfo>('POST', '/api/race/levels', { name, price, settings: settings(over) }, token);
   expect(res.status).toBe(201);
-  return res.body;
+  expect(res.body).toMatchObject({ status: 'pending', mine: true, unlocked: true });
+  Object.assign(
+    mem.levels.find((l) => `u${l.id}` === res.body.id)!,
+    { status: 'published', approved_at: clock },
+  );
+  return { ...res.body, status: 'published' };
 }
 
 async function drive(token: string, levelId: string, distance: number, seconds = 120) {
@@ -364,7 +370,7 @@ describe("players' levels", () => {
     const maker = await signUp('maker');
     expect((await call('POST', '/api/race/levels', { name: 'Hills', price: 300, settings: settings() })).status).toBe(401);
     const level = await makeLevel(maker, '  Tehran   Nights ', 500, { hills: 9, mud: true, gravity: 'low' });
-    expect(level).toMatchObject({ id: 'u1', name: 'Tehran Nights', price: 500, status: 'published', rating: 0, ratings: 0, mine: true, unlocked: true });
+    expect(level).toMatchObject({ id: 'u1', name: 'Tehran Nights', price: 500, rating: 0, ratings: 0, mine: true, unlocked: true });
     expect(level.settings.hills).toBe(1.6);
     expect(level.settings).toMatchObject({ mud: true, gravity: 'low', theme: 'tehran' });
 
@@ -546,8 +552,8 @@ describe("players' levels", () => {
     await call('POST', `/api/race/levels/${level.id}/unlock`, { price: level.price }, buyer);
 
     expect((await call('PUT', `/api/race/levels/${level.id}`, { status: 'hidden' }, buyer)).status).toBe(404);
-    const hidden = await call<RaceLevelInfo>('PUT', `/api/race/levels/${level.id}`, { status: 'hidden', name: 'Secret road 2', price: 200 }, maker);
-    expect(hidden.body).toMatchObject({ status: 'hidden', name: 'Secret road 2', price: 200 });
+    const hidden = await call<RaceLevelInfo>('PUT', `/api/race/levels/${level.id}`, { status: 'hidden', name: 'Secret road', price: 200 }, maker);
+    expect(hidden.body).toMatchObject({ status: 'hidden', name: 'Secret road', price: 200 });
     expect((await call<RaceLevelList>('GET', '/api/race/levels')).body.levels).toHaveLength(0);
     expect((await call('GET', `/api/race/levels/${level.id}`, undefined, other)).status).toBe(404);
     expect((await call('GET', `/api/race/levels/${level.id}`, undefined, buyer)).status).toBe(200);

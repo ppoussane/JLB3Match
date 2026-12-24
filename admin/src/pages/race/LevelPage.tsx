@@ -6,6 +6,7 @@ import { Card, ErrorBox, PageHeader, Spinner, Stat } from '../../components/ui';
 import { ago, count, date, dateTime, duration, meters, num } from '../../lib/format';
 import { useLoad } from '../../lib/hooks';
 import { asLeft, Link } from '../../router';
+import { KeepButton, LevelReportList } from './Checks';
 import { BarCell, Bars, ChallengesTable, END_TEXT, LevelButtons, LevelPill, PlayerLink, PlayerPills, playsTitle, RunsTable } from './parts';
 import { ReportList } from './ReportCard';
 
@@ -28,6 +29,7 @@ export function LevelPage({ id }: { id: string }) {
   const l = d.level;
   const mostPlays = Math.max(...d.drivers.map((p) => p.plays), 0);
   const ends = (Object.entries(d.endings) as [RaceEndReason, number][]).sort((a, b) => b[1] - a[1]);
+  const openReports = d.levelReports.some((r) => !r.closedAt);
   return (
     <>
       <PageHeader
@@ -38,7 +40,14 @@ export function LevelPage({ id }: { id: string }) {
           </>
         }
       >
-        <LevelButtons level={l} onChange={(x) => level.setData((prev) => ({ ...prev!, level: x }))} />
+        <LevelButtons
+          level={l}
+          onChange={(x) => {
+            level.setData((prev) => ({ ...prev!, level: x }));
+            // The change may have put away what players reported about it.
+            if (openReports) void level.reload();
+          }}
+        />
       </PageHeader>
       <p className="facts">
         {l.creator && d.settings ? (
@@ -155,6 +164,11 @@ export function LevelPage({ id }: { id: string }) {
       {d.challenges.length > 0 && (
         <Card title="Challenges here">
           <ChallengesTable challenges={d.challenges} without="level" />
+        </Card>
+      )}
+      {d.levelReports.length > 0 && (
+        <Card title="Reported as inappropriate" actions={openReports && <KeepButton level={l} onDone={level.reload} />}>
+          <LevelReportList reports={d.levelReports} />
         </Card>
       )}
       {d.reports.length > 0 && (

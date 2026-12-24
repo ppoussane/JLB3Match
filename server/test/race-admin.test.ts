@@ -13,9 +13,10 @@ import { continuePrice } from '@race/game/continues';
 import { getLevel, LEVELS } from '@race/game/levels';
 import { DEFAULT_SETTINGS, type UserLevelSettings } from '@race/game/userLevels';
 import { freshProgress } from '@race/net/progress';
-import { REPORT_MAX, REPORTS_PER_HOUR } from '@race/net/reportRules';
+import { LEVEL_REPORT_MAX, LEVEL_REPORTS_PER_HOUR, REPORT_MAX, REPORTS_PER_HOUR } from '@race/net/reportRules';
 import type {
   RaceChallenge,
+  RaceCreatorProfile,
   RaceLevelInfo,
   RaceLevelList,
   RaceNotificationList,
@@ -32,6 +33,8 @@ import {
   RACE_PLAYER_FILTERS,
   RACE_PLAYER_SORTS,
   type AdminPurchasesResponse,
+  type AdminRaceChecks,
+  type AdminRaceChecksOpen,
   type AdminRaceLevel,
   type AdminRaceLevelDetails,
   type AdminRaceLevelsResponse,
@@ -106,7 +109,9 @@ async function call<T = Failed>(method: string, url: string, body?: unknown, tok
     headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { status: res.status, body: (await res.json()) as T };
+  // (A 204 has no body.)
+  const text = await res.text();
+  return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
 }
 
 async function signUp(username: string, game: 'jaddeh' | 'tarkib' = 'jaddeh'): Promise<string> {
@@ -139,13 +144,34 @@ async function save(token: string, over: Partial<ReturnType<typeof freshProgress
   expect(res.status).toBe(200);
 }
 
-async function makeLevel(token: string, name: string, price = 100, over: Partial<UserLevelSettings> = {}): Promise<RaceLevelInfo> {
+/** A new level, which waits for an admin's approval. */
+async function newLevel(token: string, name: string, price = 100, over: Partial<UserLevelSettings> = {}): Promise<RaceLevelInfo> {
   const res = await call<RaceLevelInfo>('POST', '/api/race/levels', { name, price, settings: { ...DEFAULT_SETTINGS, theme: 'tehran', seed: 4242, ...over } }, token);
   expect(res.status).toBe(201);
+  expect(res.body.status).toBe('pending');
   return res.body;
 }
 
+/** A level other players see: an admin has approved it. */
+async function makeLevel(token: string, name: string, price = 100, over: Partial<UserLevelSettings> = {}): Promise<RaceLevelInfo> {
+  const level = await newLevel(token, name, price, over);
+  Object.assign(
+    mem.levels.find((l) => `u${l.id}` === level.id)!,
+    { status: 'published', approved_at: clock },
+  );
+  return { ...level, status: 'published' };
+}
+
 const unlock = (token: string, level: RaceLevelInfo) => call('POST', `/api/race/levels/${level.id}/unlock`, { price: level.price }, token);
+
+/** What an admin decides about a level. */
+const change = (admin: string, id: string, body: Record<string, unknown>) => call<{ level: AdminRaceLevel } & Failed>('PUT', `/api/admin/race/levels/${id}`, body, admin);
+/** What its maker changes about it. */
+const edit = (token: string, id: string, body: Record<string, unknown>) => call<RaceLevelInfo & Failed>('PUT', `/api/race/levels/${id}`, body, token);
+/** The levels everyone sees, by name, and the ones a player made. */
+const listed = async (sort = 'top') => (await call<RaceLevelList>('GET', `/api/race/levels?sort=${sort}`)).body.levels.map((l) => l.name);
+const own = async (token: string) => (await call<RaceLevelList>('GET', '/api/race/levels?sort=mine', undefined, token)).body;
+const notes = async (token: string, reports = true) => (await call<RaceNotificationList>('GET', `/api/race/notifications${reports ? '?reports=1' : ''}`, undefined, token)).body;
 
 async function drive(token: string, levelId: string, distance: number, carId = 'toyota-corolla-cross', reason = 'fuel') {
   const start = await call<RaceRunStarted>('POST', '/api/race/runs', { levelId, carId }, token);
@@ -290,10 +316,6 @@ describe("the levels' page", () => {
 });
 
 describe("what admins decide about players' levels", () => {
-  const change = (admin: string, id: string, body: Record<string, unknown>) => call<{ level: AdminRaceLevel } & Failed>('PUT', `/api/admin/race/levels/${id}`, body, admin);
-  const listed = async () => (await call<RaceLevelList>('GET', '/api/race/levels')).body.levels.map((l) => l.name);
-  const own = async (token: string) => (await call<RaceLevelList>('GET', '/api/race/levels?sort=mine', undefined, token)).body;
-
   it('removes one for everyone, and puts it back', async () => {
     const [maker, buyer] = [await signUp('maker'), await signUp('buyer')];
     const plain = await makeLevel(maker, 'Plain road');
@@ -388,6 +410,321 @@ describe("what admins decide about players' levels", () => {
     expect(again.body.player.levelsBanned).toBe(false);
     expect((await call('POST', '/api/race/levels', body, maker)).status).toBe(201);
     expect((await call('POST', '/api/admin/race/players/99/levels-ban', undefined, admin)).status).toBe(404);
+  });
+});
+
+describe("players' new levels", () => {
+  const open = (admin: string) => get<AdminRaceChecksOpen>(admin, '/checks/open');
+  const waiting = async (admin: string) => (await get<AdminRaceChecks>(admin, '/checks')).waiting.map((l) => l.id);
+
+  it('wait for an admin: only their maker sees them before that', async () => {
+    const [maker, other] = [await signUp('maker'), await signUp('other')];
+    const level = await newLevel(maker, 'Plain road');
+    await save(other, { bank: 500 });
+    // Not on the lists or its maker's profile, and not by its link either.
+    for (const sort of ['top', 'new']) expect(await listed(sort), sort).toEqual([]);
+    expect((await call<RaceCreatorProfile>('GET', `/api/race/creators/${userId('maker')}`)).body).toMatchObject({ levels: [], stats: { levels: 0 } });
+    for (const who of [undefined, other]) expect((await call('GET', `/api/race/levels/${level.id}`, undefined, who)).status).toBe(404);
+    expect((await unlock(other, level)).status).toBe(404);
+    expect((await call('POST', '/api/race/runs', { levelId: level.id, carId: 'toyota-corolla-cross' }, other)).status).toBe(404);
+    expect((await call('POST', `/api/race/levels/${level.id}/report`, { reason: 'name', message: '' }, other)).status).toBe(404);
+    // Its maker has it and drives it, but can't dare anyone there yet.
+    expect((await own(maker)).levels).toMatchObject([{ id: level.id, status: 'pending', mine: true, unlocked: true }]);
+    expect((await call('GET', `/api/race/levels/${level.id}`, undefined, maker)).status).toBe(200);
+    await drive(maker, level.id, 500);
+    expect((await call('POST', '/api/race/challenges', { username: 'other', levelId: level.id }, maker)).status).toBe(404);
+
+    const admin = await adminToken();
+    expect((await call('GET', '/api/admin/race/checks', undefined, maker)).status).toBe(401);
+    expect(await open(admin)).toEqual({ waiting: 1, reported: 0 });
+    expect(await get<AdminRaceChecks>(admin, '/checks')).toMatchObject({
+      open: { waiting: 1, reported: 0 },
+      waiting: [{ id: level.id, name: 'Plain road', creator: { username: 'maker' }, status: 'pending', approved: false, unpublished: false, plays: 1 }],
+      reported: [],
+    });
+    expect((await get<AdminRaceLevelsResponse>(admin, '/levels?status=pending')).levels.map((l) => l.id)).toEqual([level.id]);
+
+    later(60);
+    const approved = await change(admin, level.id, { name: 'Plain road', status: 'published' });
+    expect(approved.body.level).toMatchObject({ status: 'published', approved: true, renamed: false });
+    expect(await open(admin)).toEqual({ waiting: 0, reported: 0 });
+    for (const sort of ['top', 'new']) expect(await listed(sort), sort).toEqual(['Plain road']);
+    expect((await unlock(other, level)).status).toBe(200);
+    expect((await call('POST', '/api/race/challenges', { username: 'other', levelId: level.id }, maker)).status).toBe(201);
+    // Its maker hears about it, once.
+    expect(await notes(maker)).toMatchObject({
+      unread: 1,
+      notifications: [{ kind: 'level_approved', actor: null, levelId: level.id, level: { name: 'Plain road', status: 'published', mine: true }, read: false }],
+    });
+    await change(admin, level.id, { status: 'published' });
+    expect((await notes(maker)).notifications).toHaveLength(1);
+  });
+
+  it('are listed the last approved first', async () => {
+    const maker = await signUp('maker');
+    const [one, two, three] = [await newLevel(maker, 'Road one'), await newLevel(maker, 'Road two'), await newLevel(maker, 'Road three')];
+    const admin = await adminToken();
+    expect(await waiting(admin)).toEqual([one.id, two.id, three.id]);
+    for (const l of [two, three, one]) {
+      later(60);
+      await change(admin, l.id, { status: 'published' });
+    }
+    expect(await listed('new')).toEqual(['Road one', 'Road three', 'Road two']);
+  });
+
+  it("change with their maker while they wait, and keep the name they're approved with", async () => {
+    const maker = await signUp('maker');
+    const level = await newLevel(maker, 'Plain road');
+    expect((await edit(maker, level.id, { name: 'Green road', price: 300 })).body).toMatchObject({ name: 'Green road', price: 300, status: 'pending' });
+    // Listing it doesn't get it past the admin; hidden, it isn't in line, and listed again it's back there.
+    expect((await edit(maker, level.id, { status: 'published' })).body.status).toBe('pending');
+    const admin = await adminToken();
+    expect((await edit(maker, level.id, { status: 'hidden' })).body.status).toBe('hidden');
+    expect(await waiting(admin)).toEqual([]);
+    expect((await edit(maker, level.id, { status: 'published' })).body.status).toBe('pending');
+    expect(await waiting(admin)).toEqual([level.id]);
+    expect(await listed()).toEqual([]);
+
+    // Renamed while the admin was looking at it: it goes out with the name the admin saw, and that one stays.
+    await edit(maker, level.id, { name: 'Rude name' });
+    expect((await change(admin, level.id, { name: 'Green road', status: 'published' })).body.level).toMatchObject({ name: 'Green road', approved: true, renamed: true });
+    const other = await newLevel(maker, 'Blue road');
+    await change(admin, other.id, { name: 'Blue road', status: 'published' });
+    const late = await edit(maker, other.id, { name: 'Rude name' });
+    expect([late.status, late.body.error]).toEqual([409, 'level_approved']);
+    const inPersian = await call('PUT', `/api/race/levels/${other.id}`, { name: 'Rude name' }, maker, { 'accept-language': 'fa' });
+    expect(inPersian.body.message).toMatch(/با همین اسم تأیید کرده/);
+    expect((await listed()).sort()).toEqual(['Blue road', 'Green road']);
+    // The price stays theirs, and so does hiding it: once approved, it's back on the list without asking again.
+    expect((await edit(maker, other.id, { name: 'Blue road', price: 500 })).body.price).toBe(500);
+    await edit(maker, other.id, { status: 'hidden' });
+    expect(await listed()).toEqual(['Green road']);
+    expect((await edit(maker, other.id, { status: 'published' })).body.status).toBe('published');
+    expect(await open(admin)).toEqual({ waiting: 0, reported: 0 });
+  });
+
+  it("can be turned down: they stay their maker's own, unless an admin approves them after all", async () => {
+    const [maker, other] = [await signUp('maker'), await signUp('other')];
+    const level = await newLevel(maker, 'Rude name');
+    const admin = await adminToken();
+    expect((await change(admin, level.id, { status: 'hidden' })).body.level).toMatchObject({ status: 'hidden', approved: false, unpublished: true });
+    expect(await open(admin)).toEqual({ waiting: 0, reported: 0 });
+    expect(await notes(maker)).toMatchObject({ unread: 1, notifications: [{ kind: 'level_refused', level: { name: 'Rude name', refused: true, unpublished: true } }] });
+    // Its maker can't put it back in line, nor give it a name that would pass.
+    const back = await edit(maker, level.id, { status: 'published' });
+    expect([back.status, back.body.error]).toEqual([409, 'level_refused']);
+    expect((await call('PUT', `/api/race/levels/${level.id}`, { status: 'published' }, maker, { 'accept-language': 'fa' })).body.message).toMatch(/تأیید نکرده/);
+    expect((await call('GET', `/api/race/levels/${level.id}`, undefined, other)).status).toBe(404);
+    await drive(maker, level.id, 400);
+    const states = async (status: string) => (await get<AdminRaceLevelsResponse>(admin, `/levels?status=${status}`)).levels.map((l) => l.id);
+    expect([await states('refused'), await states('unpublished'), await states('hidden')]).toEqual([[level.id], [], []]);
+
+    expect((await change(admin, level.id, { name: 'Good name', status: 'published' })).body.level).toMatchObject({ status: 'published', approved: true, unpublished: false });
+    expect(await listed()).toEqual(['Good name']);
+    expect((await notes(maker)).notifications.map((n) => n.kind)).toEqual(['level_approved', 'level_refused']);
+    // Taken off the list later on, it isn't one that was never approved, and its maker reads it in Mine as before.
+    await change(admin, level.id, { status: 'hidden' });
+    expect([await states('refused'), await states('unpublished')]).toEqual([[], [level.id]]);
+    expect((await own(maker)).levels[0]).toMatchObject({ unpublished: true });
+    expect((await own(maker)).levels[0].refused).toBeUndefined();
+    expect((await notes(maker)).notifications).toHaveLength(2);
+  });
+
+  it('can be removed without a word, and put back is approved', async () => {
+    const maker = await signUp('maker');
+    const level = await newLevel(maker, 'Plain road');
+    const admin = await adminToken();
+    expect((await change(admin, level.id, { status: 'removed' })).body.level).toMatchObject({ status: 'removed', approved: false });
+    expect([await waiting(admin), (await own(maker)).levels, (await notes(maker)).notifications]).toEqual([[], [], []]);
+    expect((await change(admin, level.id, { status: 'published' })).body.level).toMatchObject({ status: 'published', approved: true });
+    expect((await notes(maker)).notifications.map((n) => n.kind)).toEqual(['level_approved']);
+    expect((await change(admin, level.id, { status: 'pending' })).status).toBe(400);
+  });
+
+  it("don't wait while their maker is banned", async () => {
+    const [maker, other] = [await signUp('maker'), await signUp('other')];
+    await newLevel(maker, 'Plain road');
+    const theirs = await newLevel(other, 'Other road');
+    mem.users.find((u) => u.username === 'maker')!.banned = 1;
+    const admin = await adminToken();
+    expect(await open(admin)).toEqual({ waiting: 1, reported: 0 });
+    expect(await waiting(admin)).toEqual([theirs.id]);
+  });
+
+  it("are news only to games that know them, and to the maker's phone in its language", async () => {
+    const maker = await signUp('maker');
+    const [good, bad] = [await newLevel(maker, 'Plain road'), await newLevel(maker, 'Rude name')];
+    const admin = await adminToken();
+    mem.pushSubscriptions.push({
+      id: 1,
+      user_id: userId('maker'),
+      game: 'jaddeh',
+      endpoint: 'https://push.example.com/1',
+      p256dh: 'p',
+      auth: 'a',
+      lang: 'fa',
+      created_at: clock,
+    } as (typeof mem.pushSubscriptions)[number]);
+    await change(admin, good.id, { status: 'published' });
+    await change(admin, bad.id, { status: 'hidden' });
+    expect(await notes(maker, false)).toEqual({ notifications: [], unread: 0 });
+    // What such a game reads leaves them unread.
+    const { body: read } = await call<RaceNotificationsUnread>('POST', '/api/race/notifications/read', { upTo: 99 }, maker);
+    expect(read.unread).toBe(0);
+    expect((await notes(maker)).unread).toBe(2);
+    const out: PushMessage[] = [];
+    const pusher = new Pusher(
+      mem.db,
+      async (_to, message) => {
+        out.push(JSON.parse(message) as PushMessage);
+        return 'sent';
+      },
+      () => clock,
+    );
+    expect(await pusher.drain()).toBe(2);
+    expect(out.map((m) => m.tag)).toEqual([`level-${good.id}`, `level-${bad.id}`]);
+    expect(out[0].body).toMatch(/Plain road.* تأیید شد/);
+    expect(out[1].body).toMatch(/Rude name.* تأیید نشد/);
+  });
+});
+
+describe("players' reports about levels", () => {
+  const report = (token: string | undefined, id: string, body: Record<string, unknown>, headers?: Record<string, string>) =>
+    call<Failed | null>('POST', `/api/race/levels/${id}/report`, { reason: 'name', message: '', ...body }, token, headers);
+  const checks = (admin: string) => get<AdminRaceChecks>(admin, '/checks');
+  const keep = (admin: string, id: string) => call<{ ok?: true } & Failed>('POST', `/api/admin/race/levels/${id}/reports/close`, undefined, admin);
+
+  it('come from players and guests, and wait for an admin, who can say the level is fine', async () => {
+    const [maker, sara] = [await signUp('maker'), await signUp('sara')];
+    const [plain, rude] = [await makeLevel(maker, 'Plain road'), await makeLevel(maker, 'Rude name')];
+    expect(await report(sara, rude.id, {}, { 'accept-language': 'fa' })).toEqual({ status: 204, body: null });
+    later(60);
+    expect((await report(undefined, plain.id, { reason: 'maker' })).status).toBe(204);
+    expect((await report(undefined, rude.id, { reason: 'other', message: ' It says\r\nsomething bad\u0007 ' })).status).toBe(204);
+    // Nothing changes for players until an admin has looked.
+    expect((await listed()).sort()).toEqual(['Plain road', 'Rude name']);
+
+    const admin = await adminToken();
+    const c = await checks(admin);
+    expect(c.open).toEqual({ waiting: 0, reported: 2 });
+    expect(c.reported.map((x) => [x.level.id, x.count])).toEqual([
+      [rude.id, 2],
+      [plain.id, 1],
+    ]);
+    expect(c.reported[0].reports).toEqual([
+      { id: 3, user: null, reason: 'other', message: 'It says\nsomething bad', lang: 'en', createdAt: clock.toISOString(), closedAt: null, closedBy: null },
+      { id: 1, user: { id: userId('sara'), username: 'sara', banned: false }, reason: 'name', message: '', lang: 'fa', createdAt: START, closedAt: null, closedBy: null },
+    ]);
+    expect(await get<AdminRaceOverview>(admin, '/overview')).toMatchObject({ checks: { waiting: 0, reported: 2 } });
+
+    later(60);
+    expect((await keep(admin, plain.id)).body).toEqual({ ok: true });
+    expect((await checks(admin)).reported.map((x) => x.level.id)).toEqual([rude.id]);
+    expect((await get<AdminRaceLevelDetails>(admin, `/levels/${plain.id}`)).levelReports).toMatchObject([
+      { user: null, reason: 'maker', closedAt: clock.toISOString(), closedBy: 'boss' },
+    ]);
+    expect((await listed()).sort()).toEqual(['Plain road', 'Rude name']);
+    expect((await keep(admin, 'u99')).status).toBe(404);
+    expect((await keep(admin, 'tehran')).status).toBe(404);
+    // Reported again, it waits again.
+    await report(sara, plain.id, {});
+    expect((await checks(admin)).reported.map((x) => x.level.id)).toEqual([plain.id, rude.id]);
+  });
+
+  it('are dealt with by another name if that was it, and by taking the level off the list', async () => {
+    const [maker, sara] = [await signUp('maker'), await signUp('sara')];
+    const [one, two] = [await makeLevel(maker, 'Rude name'), await makeLevel(maker, 'Ruder name')];
+    for (const l of [one, two]) for (const reason of ['name', 'maker']) await report(sara, l.id, { reason });
+    const admin = await adminToken();
+    await change(admin, one.id, { name: 'Good name' });
+    const left = await checks(admin);
+    expect(left.reported.map((x) => [x.level.id, x.reports.map((r) => r.reason)])).toEqual([
+      [two.id, ['maker', 'name']],
+      [one.id, ['maker']],
+    ]);
+    // Putting a level on the list leaves what's said about it.
+    await change(admin, one.id, { status: 'published' });
+    expect((await checks(admin)).open.reported).toBe(2);
+    await change(admin, one.id, { status: 'hidden' });
+    await change(admin, two.id, { status: 'removed' });
+    expect((await checks(admin)).open).toEqual({ waiting: 0, reported: 0 });
+    // Its maker hears nothing of the reports, or of who sent them.
+    expect((await notes(maker)).notifications).toEqual([]);
+  });
+
+  it('count once per player and reason: sent again, the newer takes its place', async () => {
+    const [maker, sara] = [await signUp('maker'), await signUp('sara')];
+    const level = await makeLevel(maker, 'Plain road');
+    await report(sara, level.id, { reason: 'other', message: 'Something bad' });
+    later(60);
+    await report(sara, level.id, { reason: 'other', message: 'Something worse' });
+    // (Also when it's sent several times at once.)
+    mem.db.ioDelay = 5;
+    await Promise.all([1, 2, 3].map(() => report(sara, level.id, { reason: 'name' })));
+    mem.db.ioDelay = 0;
+    // Guests can't be told apart: each of theirs counts.
+    await report(undefined, level.id, {});
+    await report(undefined, level.id, {});
+    const admin = await adminToken();
+    const [{ count, reports }] = (await checks(admin)).reported;
+    expect(count).toBe(4);
+    expect(reports.map((r) => [r.user?.username ?? null, r.reason, r.message])).toEqual([
+      [null, 'name', ''],
+      [null, 'name', ''],
+      ['sara', 'name', ''],
+      ['sara', 'other', 'Something worse'],
+    ]);
+    // Once dealt with, the same thing said again is a new report.
+    await keep(admin, level.id);
+    await report(sara, level.id, { reason: 'name' });
+    expect((await checks(admin)).reported).toMatchObject([{ count: 1 }]);
+    expect((await get<AdminRaceLevelDetails>(admin, `/levels/${level.id}`)).levelReports).toHaveLength(5);
+  });
+
+  it("are about a level the player can see and didn't make, and say what it is when it's something else", async () => {
+    const [maker, sara] = [await signUp('maker'), await signUp('sara')];
+    const level = await makeLevel(maker, 'Plain road');
+    const mine = await report(maker, level.id, {});
+    expect([mine.status, mine.body?.error]).toEqual([409, 'own_level']);
+    expect((await report(maker, level.id, {}, { 'accept-language': 'fa' })).body?.message).toMatch(/مرحله‌ی خودت/);
+    expect((await report(sara, level.id, { reason: 'rude' })).status).toBe(400);
+    expect((await report(sara, level.id, { reason: 'other', message: ' ab ' })).status).toBe(400);
+    expect((await report(sara, level.id, { reason: 'other' }, { 'accept-language': 'fa' })).body?.message).toMatch(/چه چیزی نامناسب است/);
+    expect((await report(sara, level.id, { reason: 'other', message: 'x'.repeat(LEVEL_REPORT_MAX + 1) })).status).toBe(400);
+    expect((await report(sara, 'u99', {})).status).toBe(404);
+    expect((await report(sara, 'tehran', {})).status).toBe(404);
+    expect(mem.levelReports).toEqual([]);
+
+    // Hidden, only those who opened it still see it; removed, nobody does.
+    await save(sara, { bank: 100 });
+    await unlock(sara, level);
+    await edit(maker, level.id, { status: 'hidden' });
+    expect((await report(undefined, level.id, {})).status).toBe(404);
+    expect((await report(sara, level.id, {})).status).toBe(204);
+    // A banned player's levels aren't seen by anyone, so there's nothing to look at.
+    const admin = await adminToken();
+    expect((await checks(admin)).open.reported).toBe(1);
+    mem.users.find((u) => u.username === 'maker')!.banned = 1;
+    expect(await checks(admin)).toMatchObject({ open: { waiting: 0, reported: 0 }, reported: [] });
+    expect((await report(sara, level.id, {})).status).toBe(404);
+  });
+
+  it('ten an hour at most, guests by their connection', async () => {
+    const [maker, sara] = [await signUp('maker'), await signUp('sara')];
+    const level = await makeLevel(maker, 'Plain road');
+    for (const who of [sara, undefined]) {
+      for (let i = 0; i < LEVEL_REPORTS_PER_HOUR; i++) expect((await report(who, level.id, {})).status).toBe(204);
+      expect((await report(who, level.id, {})).status).toBe(429);
+    }
+  });
+
+  it('outlive the account they came from', async () => {
+    const [maker, sara] = [await signUp('maker'), await signUp('sara')];
+    const level = await makeLevel(maker, 'Plain road');
+    await report(sara, level.id, {});
+    mem.levelReports[0].user_id = null;
+    const admin = await adminToken();
+    expect((await checks(admin)).reported).toMatchObject([{ level: { id: level.id }, reports: [{ user: null, reason: 'name' }] }]);
   });
 });
 
@@ -616,7 +953,6 @@ describe('bug reports', () => {
   const report = (token: string | undefined, body: Record<string, unknown>, headers?: Record<string, string>) =>
     call<RaceReportSent & Failed>('POST', '/api/race/reports', body, token, headers);
   const list = (admin: string, query = '') => get<AdminRaceReportsResponse>(admin, `/reports${query}`);
-  const notes = async (token: string, reports = true) => (await call<RaceNotificationList>('GET', `/api/race/notifications${reports ? '?reports=1' : ''}`, undefined, token)).body;
   const reply = (admin: string, id: number, answer: unknown) => call<{ report: AdminRaceReport } & Failed>('POST', `/api/admin/race/reports/${id}/answer`, { answer }, admin);
   const PHONE = 'Mozilla/5.0 (Linux; Android 14; SM-A546E Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36';
 
@@ -782,6 +1118,7 @@ describe('the overview', () => {
     const [ali, sara] = [await signUp('ali'), await signUp('sara')];
     await signUp('only_tarkib', 'tarkib');
     const [a, b, c] = [await makeLevel(sara, 'One road'), await makeLevel(sara, 'Two roads'), await makeLevel(sara, 'Three roads')];
+    const [d] = [await newLevel(sara, 'Four roads'), await newLevel(sara, 'Five roads')];
     await drive(ali, 'tehran', 900);
     await drive(ali, 'tehran', 500);
     // 20:31 UTC is past midnight in Iran.
@@ -793,6 +1130,7 @@ describe('the overview', () => {
     const admin = await adminToken();
     await call('PUT', `/api/admin/race/levels/${b.id}`, { status: 'hidden' }, admin);
     await call('PUT', `/api/admin/race/levels/${c.id}`, { status: 'removed' }, admin);
+    await call('PUT', `/api/admin/race/levels/${d.id}`, { status: 'hidden' }, admin);
     const o = await get<AdminRaceOverview>(admin, '/overview');
     expect(o).toMatchObject({
       players: 2,
@@ -800,7 +1138,8 @@ describe('the overview', () => {
       active7d: 2,
       plays7d: 3,
       played: { plays: 3, players: 2, distance: 1800, best: 900 },
-      levels: { made: 3, published: 0, hidden: 1, unpublished: 1, removed: 1 },
+      levels: { made: 5, pending: 1, published: 0, hidden: 1, unpublished: 1, refused: 1, removed: 1 },
+      checks: { waiting: 1, reported: 0 },
       challenges: { sent: 1, going: 1 },
       bought: { coins: 0, purchases: 0, buyers: 0 },
       openReports: 1,

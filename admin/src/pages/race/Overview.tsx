@@ -1,4 +1,4 @@
-import type { AdminRaceOverview } from '@server/admin-api';
+import type { AdminRaceChecksOpen, AdminRaceOverview } from '@server/admin-api';
 import { api } from '../../api';
 import { Card, ErrorBox, PageHeader, Spinner, Stat } from '../../components/ui';
 import { count, duration, meters, num } from '../../lib/format';
@@ -6,6 +6,15 @@ import { useLoad } from '../../lib/hooks';
 import { Link } from '../../router';
 import { DayColumns } from './DayColumns';
 import { Bars, LevelLink, PLAYS_NOTE, playsTitle, RunsTable } from './parts';
+
+/** How many levels wait for an admin, in words. */
+const checksText = ({ waiting, reported }: AdminRaceChecksOpen): string =>
+  [
+    waiting === 1 ? 'A new level waits for your approval.' : waiting > 1 && `${num(waiting)} new levels wait for your approval.`,
+    reported === 1 ? 'A level was reported as inappropriate.' : reported > 1 && `${num(reported)} levels were reported as inappropriate.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
 /** Jaddeh at a glance. */
 export function Overview() {
@@ -19,6 +28,11 @@ export function Overview() {
         o.loading && <Spinner />
       ) : (
         <>
+          {d.checks.waiting + d.checks.reported > 0 && (
+            <Card title="Levels to check" className="requests-card" actions={<Link to="race/checks">Open the list →</Link>}>
+              {checksText(d.checks)}
+            </Card>
+          )}
           <div className="stats">
             <Stat label="Plays" value={num(d.played.plays)} hint={`${num(d.plays7d)} in the last 7 days`} to="race/levels" />
             <Stat label="Players" value={num(d.players)} hint={`${num(d.newPlayers7d)} new in the last 7 days`} to="race/players" />

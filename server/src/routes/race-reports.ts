@@ -14,7 +14,7 @@ import { raceCar, raceLevel } from '../race';
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { addReport, APP_MARK } from '../reports';
 import { findLevel } from '../userlevels';
-import { obj } from '../validate';
+import { obj, written } from '../validate';
 
 export const reportLimits = {
   sends: new RateLimiter(REPORTS_PER_HOUR, 3600 * 1000),
@@ -35,14 +35,7 @@ export function raceReportRoutes(deps: Deps): Router {
     async (req, res) => {
       const u = req.user!;
       const body = obj(req.body);
-      // Lines stay; other control characters don't.
-      const message =
-        typeof body.message === 'string'
-          ? body.message
-              .replace(/\r\n?/g, '\n')
-              .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
-              .trim()
-          : '';
+      const message = written(body.message);
       if ([...message].length < REPORT_MIN) throw invalid('Say what went wrong in a few words.');
       if ([...message].length > REPORT_MAX) throw invalid(`Say it in ${REPORT_MAX} letters or fewer.`);
       const levelId = body.levelId ?? null;

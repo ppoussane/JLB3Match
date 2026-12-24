@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type { AdminInfo } from '@server/admin-api';
 import { api, auth } from '../api';
 import { count } from '../lib/format';
-import { openReportsStore, passwordRequestsStore, useOpenReports, usePasswordRequests } from '../lib/store';
+import { openChecksStore, openReportsStore, passwordRequestsStore, useOpenChecks, useOpenReports, usePasswordRequests } from '../lib/store';
 import { Link } from '../router';
 
 type Game = 'tarkib' | 'jaddeh';
@@ -36,6 +36,7 @@ const GAMES: Record<Game, { name: string; home: string; play: string; nav: NavIt
     nav: [
       { to: 'race', label: 'Overview', icon: '◎' },
       { to: 'race/levels', label: 'Levels', icon: '⛰' },
+      { to: 'race/checks', label: 'Levels to check', icon: '✓' },
       { to: 'race/vehicles', label: 'Vehicles', icon: '⛟' },
       { to: 'race/players', label: 'Players', icon: '☺' },
       { to: 'race/coins', label: 'Coins', icon: '◉' },
@@ -71,9 +72,9 @@ function useGame(section: string): Game {
 }
 
 /** How many of something wait for an admin (nothing when none do). */
-function Waiting({ n, what }: { n: number | null | undefined; what: string }) {
+function Waiting({ n, title }: { n: number; title: string }) {
   return n ? (
-    <span className="nav-count" title={`${count(n, what)} to answer`}>
+    <span className="nav-count" title={title}>
       {n}
     </span>
   ) : null;
@@ -85,13 +86,24 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
   const game = useGame(section);
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
-  // How many players wait for a new password, and how many bug reports for an answer: checked again on every page.
-  const requests = usePasswordRequests();
-  const reports = useOpenReports();
+  // How many players wait for a new password, players' levels for a look and bug reports for an answer: checked again on
+  // every page.
+  const requests = usePasswordRequests()?.length ?? 0;
+  const checks = useOpenChecks();
+  const levels = checks ? checks.waiting + checks.reported : 0;
+  const reports = useOpenReports() ?? 0;
   useEffect(() => {
     passwordRequestsStore.refresh().catch(() => undefined);
+    openChecksStore.refresh().catch(() => undefined);
     openReportsStore.refresh().catch(() => undefined);
   }, [path]);
+  const levelsText = `${count(levels, 'level')} to check`;
+  const reportsText = `${count(reports, 'bug report')} to answer`;
+  const waiting: Record<string, ReactNode> = {
+    'race/checks': <Waiting n={levels} title={levelsText} />,
+    'race/reports': <Waiting n={reports} title={reportsText} />,
+    users: <Waiting n={requests} title={`${count(requests, 'forgotten password')} to answer`} />,
+  };
   const logout = async (): Promise<void> => {
     try {
       await api.post('/logout');
@@ -100,13 +112,13 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
     }
     auth.set(null);
   };
-  const link = (n: NavItem, waiting?: ReactNode) => (
+  const link = (n: NavItem) => (
     <Link key={n.to} to={n.to} className={`nav-link${(n.match ?? [n.to]).includes(here) ? ' active' : ''}`}>
       <span className="nav-icon" aria-hidden>
         {n.icon}
       </span>
       {n.label}
-      {waiting}
+      {waiting[n.to]}
     </Link>
   );
   return (
@@ -128,11 +140,11 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
             {(['tarkib', 'jaddeh'] as const).map((g) => (
               <Link key={g} to={GAMES[g].home} className={g === game ? 'active' : ''}>
                 {GAMES[g].name}
-                {g === 'jaddeh' && game !== g && <Waiting n={reports} what="bug report" />}
+                {g === 'jaddeh' && game !== g && <Waiting n={levels + reports} title={[levels && levelsText, reports && reportsText].filter(Boolean).join(', ')} />}
               </Link>
             ))}
           </div>
-          {GAMES[game].nav.map((n) => link(n, n.to === 'race/reports' && <Waiting n={reports} what="bug report" />))}
+          {GAMES[game].nav.map(link)}
           <a href={GAMES[game].play} target="_blank" rel="noopener" className="nav-link">
             <span className="nav-icon" aria-hidden>
               ▶
@@ -140,7 +152,7 @@ export function Layout({ path, me, children }: { path: string; me: AdminInfo; ch
             Play {GAMES[game].name}
           </a>
           <div className="nav-heading">Both games</div>
-          {BOTH.map((n) => link(n, n.to === 'users' && <Waiting n={requests?.length} what="forgotten password" />))}
+          {BOTH.map(link)}
         </nav>
         <div className="sidebar-foot">
           <span className="muted-light">Signed in as {me.username}</span>

@@ -1630,6 +1630,37 @@ a.stat .stat-label::after {
   background: var(--amber-bg);
 }
 
+/* A row's second part, under its text and buttons. */
+.row-more {
+  flex: 1 1 100%;
+}
+
+/* What players found inappropriate about a level. */
+.level-reports {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.level-reports li {
+  padding-inline-start: 11px;
+  border-inline-start: 3px solid var(--amber);
+}
+
+.level-reports strong {
+  margin-inline-end: 8px;
+  font-weight: 600;
+}
+
+.level-reports p {
+  margin: 2px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A bug a player reported, and its answer. */
 .report {
   max-width: 900px;

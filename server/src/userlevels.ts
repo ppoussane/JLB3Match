@@ -22,7 +22,9 @@ export interface LevelRow {
   settings: unknown;
   price: number;
   status: RaceLevelStatus;
-  /** When an admin unpublished it (status hidden): its maker can't list it again. */
+  /** When an admin let other players see it (null: not yet, or never). */
+  approved_at: Date | null;
+  /** When an admin unpublished it, or refused it (status hidden): its maker can't list it again. */
   admin_hidden_at: Date | null;
   plays: number;
   unlocks: number;
@@ -35,8 +37,8 @@ export interface LevelRow {
   my_stars: number | null;
 }
 
-const COLUMNS = `l.id, l.creator_id, u.username, u.banned AS creator_banned, l.name, l.admin_named_at, l.settings, l.price, l.status, l.admin_hidden_at,
-  l.plays, l.unlocks, l.rating_sum, l.rating_count, l.earned, l.created_at, k.user_id IS NOT NULL AS unlocked, r.stars AS my_stars`;
+const COLUMNS = `l.id, l.creator_id, u.username, u.banned AS creator_banned, l.name, l.admin_named_at, l.settings, l.price, l.status, l.approved_at,
+  l.admin_hidden_at, l.plays, l.unlocks, l.rating_sum, l.rating_count, l.earned, l.created_at, k.user_id IS NOT NULL AS unlocked, r.stars AS my_stars`;
 const FROM = `FROM race_levels l
   JOIN users u ON u.id = l.creator_id
   LEFT JOIN race_level_unlocks k ON k.level_id = l.id AND k.user_id = ?
@@ -53,7 +55,8 @@ const WHERE: Record<ListSort, string> = {
 };
 const ORDER: Record<ListSort, string> = {
   top: TOP,
-  new: 'l.id DESC',
+  // As other players got to see them, which is when an admin approved them.
+  new: 'l.approved_at DESC, l.id DESC',
   mine: 'l.id DESC',
   bought: 'l.id DESC',
   creator: TOP,
@@ -101,11 +104,15 @@ export async function mayNotMakeLevels(q: Queryable, userId: number): Promise<bo
 export const canDrive = (row: LevelRow, viewerId: number | null): boolean =>
   row.status !== 'removed' && !row.creator_banned && viewerId !== null && (row.creator_id === viewerId || !!row.unlocked);
 
+/** Whether the viewer (null: a guest) may see it: a listed level, or one they may drive. One waiting for approval is its creator's only. */
+export const canSee = (row: LevelRow, viewerId: number | null): boolean => canDrive(row, viewerId) || (row.status === 'published' && !row.creator_banned);
+
 /** Average stars, to one decimal. */
 export const averageStars = (sum: number, count: number): number => (count > 0 ? Math.round((sum / count) * 10) / 10 : 0);
 
 export function levelInfo(r: LevelRow, viewerId: number | null): RaceLevelInfo {
   const mine = viewerId !== null && r.creator_id === viewerId;
+  const unpublished = mine && r.status === 'hidden' && !!r.admin_hidden_at;
   const count = Number(r.rating_count);
   return {
     id: userLevelId(r.id),
@@ -123,7 +130,8 @@ export function levelInfo(r: LevelRow, viewerId: number | null): RaceLevelInfo {
     unlocked: mine || !!Number(r.unlocked),
     myRating: r.my_stars === null || r.my_stars === undefined ? null : Number(r.my_stars),
     earned: mine ? Number(r.earned) : 0,
-    ...(mine && r.status === 'hidden' && r.admin_hidden_at ? { unpublished: true as const } : {}),
+    ...(unpublished ? { unpublished } : {}),
+    ...(unpublished && !r.approved_at ? { refused: true as const } : {}),
   };
 }
 
