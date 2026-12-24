@@ -117,7 +117,9 @@ export interface MemAdmin {
 
 interface MemRun {
   id: number;
-  user_id: number;
+  /** null: a guest's run (guest_hash). */
+  user_id: number | null;
+  guest_hash: string | null;
   level_id: string;
   car_id: string;
   started_at: Date;
@@ -125,7 +127,19 @@ interface MemRun {
   status: 'started' | 'finished' | 'rejected';
   distance: number | null;
   coins: number | null;
+  bonus: number | null;
+  credit: number | null;
   reason: string | null;
+}
+
+export interface MemClaim {
+  user_id: number;
+  claim_key: string;
+  run_id: number | null;
+  value: number;
+  counted: number;
+  created_at: Date;
+  updated_at: Date;
 }
 
 interface MemBest {
@@ -214,6 +228,7 @@ export function memoryDb() {
   const unlocks: { level_id: number; user_id: number; price: number; created_at: Date }[] = [];
   const purchases: MemPurchase[] = [];
   const wallet: { user_id: number; delta: number; kind: string; ref: string; created_at: Date }[] = [];
+  const claims: MemClaim[] = [];
   const challenges: MemChallenge[] = [];
   const notifications: MemNotification[] = [];
   // AUTO_INCREMENT: ids aren't used again after a delete.
@@ -265,7 +280,8 @@ export function memoryDb() {
     const u = userById(l.creator_id)!;
     return { ...l, username: u.username, creator_banned: u.banned, levels_banned_at: u.levels_banned_at ?? null };
   };
-  const finished = () => runs.filter((r) => r.status === 'finished');
+  /** The runs that count as plays: finished, and not a guest's. */
+  const finished = () => runs.filter((r): r is MemRun & { user_id: number } => r.status === 'finished' && r.user_id !== null);
   const sum = (list: readonly (number | null)[]): number => list.reduce<number>((n, x) => n + (x ?? 0), 0);
   const latest = (list: readonly (Date | null)[]): Date | null => list.reduce<Date | null>((a, d) => (d && (!a || d > a) ? d : a), null);
   /** The saves' lists of the game's own levels (levels) or vehicles (owned), flat, as JSON_TABLE makes them; and one value of each save. */
@@ -662,7 +678,7 @@ export function memoryDb() {
       return changed(l ? 1 : 0);
     })
     .on(
-      /^SELECT r\.(level_id|car_id|user_id) AS id, COUNT\(\*\) AS plays, .* FROM race_runs r WHERE r\.status = 'finished'.* GROUP BY r\.\w+ ORDER BY plays DESC, last_played_at DESC( LIMIT \?)?$/,
+      /^SELECT r\.(level_id|car_id|user_id) AS id, COUNT\(\*\) AS plays, .* FROM race_runs r WHERE r\.status = 'finished' AND r\.user_id IS NOT NULL.* GROUP BY r\.\w+ ORDER BY plays DESC, last_played_at DESC( LIMIT \?)?$/,
       (params) => {
         const sql = currentSql();
         const column = /^SELECT r\.(\w+)/.exec(sql)![1] as 'level_id' | 'car_id' | 'user_id';
@@ -711,7 +727,7 @@ export function memoryDb() {
           .map((r) => ({ ...r, username: userById(r.user_id)!.username }));
       },
     )
-    .on(/^SELECT r\.reason, COUNT\(\*\) AS n FROM race_runs r WHERE r\.status = 'finished' AND r\.level_id = \? GROUP BY r\.reason$/, (params) =>
+    .on(/^SELECT r\.reason, COUNT\(\*\) AS n FROM race_runs r WHERE r\.status = 'finished' AND r\.user_id IS NOT NULL AND r\.level_id = \? GROUP BY r\.reason$/, (params) =>
       counted(
         finished()
           .filter((r) => r.level_id === p(params, 0))
@@ -786,13 +802,16 @@ export function memoryDb() {
           .sort((a, b) => b.coins - a.coins || a.id - b.id)
           .slice(0, 10),
     )
-    .on(/^SELECT COUNT\(\*\) AS plays, COUNT\(DISTINCT r\.user_id\) AS players FROM race_runs r WHERE r\.status = 'finished' AND r\.finished_at >= \?$/, (params) => {
-      const list = finished().filter((r) => time(r.finished_at) >= time(p(params, 0)));
-      return [{ plays: list.length, players: new Set(list.map((r) => r.user_id)).size }];
-    })
+    .on(
+      /^SELECT COUNT\(\*\) AS plays, COUNT\(DISTINCT r\.user_id\) AS players FROM race_runs r WHERE r\.status = 'finished' AND r\.user_id IS NOT NULL AND r\.finished_at >= \?$/,
+      (params) => {
+        const list = finished().filter((r) => time(r.finished_at) >= time(p(params, 0)));
+        return [{ plays: list.length, players: new Set(list.map((r) => r.user_id)).size }];
+      },
+    )
     .on(/^SELECT COUNT\(DISTINCT r\.user_id\) AS n FROM race_runs r WHERE r\.status = 'finished'$/, () => [{ n: new Set(finished().map((r) => r.user_id)).size }])
     .on(
-      /^SELECT DATE_FORMAT\(r\.finished_at \+ INTERVAL (\d+) MINUTE, '%Y-%m-%d'\) AS day, .* FROM race_runs r WHERE r\.status = 'finished' AND r\.finished_at >= \? GROUP BY day$/,
+      /^SELECT DATE_FORMAT\(r\.finished_at \+ INTERVAL (\d+) MINUTE, '%Y-%m-%d'\) AS day, .* FROM race_runs r WHERE r\.status = 'finished' AND r\.user_id IS NOT NULL AND r\.finished_at >= \? GROUP BY day$/,
       (params) => {
         const shift = Number(/INTERVAL (\d+) MINUTE/.exec(currentSql())![1]) * 60_000;
         const list = finished()
@@ -968,6 +987,46 @@ export function memoryDb() {
       wallet.push({ user_id: p(params, 0) as number, delta: p(params, 1) as number, kind: p(params, 2) as string, ref: p(params, 3) as string, created_at: p(params, 4) as Date });
       return changed(1);
     })
+    // ---- the coins a save brings (race-coins.ts)
+    .on(
+      /^SELECT COALESCE\(SUM\(CASE WHEN kind = 'offline_run' AND created_at > \? THEN delta ELSE 0 END\), 0\) AS offline, COALESCE\(SUM\(CASE WHEN kind = 'carried' THEN delta ELSE 0 END\), 0\) AS carried FROM race_wallet_log WHERE user_id = \? AND kind IN \('offline_run', 'carried'\)$/,
+      (params) => {
+        const mine = wallet.filter((w) => w.user_id === p(params, 1));
+        return [
+          {
+            offline: sum(mine.filter((w) => w.kind === 'offline_run' && time(w.created_at) > time(p(params, 0))).map((w) => w.delta)),
+            carried: sum(mine.filter((w) => w.kind === 'carried').map((w) => w.delta)),
+          },
+        ];
+      },
+    )
+    .on(/^SELECT value, counted FROM race_claims WHERE user_id = \? AND claim_key = \?$/, (params) =>
+      claims.filter((c) => c.user_id === p(params, 0) && c.claim_key === p(params, 1)).map((c) => ({ value: c.value, counted: c.counted })),
+    )
+    .on(/^SELECT claim_key FROM race_claims WHERE run_id = \?$/, (params) => claims.filter((c) => c.run_id === p(params, 0)).map((c) => ({ claim_key: c.claim_key })))
+    .on(/^SELECT claim_key, value, counted FROM race_claims WHERE user_id = \? AND claim_key IN \(\?(, \?)*\)$/, (params) =>
+      claims.filter((c) => c.user_id === p(params, 0) && params.slice(1).includes(c.claim_key)).map((c) => ({ claim_key: c.claim_key, value: c.value, counted: c.counted })),
+    )
+    .on(/^INSERT INTO race_claims \(user_id, claim_key, run_id, value, counted, created_at, updated_at\) VALUES \(\?, \?, \?, \?, \?, \?, \?\)$/, (params) => {
+      const [user_id, claim_key, run_id, value, count, created_at, updated_at] = params as [number, string, number | null, number, number, Date, Date];
+      if (claims.some((c) => (c.user_id === user_id && c.claim_key === claim_key) || (run_id !== null && c.run_id === run_id))) throw duplicate();
+      claims.push({ user_id, claim_key, run_id, value, counted: count, created_at, updated_at });
+      return changed(1);
+    })
+    .on(/^UPDATE race_claims SET counted = counted \+ \?, updated_at = \? WHERE user_id = \? AND claim_key = \?$/, (params) => {
+      const c = claims.find((x) => x.user_id === p(params, 2) && x.claim_key === p(params, 3));
+      if (c) Object.assign(c, { counted: c.counted + (p(params, 0) as number), updated_at: p(params, 1) });
+      return changed(c ? 1 : 0);
+    })
+    .on(/^SELECT settings FROM race_levels WHERE id = \?$/, (params) => levels.filter((l) => l.id === p(params, 0)).map((l) => ({ settings: l.settings })))
+    .on(/^SELECT id, credit FROM race_runs WHERE user_id = \? AND credit > 0 ORDER BY id FOR UPDATE$/, (params) =>
+      runs.filter((r) => r.user_id === p(params, 0) && (r.credit ?? 0) > 0).map((r) => ({ id: r.id, credit: r.credit })),
+    )
+    .on(/^UPDATE race_runs SET credit = (0|credit - \?) WHERE id = \?$/, (params) => {
+      const r = runs.find((x) => x.id === params[params.length - 1]);
+      if (r) r.credit = params.length === 2 ? (r.credit ?? 0) - (p(params, 0) as number) : 0;
+      return changed(r ? 1 : 0);
+    })
     // ---- coins admins give (routes/admin.ts), and Tarkib's coins in each account (tarkib-coins.ts)
     .on(/^INSERT INTO coin_grants \(user_id, game, coins, admin_id, note, created_at, delivered_at\) VALUES \(\?, \?, \?, \?, \?, \?, \?\)$/, (params) => {
       const [user_id, game, coins, admin_id, note, created_at, delivered_at] = params as [number, MemCoinGrant['game'], number, number | null, string | null, Date, Date | null];
@@ -1072,42 +1131,56 @@ export function memoryDb() {
       return { insertId: 0, affectedRows: 1 };
     })
     // ---- Road Atlas runs
-    .on(/^INSERT INTO race_runs \(user_id, level_id, car_id, started_at, status\)/, (params) => {
+    .on(/^INSERT INTO race_runs \(user_id, guest_hash, level_id, car_id, started_at, status\) VALUES \(\?, \?, \?, \?, \?, 'started'\)$/, (params) => {
+      const [user_id, guest_hash, level_id, car_id, started_at] = params as [number | null, string | null, string, string, Date];
       const run: MemRun = {
         id: runs.length + 1,
-        user_id: p(params, 0) as number,
-        level_id: p(params, 1) as string,
-        car_id: p(params, 2) as string,
-        started_at: p(params, 3) as Date,
+        user_id,
+        guest_hash,
+        level_id,
+        car_id,
+        started_at,
         finished_at: null,
         status: 'started',
         distance: null,
         coins: null,
+        bonus: null,
+        credit: null,
         reason: null,
       };
       runs.push(run);
       return { insertId: run.id, affectedRows: 1 };
     })
-    .on(/^SELECT id, user_id, level_id, car_id, started_at, status FROM race_runs WHERE id = \?$/, (params) =>
-      runs.filter((r) => r.id === p(params, 0)).map((r) => ({ ...r })),
+    .on(
+      /^SELECT id, user_id, guest_hash, level_id, car_id, started_at, finished_at, status, distance, coins, bonus, credit FROM race_runs WHERE id = \?( FOR UPDATE)?$/,
+      (params) => runs.filter((r) => r.id === p(params, 0)).map((r) => ({ ...r })),
     )
-    .on(/^UPDATE race_runs SET status = '(finished|rejected)', finished_at = \?, distance = \?, coins = \?, reason = \? WHERE id = \? AND status = 'started'$/, (params) => {
-      const r = runs.find((x) => x.id === p(params, 4) && x.status === 'started');
-      if (!r) return { insertId: 0, affectedRows: 0 };
-      // The status is in the SQL itself: the last call recorded tells which one.
-      const sql = db.calls[db.calls.length - 1].sql;
-      Object.assign(r, {
-        status: sql.includes("'finished'") ? 'finished' : 'rejected',
-        finished_at: p(params, 0),
-        distance: p(params, 1),
-        coins: p(params, 2),
-        reason: p(params, 3),
-      });
-      return { insertId: 0, affectedRows: 1 };
+    .on(/^UPDATE race_runs SET status = 'rejected', finished_at = \?, distance = \?, coins = \?, bonus = \?, reason = \? WHERE id = \? AND status = 'started'$/, (params) => {
+      const [finished_at, distance, coins, bonus, reason, id] = params;
+      const r = runs.find((x) => x.id === id && x.status === 'started');
+      if (r) Object.assign(r, { status: 'rejected', finished_at, distance, coins, bonus, reason });
+      return changed(r ? 1 : 0);
+    })
+    .on(
+      /^UPDATE race_runs SET status = 'finished', finished_at = \?, distance = \?, coins = \?, bonus = \?, credit = \?, reason = \? WHERE id = \? AND status = 'started'$/,
+      (params) => {
+        const [finished_at, distance, coins, bonus, credit, reason, id] = params;
+        const r = runs.find((x) => x.id === id && x.status === 'started');
+        if (r) Object.assign(r, { status: 'finished', finished_at, distance, coins, bonus, credit, reason });
+        return changed(r ? 1 : 0);
+      },
+    )
+    .on(/^UPDATE race_runs SET user_id = \? WHERE id = \? AND user_id IS NULL$/, (params) => {
+      const r = runs.find((x) => x.id === p(params, 1) && x.user_id === null);
+      if (r) r.user_id = p(params, 0) as number;
+      return changed(r ? 1 : 0);
     })
     // ---- Road Atlas bests and leaderboards
     .on(/^SELECT distance FROM race_bests WHERE user_id = \? AND level_id = \?( FOR UPDATE)?$/, (params) =>
       bests.filter((b) => b.user_id === p(params, 0) && b.level_id === p(params, 1)).map((b) => ({ distance: b.distance })),
+    )
+    .on(/^SELECT distance, run_id FROM race_bests WHERE user_id = \? AND level_id = \?$/, (params) =>
+      bests.filter((b) => b.user_id === p(params, 0) && b.level_id === p(params, 1)).map((b) => ({ distance: b.distance, run_id: b.run_id })),
     )
     .on(/^UPDATE race_bests SET distance = \?, car_id = \?, run_id = \?, updated_at = \? WHERE user_id = \? AND level_id = \?$/, (params) => {
       const b = bests.find((x) => x.user_id === p(params, 4) && x.level_id === p(params, 5));
@@ -1447,6 +1520,38 @@ export function memoryDb() {
       [...new Set(challenges.filter((c) => open(c) && time(c.ends_at) <= time(p(params, 0))).map((c) => c.challenger_id))].slice(0, 100).map((id) => ({ id })),
     );
 
+  /** Everything in the tables, to put back (into the same objects, which a test may be holding). */
+  const tables: object[][] = [
+    ...[users, sessions, admins, runs, bests, codes, levels, ratings, unlocks, purchases, wallet, claims, challenges, notifications],
+    ...[pushSubscriptions, reports, passwordRequests, coinGrants, tarkibCoinLog],
+  ];
+  const keep = (): (() => void) => {
+    const rows = tables.map((table) => table.map((row) => [row, { ...row }] as const));
+    const maps = [saves, tarkibWallets].map((map) => [map as Map<number, object>, [...map].map(([id, row]) => [id, row, { ...row }] as const)] as const);
+    return () => {
+      tables.forEach((table, i) => table.splice(0, table.length, ...rows[i].map(([row, was]) => Object.assign(row, was))));
+      for (const [map, entries] of maps) {
+        map.clear();
+        for (const [id, row, was] of entries) map.set(id, Object.assign(row, was));
+      }
+    };
+  };
+  let last: Promise<unknown> = Promise.resolve();
+  /** One transaction at a time (MySQL's wait for each other's locked rows), and one that throws leaves nothing behind. */
+  db.tx = (fn) => {
+    const done = last.then(async () => {
+      const undo = keep();
+      try {
+        return await fn(db);
+      } catch (e) {
+        undo();
+        throw e;
+      }
+    });
+    last = done.catch(() => undefined);
+    return done;
+  };
+
   return {
     db,
     users,
@@ -1461,6 +1566,7 @@ export function memoryDb() {
     unlocks,
     purchases,
     wallet,
+    claims,
     challenges,
     notifications,
     pushSubscriptions,

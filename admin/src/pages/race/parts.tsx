@@ -12,7 +12,7 @@ import { Link } from '../../router';
 export const PAGE = 50;
 
 /** What a play is, under the numbers. */
-export const PLAYS_NOTE = "A play is a run a signed-in player finished. Guests' runs stay on their phones, so they aren't counted.";
+export const PLAYS_NOTE = "A play is a run a signed-in player finished. A guest's runs are counted once they sign up.";
 
 // ---------------------------------------------------------------- names
 

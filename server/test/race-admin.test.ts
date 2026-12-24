@@ -6,8 +6,11 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT } from '@game/content/defaults';
 import type { AuthResponse } from '@game/content/types';
-import { CARS } from '@race/game/car/carData';
-import { LEVELS } from '@race/game/levels';
+import { CARS, fullName, getCar } from '@race/game/car/carData';
+import { getFinish } from '@race/game/car/paints';
+import { upgradeCost } from '@race/game/car/upgrades';
+import { continuePrice } from '@race/game/continues';
+import { getLevel, LEVELS } from '@race/game/levels';
 import { DEFAULT_SETTINGS, type UserLevelSettings } from '@race/game/userLevels';
 import { freshProgress } from '@race/net/progress';
 import { REPORT_MAX, REPORTS_PER_HOUR } from '@race/net/reportRules';
@@ -21,6 +24,7 @@ import type {
   RaceRunResult,
   RaceRunStarted,
   RaceSaveResponse,
+  RaceSaveResult,
 } from '@race/net/types';
 import {
   MAX_REPORT_ANSWER,
@@ -499,6 +503,8 @@ describe("the players' pages", () => {
       ['level_earning', 50, 'Ali road'],
       ['purchase', 3000, null],
       ['level_unlock', -100, 'Sara hill'],
+      // (From before the server kept the coins: this test saves the way games did then.)
+      ['carried', 500, null],
     ]);
     expect(d.reports).toMatchObject([{ message: 'It flies too far', level: null, vehicle: { id: CARS[2].cls.id } }]);
     expect(d.garage).toMatchObject({ picked: { id: freshProgress().selected }, level: { id: freshProgress().level } });
@@ -515,6 +521,52 @@ describe("the players' pages", () => {
       coinLog: [],
     });
     expect((await call('GET', '/api/admin/race/players/99', undefined, admin)).status).toBe(404);
+  });
+
+  it("counts a guest's run once they sign up, and says what the coins of a player came from and went on", async () => {
+    const [starter, other] = [CARS[0], CARS[1]].map((c) => c.cls.id);
+    const guestKey = '0123456789abcdef0123456789abcdef';
+    const started = await call<RaceRunStarted>('POST', '/api/race/runs', { levelId: 'tehran', carId: starter, guestKey });
+    later(120);
+    const end = { distance: 900, coins: 200, bonus: 30, reason: 'fuel' as const };
+    expect((await call('POST', `/api/race/runs/${started.body.runId}/finish`, { ...end, guestKey })).status).toBe(200);
+    const nothing = await get<AdminRaceOverview>(await adminToken(), '/overview');
+    expect(nothing).toMatchObject({ players: 0, active7d: 0, plays7d: 0, played: { plays: 0, players: 0 }, recent: [] });
+    expect((await get<AdminRaceLevelDetails>(await adminToken(), '/levels/tehran')).endings.fuel).toBe(0);
+
+    const ali = await signUp('ali');
+    const bought = {
+      ...freshProgress(),
+      owned: [starter, other],
+      levels: [...freshProgress().levels, 'tokyo'],
+      upgrades: { [other]: { engine: 1 } },
+      finishes: { [other]: ['chrome' as const] },
+    };
+    const run = { key: 'claim-key-1', runId: started.body.runId, guestKey, levelId: 'tehran', carId: starter, ...end, seconds: 110, continues: [300] };
+    const sent = await call<RaceSaveResult>('PUT', '/api/race/save', { progress: bought, revision: 0, runs: [run], carried: [{ key: 'carried-key-1', coins: 60_000 }] }, ali);
+    expect(sent.body.refused).toEqual([]);
+
+    const admin = await adminToken();
+    expect(await get<AdminRaceOverview>(admin, '/overview')).toMatchObject({ players: 1, active7d: 1, plays7d: 1, played: { plays: 1, players: 1, distance: 900 } });
+    const d = await get<AdminRacePlayerDetails>(admin, `/players/${userId('ali')}`);
+    // What a run brought is its coins and its stunts together.
+    expect(d.recent).toMatchObject([{ level: { id: 'tehran' }, distance: 900, coins: 230 }]);
+    const { cls } = getCar(other);
+    const name = fullName(CARS[1]);
+    expect(d.coinLog.map((c) => [c.kind, c.coins, c.level?.name ?? null, c.item])).toEqual([
+      ['shop', -getFinish('chrome').price, null, `Chrome paint for the ${name}`],
+      ['shop', -upgradeCost(cls, 0), null, `Engine 1 for the ${name}`],
+      ['shop', -getLevel('tokyo').price, 'Tokyo', null],
+      ['shop', -cls.price, null, name],
+      ['carried', 60_000, null, null],
+      ['continue', -continuePrice(300, 0), null, null],
+      ['run', 230, null, null],
+    ]);
+    expect(d.player.coins).toBe(d.coinLog.reduce((n, c) => n + c.coins, 0));
+    // And in the sums of all players' coins.
+    const { moved } = await get<AdminPurchasesResponse>(admin, '/purchases');
+    expect(moved.find((m) => m.kind === 'shop')).toMatchObject({ times: 4 });
+    expect(moved.find((m) => m.kind === 'run')).toEqual({ kind: 'run', times: 1, coins: 230 });
   });
 });
 

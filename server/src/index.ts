@@ -16,7 +16,7 @@ import { Pusher, pushKeys, webPushSender } from './push';
 import { adminLimits } from './routes/admin';
 import { limits } from './routes/public';
 import { codeLimits } from './routes/codes';
-import { raceLimits, STALE_RUN_MS } from './routes/race';
+import { GUEST_RUN_MS, raceLimits, STALE_RUN_MS } from './routes/race';
 import { challengeLimits } from './routes/race-challenges';
 import { pushLimits } from './routes/race-push';
 import { reportLimits } from './routes/race-reports';
@@ -75,6 +75,9 @@ async function main(): Promise<void> {
       db.run('DELETE FROM sessions WHERE expires_at < ? LIMIT 10000', [new Date()]).catch((e) => log.error('Session cleanup failed', e));
       db.run("DELETE FROM race_runs WHERE status = 'started' AND started_at < ? LIMIT 10000", [new Date(Date.now() - STALE_RUN_MS)]).catch((e) =>
         log.error('Road Atlas run cleanup failed', e),
+      );
+      db.run('DELETE FROM race_runs WHERE user_id IS NULL AND started_at < ? LIMIT 10000', [new Date(Date.now() - GUEST_RUN_MS)]).catch((e) =>
+        log.error('Road Atlas guest run cleanup failed', e),
       );
       db.run('DELETE FROM auth_codes WHERE expires_at < ? LIMIT 10000', [new Date(Date.now() - 24 * 3600 * 1000)]).catch((e) => log.error('Sign-in code cleanup failed', e));
       db.run('DELETE FROM notifications WHERE created_at < ? LIMIT 10000', [new Date(Date.now() - NOTIFICATION_DAYS * 24 * 3600 * 1000)]).catch((e) =>

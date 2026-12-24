@@ -141,6 +141,8 @@ The update that made sign-in a username and a password brings migration `008_use
 
 The update that gave Jaddeh its own pages in the admin panel brings migration `014_jaddeh_admin.sql`: marks for players an admin stopped from making levels and for levels an admin renamed or unpublished, and a table for the bugs players report, whose answers go out as notifications. Nothing existing changes.
 
+The update that keeps Jaddeh's coins on the server brings migration `015_race_coins.sql`: guests' runs (with a hash of a random id their device keeps), a table of the runs players' saves brought, so each counts once, and more reasons in the log of coin changes. Every account keeps the coins and purchases it has. Games from before the update (the app until a new one is installed, pages left open) still work: what they earn counts from the runs they finish on the server, and within the allowances ("How coins work" in `games/race/README.md`).
+
 ## Without Docker
 
 Needs Node.js 24 and MySQL 8.4.

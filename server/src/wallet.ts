@@ -1,8 +1,8 @@
 /**
- * Coin changes the server makes itself (coins bought, players' levels bought, creators' shares, admins' gifts), written into
- * the player's saved progress (race_saves) inside the caller's transaction. Every change raises the save's
- * revision, so the player's devices take it in at their next sync (net/sync.ts merges it with their own
- * changes), and is logged in race_wallet_log.
+ * Coin changes the server makes outside a save (coins bought, players' levels bought, creators' shares, admins' gifts and
+ * test coins), written into the player's saved progress (race_saves) inside the caller's transaction. Every change raises
+ * the save's revision, so the player's devices take it in at their next sync (net/sync.ts merges it with their own
+ * changes), and is logged in race_wallet_log. The coins a save brings and spends are race-coins.ts's.
  */
 import { cleanProgress, freshProgress, MAX_BANK } from '@race/net/progress';
 import type { RaceProgress, RaceSaveResponse } from '@race/net/types';
@@ -10,8 +10,19 @@ import type { Queryable } from './db';
 import { HttpError } from './errors';
 import { json } from './model';
 
-/** Why coins changed (race_wallet_log.kind): bought, spent on a player's level, earned from one, or given by an admin. */
-export type WalletKind = 'purchase' | 'level_unlock' | 'level_earning' | 'admin_grant';
+/**
+ * Why coins changed (race_wallet_log.kind).
+ * purchase: bought with money; level_unlock, level_earning: a player's level bought, and its creator's share; admin_grant:
+ * given by an admin; test_coins: an admin's own, for trying the game out. The rest come with a save (race-coins.ts): run,
+ * offline_run: coins of a run the server saw, or didn't; carried: from before the server kept the coins; shop: something
+ * bought in the game; continue: a run carried on.
+ */
+export type WalletKind = 'purchase' | 'level_unlock' | 'level_earning' | 'admin_grant' | 'run' | 'offline_run' | 'carried' | 'shop' | 'continue' | 'test_coins';
+
+/** Writes a coin change into race_wallet_log (the caller changes the save). */
+export async function logCoins(q: Queryable, userId: number, delta: number, kind: WalletKind, ref: string, now: Date): Promise<void> {
+  await q.run('INSERT INTO race_wallet_log (user_id, delta, kind, ref, created_at) VALUES (?, ?, ?, ?, ?)', [userId, delta, kind, ref, now]);
+}
 
 /** A player's saved progress as it is (a fresh one when nothing is saved yet). */
 export async function readSave(q: Queryable, userId: number): Promise<RaceSaveResponse> {
@@ -50,6 +61,13 @@ export async function changeCoins(
   } else {
     await q.run('INSERT INTO race_saves (user_id, progress, revision, updated_at) VALUES (?, ?, ?, ?)', [userId, JSON.stringify(progress), revision, now]);
   }
-  await q.run('INSERT INTO race_wallet_log (user_id, delta, kind, ref, created_at) VALUES (?, ?, ?, ?, ?)', [userId, delta, kind, ref, now]);
+  await logCoins(q, userId, delta, kind, ref, now);
   return { progress, revision, updatedAt: now.toISOString() };
+}
+
+/** Tops a player's coins up to `target` if they have fewer (an admin trying the game out), and returns the save. */
+export async function topUp(q: Queryable, userId: number, target: number, ref: string, now: Date): Promise<RaceSaveResponse> {
+  const save = await readSave(q, userId);
+  const missing = target - (save.progress?.bank ?? 0);
+  return missing > 0 ? changeCoins(q, userId, missing, 'test_coins', ref, now) : save;
 }

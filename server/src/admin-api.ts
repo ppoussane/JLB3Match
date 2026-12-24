@@ -47,7 +47,7 @@
  * POST   /password-requests/:id/dismiss       -> { ok }          (closed without a new password)
  * POST   /uploads (raw image body)            -> { url }
  *
- * Jaddeh (its own pages in the panel). A play is a run the server counted (guests' runs never reach it):
+ * Jaddeh (its own pages in the panel). A play is a run the server counted, by a player with an account:
  * GET    /race/overview                       -> AdminRaceOverview
  * GET    /race/levels?kind=&status=&search=&sort=&period=&offset=&limit= -> AdminRaceLevelsResponse   (the game's own and players')
  * GET    /race/levels/:id                     -> AdminRaceLevelDetails  (:id as the game has it: "tehran", "u12")
@@ -433,13 +433,17 @@ export interface AdminRacePlayerDetails {
   /** Players' levels they opened, and the stars they gave. */
   opened: { level: AdminRef; price: number; at: string }[];
   ratings: { level: AdminRef; stars: number; at: string }[];
-  /** Coins the server added or took: bought, given by an admin, spent on players' levels, earned from their own. */
-  coinLog: { coins: number; kind: AdminCoinKind; level: AdminRef | null; at: string }[];
+  /**
+   * The last changes to their coins (100 at most), newest first; `level` or `item`: what it was for ("Engine 3 for the
+   * Toyota Corolla"). Runs, and things bought in the game, are there since the server keeps the coins (December 2026).
+   */
+  coinLog: { coins: number; kind: AdminCoinKind; level: AdminRef | null; item: string | null; at: string }[];
   reports: AdminRaceReport[];
 }
 
-/** challenge_prize: for winning a challenge, when that still paid coins (2026-12-09). */
-export type AdminCoinKind = 'purchase' | 'level_unlock' | 'level_earning' | 'challenge_prize' | 'admin_grant';
+/** Why coins changed (see WalletKind in wallet.ts). challenge_prize: for winning a challenge, when that still paid coins (2026-12-09). */
+export type AdminCoinKind =
+  'purchase' | 'admin_grant' | 'run' | 'offline_run' | 'carried' | 'shop' | 'continue' | 'level_unlock' | 'level_earning' | 'challenge_prize' | 'test_coins';
 
 /** Coins bought in a store, after the store confirmed the purchase. */
 export interface AdminPurchase {
@@ -461,7 +465,7 @@ export interface AdminPurchasesResponse {
   /** All coins bought for money (the test store's aren't), and who bought the most. */
   bought: AdminCoinsBought;
   buyers: (AdminPerson & { purchases: number; coins: number })[];
-  /** Coins that moved in players' accounts in other ways, all time: given, spent on players' levels, earned from them. */
+  /** Coins that moved in players' accounts in other ways, all time: earned in runs, spent in the game, given... */
   moved: { kind: AdminCoinKind; times: number; coins: number }[];
 }
 

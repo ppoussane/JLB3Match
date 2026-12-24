@@ -147,6 +147,8 @@ async function giveCoins(token: string, bank: number): Promise<void> {
 }
 
 const bankOf = async (token: string) => (await call<RaceSaveResponse>('GET', '/api/race/save', undefined, token)).body.progress?.bank ?? 0;
+/** The changes to players' coins, without the ones giveCoins made. */
+const coinLog = () => mem.wallet.filter((w) => w.kind !== 'carried');
 
 const settings = (over: Partial<UserLevelSettings> = {}): UserLevelSettings => ({ ...DEFAULT_SETTINGS, theme: 'tehran', seed: 4242, ...over });
 
@@ -447,7 +449,7 @@ describe("players' levels", () => {
     expect(bought.body.save.progress?.bank).toBe(200);
     expect(await bankOf(buyer)).toBe(200);
     expect(await bankOf(maker)).toBe(450);
-    expect(mem.wallet.map((w) => [w.kind, w.delta])).toEqual([
+    expect(coinLog().map((w) => [w.kind, w.delta])).toEqual([
       ['level_unlock', -800],
       ['level_earning', 400],
     ]);
@@ -456,7 +458,7 @@ describe("players' levels", () => {
     const again = await call<RaceLevelUnlocked>('POST', `/api/race/levels/${level.id}/unlock`, { price: level.price }, buyer);
     expect(again.status).toBe(200);
     expect(again.body.save.progress?.bank).toBe(200);
-    expect(mem.wallet).toHaveLength(2);
+    expect(coinLog()).toHaveLength(2);
 
     // A device that saved from before the purchase has to merge: the server's coins win the conflict.
     const stale = await call('PUT', '/api/race/save', { progress: { ...freshProgress(), bank: 1000 }, revision: 1 }, buyer);
@@ -479,7 +481,7 @@ describe("players' levels", () => {
     expect(changed.body.message).toMatch(/2,000 coins/);
     expect(changed.body.level).toMatchObject({ id: level.id, price: 2000, unlocked: false });
     expect(await bankOf(buyer)).toBe(5000);
-    expect(mem.wallet).toHaveLength(0);
+    expect(coinLog()).toHaveLength(0);
     // Seen and accepted: now it's charged.
     const bought = await call<RaceLevelUnlocked>('POST', `/api/race/levels/${level.id}/unlock`, { price: 2000 }, buyer);
     expect(bought.status).toBe(200);
@@ -612,7 +614,7 @@ describe('coins from the stores', () => {
     expect(bought.body.save.revision).toBe(2);
     expect(mem.purchases[0]).toMatchObject({ store: 'test', product_id: 'coins_8000', coins: 8000 });
     expect(mem.purchases[0].token_hash).not.toBe('test-abc123');
-    expect(mem.wallet.map((w) => [w.kind, w.delta, w.ref])).toEqual([['purchase', 8000, 'test:1']]);
+    expect(coinLog().map((w) => [w.kind, w.delta, w.ref])).toEqual([['purchase', 8000, 'test:1']]);
 
     // The app sends it again (it didn't hear back): counted once.
     const again = await call<RacePurchaseResult>('POST', '/api/race/purchases', body, buyer);

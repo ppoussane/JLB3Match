@@ -11,9 +11,15 @@ import { ReportList } from './ReportCard';
 export const COIN_TEXT: Record<AdminCoinKind, string> = {
   purchase: 'Bought in a store',
   admin_grant: 'Given by an admin',
+  run: 'Earned in a run',
+  offline_run: 'Earned offline',
+  carried: 'Earned before the server kept the coins',
+  shop: 'Spent in the game',
+  continue: 'Spent on carrying on a run',
   level_unlock: "Spent on a player's level",
   level_earning: 'Earned from their own level',
   challenge_prize: 'Won in a challenge',
+  test_coins: "An admin's test coins",
 };
 
 const GAME_NAME = { tarkib: 'Tarkib', jaddeh: 'Jaddeh' } as const;
@@ -212,7 +218,7 @@ export function PlayerPage({ id }: { id: number }) {
 
       <Card title="Coins in and out">
         <p className="muted small">
-          What the server added or took. Coins picked up on the road, and spent on vehicles, upgrades and Jaddeh's own levels, are counted in the game, not here.
+          The last 100 changes to their coins, newest first. Runs, and what they bought in the game, are here since the server keeps the coins (December 2026).
         </p>
         {d.coinLog.length === 0 ? (
           <p className="muted">Nothing yet.</p>
@@ -223,7 +229,7 @@ export function PlayerPage({ id }: { id: number }) {
                 <tr>
                   <th>When</th>
                   <th>What</th>
-                  <th>Level</th>
+                  <th>For</th>
                   <th className="num">Coins</th>
                 </tr>
               </thead>
@@ -234,7 +240,7 @@ export function PlayerPage({ id }: { id: number }) {
                       {ago(c.at)}
                     </td>
                     <td className="nowrap">{COIN_TEXT[c.kind] ?? c.kind}</td>
-                    <td>{c.level ? <LevelLink level={c.level} /> : <span className="muted">–</span>}</td>
+                    <td>{c.level ? <LevelLink level={c.level} /> : (c.item ?? <span className="muted">–</span>)}</td>
                     <td className="num nowrap">
                       {c.coins > 0 ? '+' : '−'}
                       {num(Math.abs(c.coins))}

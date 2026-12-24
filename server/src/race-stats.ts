@@ -1,11 +1,11 @@
 /**
  * Jaddeh's figures for the admin panel (routes/admin-race.ts): how much each level and vehicle has been played and by
- * how many, and everything one player has done. A play is a run the server counted (race_runs, finished); guests' runs
- * never reach the server.
+ * how many, and everything one player has done. A play is a run the server counted (race_runs, finished) by a player
+ * with an account: a guest's runs have no user_id until they come into one (race-coins.ts).
  */
 import { BRANDS, CARS, carId, fullName } from '@race/game/car/carData';
 import { LEVELS } from '@race/game/levels';
-import { cleanSettings, DEFAULT_SETTINGS, isUserLevelId, themeById, userLevelId } from '@race/game/userLevels';
+import { cleanSettings, DEFAULT_SETTINGS, themeById, userLevelId } from '@race/game/userLevels';
 import type { RaceEndReason, RaceLevelStatus } from '@race/net/types';
 import type {
   AdminCoinKind,
@@ -33,7 +33,7 @@ import type {
 import { allChallenges, type ChallengeRow } from './challenges';
 import type { Queryable } from './db';
 import { iso, json } from './model';
-import { levelRefs, vehicleRef } from './race-names';
+import { coinItem, levelRefs, vehicleRef } from './race-names';
 import { adminReports, countReports, listReports } from './reports';
 import { userSearch } from './search';
 import { averageStars, levelNumber } from './userlevels';
@@ -82,7 +82,7 @@ async function playsBy(
   only: { since?: Date | null; levels?: readonly string[]; user?: number; limit?: number } = {},
 ): Promise<(AdminRacePlays & { id: string })[]> {
   if (only.levels?.length === 0) return [];
-  const conds = ["r.status = 'finished'"];
+  const conds = ["r.status = 'finished'", 'r.user_id IS NOT NULL'];
   const params: unknown[] = [MAX_RUN_SECONDS];
   if (only.since) {
     conds.push('r.finished_at >= ?');
@@ -133,6 +133,7 @@ interface RunRow {
   car_id: string;
   distance: number | null;
   coins: number | null;
+  bonus: number | null;
   reason: RaceEndReason | null;
   started_at: Date;
   finished_at: Date;
@@ -142,7 +143,7 @@ interface RunRow {
 async function recentRuns(q: Queryable, by: { level: string } | { user: number } | null, limit: number): Promise<AdminRaceRun[]> {
   const [where, params] = !by ? ['', []] : 'level' in by ? [' AND r.level_id = ?', [by.level]] : [' AND r.user_id = ?', [by.user]];
   const rows = await q.rows<RunRow>(
-    `SELECT r.id, r.user_id, u.username, r.level_id, r.car_id, r.distance, r.coins, r.reason, r.started_at, r.finished_at
+    `SELECT r.id, r.user_id, u.username, r.level_id, r.car_id, r.distance, r.coins, r.bonus, r.reason, r.started_at, r.finished_at
        FROM race_runs r JOIN users u ON u.id = r.user_id
       WHERE r.status = 'finished'${where}
       ORDER BY r.id DESC LIMIT ?`,
@@ -158,7 +159,7 @@ async function recentRuns(q: Queryable, by: { level: string } | { user: number }
     level: level(r.level_id),
     vehicle: vehicleRef(r.car_id),
     distance: Number(r.distance ?? 0),
-    coins: Number(r.coins ?? 0),
+    coins: Number(r.coins ?? 0) + Number(r.bonus ?? 0),
     reason: r.reason,
     startedAt: iso(r.started_at)!,
     finishedAt: iso(r.finished_at)!,
@@ -329,9 +330,10 @@ export async function levelDetails(q: Queryable, id: string): Promise<AdminRaceL
   const [vehicles, drivers, ends, openers, recent, challenges, reports] = await Promise.all([
     playsBy(q, 'car_id', { levels: [level.id] }),
     playsBy(q, 'user_id', { levels: [level.id], limit: LEVEL_PEOPLE }),
-    q.rows<{ reason: RaceEndReason | null; n: number }>("SELECT r.reason, COUNT(*) AS n FROM race_runs r WHERE r.status = 'finished' AND r.level_id = ? GROUP BY r.reason", [
-      level.id,
-    ]),
+    q.rows<{ reason: RaceEndReason | null; n: number }>(
+      "SELECT r.reason, COUNT(*) AS n FROM race_runs r WHERE r.status = 'finished' AND r.user_id IS NOT NULL AND r.level_id = ? GROUP BY r.reason",
+      [level.id],
+    ),
     row
       ? q.rows<OpenerRow>(
           'SELECT u.id, u.username, k.price, k.created_at AS opened_at FROM race_level_unlocks k JOIN users u ON u.id = k.user_id WHERE k.level_id = ? ORDER BY k.created_at DESC LIMIT ?',
@@ -544,7 +546,7 @@ export async function playerDetails(q: Queryable, id: number): Promise<AdminRace
     ...byLevel.map((l) => l.id),
     ...unlocks.map((k) => userLevelId(Number(k.level_id))),
     ...ratings.map((r) => userLevelId(Number(r.level_id))),
-    ...coins.map((c) => c.ref),
+    ...coins.map((c) => coinItem(c.ref).level ?? ''),
     ...(save.progress ? [save.progress.level] : []),
   ]);
   // Everyone's plays on the levels they made.
@@ -574,7 +576,10 @@ export async function playerDetails(q: Queryable, id: number): Promise<AdminRace
     challenges,
     opened: unlocks.map((k) => ({ level: level(userLevelId(Number(k.level_id))), price: Number(k.price), at: iso(k.created_at)! })),
     ratings: ratings.map((r) => ({ level: level(userLevelId(Number(r.level_id))), stars: Number(r.stars), at: iso(r.updated_at)! })),
-    coinLog: coins.map((c) => ({ coins: Number(c.delta), kind: c.kind, level: isUserLevelId(c.ref) ? level(c.ref) : null, at: iso(c.created_at)! })),
+    coinLog: coins.map((c) => {
+      const item = coinItem(c.ref);
+      return { coins: Number(c.delta), kind: c.kind, level: item.level ? level(item.level) : null, item: item.name, at: iso(c.created_at)! };
+    }),
     reports,
   };
 }
@@ -603,7 +608,7 @@ export async function overview(q: Queryable, now: Date): Promise<AdminRaceOvervi
     q.one<{ n: number }>(`SELECT COUNT(*) AS n ${PLAYER_FROM} WHERE ${IS_PLAYER}`),
     q.one<{ n: number }>(`SELECT COUNT(*) AS n ${PLAYER_FROM} WHERE ${IS_PLAYER} AND u.created_at >= ?`, [week]),
     q.one<{ plays: number; players: number }>(
-      "SELECT COUNT(*) AS plays, COUNT(DISTINCT r.user_id) AS players FROM race_runs r WHERE r.status = 'finished' AND r.finished_at >= ?",
+      "SELECT COUNT(*) AS plays, COUNT(DISTINCT r.user_id) AS players FROM race_runs r WHERE r.status = 'finished' AND r.user_id IS NOT NULL AND r.finished_at >= ?",
       [week],
     ),
     q.one<{ n: number }>("SELECT COUNT(DISTINCT r.user_id) AS n FROM race_runs r WHERE r.status = 'finished'"),
@@ -611,7 +616,7 @@ export async function overview(q: Queryable, now: Date): Promise<AdminRaceOvervi
     playsBy(q, 'car_id'),
     q.rows<{ day: string; plays: number; players: number }>(
       `SELECT DATE_FORMAT(r.finished_at + INTERVAL ${IRAN_OFFSET_MIN} MINUTE, '%Y-%m-%d') AS day, COUNT(*) AS plays, COUNT(DISTINCT r.user_id) AS players
-         FROM race_runs r WHERE r.status = 'finished' AND r.finished_at >= ? GROUP BY day`,
+         FROM race_runs r WHERE r.status = 'finished' AND r.user_id IS NOT NULL AND r.finished_at >= ? GROUP BY day`,
       [firstDay],
     ),
     q.rows<{ status: RaceLevelStatus; n: number; by_admin: number | null }>(

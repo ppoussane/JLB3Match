@@ -143,6 +143,7 @@ describe('signing up with a username', () => {
       mem.runs.push({
         id: mem.runs.length + 1,
         user_id: id,
+        guest_hash: null,
         level_id: 'tehran',
         car_id: 'toyota-corolla-cross',
         started_at: clock,
@@ -150,6 +151,8 @@ describe('signing up with a username', () => {
         status,
         distance: 100,
         coins: 0,
+        bonus: 0,
+        credit: null,
         reason: 'fuel',
       });
     const admin = await adminToken();

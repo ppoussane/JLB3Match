@@ -280,9 +280,14 @@ describe('runs and leaderboards', () => {
     expect((await call('POST', `/api/race/runs/${start.body.runId}/finish`, finish, other)).status).toBe(404);
     expect((await call('POST', `/api/race/runs/${start.body.runId}/finish`, { ...finish, reason: 'bored' }, kim)).status).toBe(400);
     expect((await call('POST', `/api/race/runs/${start.body.runId}/finish`, finish, kim)).status).toBe(200);
+    // Sent again (its answer got lost): the same answer. One that says something else comes too late.
     const again = await call('POST', `/api/race/runs/${start.body.runId}/finish`, finish, kim);
-    expect(again.status).toBe(409);
-    expect(again.body.error).toBe('run_finished');
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({ best: 200, newBest: true, rank: 1 });
+    const changed = await call('POST', `/api/race/runs/${start.body.runId}/finish`, { ...finish, distance: 400 }, kim);
+    expect(changed.status).toBe(409);
+    expect(changed.body.error).toBe('run_finished');
+    expect(mem.bests).toMatchObject([{ distance: 200 }]);
     expect((await call('GET', '/api/race/leaderboard/moon')).status).toBe(404);
   });
 
