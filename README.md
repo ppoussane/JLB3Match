@@ -107,7 +107,7 @@ Jaddeh (`/admin/race`). A play is a run a signed-in player finished; guests' run
 - **Vehicles:** every car and motorcycle by how much it's driven, how many players own it, and how many drive it now.
 - **Players:** plays, levels made, challenges and coins bought, searched, filtered and sorted. A player's page has the levels they made and opened, what they play and drive, their challenges, their garage, coins bought, latest plays and bug reports. "Ban from making levels" stops them from making more (the ones they made stay as they are).
 - **Coins:** what players bought through Cafe Bazaar and Myket, with totals per store.
-- **Bug reports:** what players reported from the game, with the level, the vehicle and the phone or browser. Your answer reaches the player as a notification in the game (and as an alert on their phone, if they turned those on).
+- **Bug reports:** what players reported from the game, with the level and the vehicle (or "General topic") and the phone or browser. Your answer reaches the player as a notification in the game (and as an alert on their phone, if they turned those on).
 
 Both games:
 

@@ -59,6 +59,7 @@ function ReportCard({ report: r, onChange }: { report: AdminRaceReport; onChange
           </span>
         )}
         {r.vehicle && <span>Vehicle: {r.vehicle.name}</span>}
+        {!r.level && !r.vehicle && <span>General topic</span>}
         <span>{r.device}</span>
       </header>
       <p className="report-text" dir="auto">
