@@ -5,16 +5,14 @@
  */
 import { Router } from 'express';
 import { isUserLevelId, userLevelNumber } from '@race/game/userLevels';
-import { cleanProgress, freshProgress, MAX_DISTANCE } from '@race/net/progress';
-import type { RacePerks, RaceRunStarted, RaceSaveResponse, RaceSaveResult } from '@race/net/types';
+import { cleanProgress, MAX_DISTANCE } from '@race/net/progress';
+import type { RacePerks, RaceRunStarted, RaceSaveResult } from '@race/net/types';
 import type { Deps } from '../app';
 import { findAdminSession, userAuth } from '../auth';
 import { boardWithWins, inChallenge } from '../challenges';
-import type { Queryable } from '../db';
-import { HttpError, conflict, invalid, isDuplicateKey } from '../errors';
+import { HttpError, conflict, invalid } from '../errors';
 import { ADMIN_COOKIE, readCookie } from '../gate';
 import { parseLimit } from '../leaderboard';
-import { json } from '../model';
 import { bestPassed } from '../notifications';
 import { ADMIN_TEST_COINS, maxRunDistance, raceBoard, raceCar, raceLevel } from '../race';
 import {
@@ -24,6 +22,7 @@ import {
   countOldSave,
   creditFor,
   findRun,
+  finishedAt,
   finishedResult,
   finishRun,
   guestHash,
@@ -40,7 +39,7 @@ import {
 import { RateLimiter, rateLimit } from '../ratelimit';
 import { canDrive, findLevel } from '../userlevels';
 import { int, obj, oneOf, routeId, str } from '../validate';
-import { topUp } from '../wallet';
+import { lockSave, readSave, topUp, writeSave } from '../wallet';
 import { raceChallengeRoutes } from './race-challenges';
 import { raceCreatorRoutes, raceLevelRoutes } from './race-levels';
 import { raceNotificationRoutes } from './race-notifications';
@@ -57,20 +56,6 @@ export const raceLimits = {
 export const STALE_RUN_MS = 2 * 24 * 3600 * 1000;
 /** Guests' runs nobody has brought into an account are deleted after this long. Brought in later, they count as runs played offline. */
 export const GUEST_RUN_MS = 90 * 24 * 3600 * 1000;
-
-interface SaveRow {
-  progress: unknown;
-  revision: number;
-  updated_at: Date;
-}
-
-const saveResponse = (row: SaveRow | undefined): RaceSaveResponse =>
-  row
-    ? { progress: cleanProgress(json(row.progress)), revision: Number(row.revision), updatedAt: new Date(row.updated_at).toISOString() }
-    : { progress: null, revision: 0, updatedAt: null };
-
-const readSave = (q: Queryable, userId: number, lock = false): Promise<SaveRow | undefined> =>
-  q.one<SaveRow>(`SELECT progress, revision, updated_at FROM race_saves WHERE user_id = ?${lock ? ' FOR UPDATE' : ''}`, [userId]);
 
 /** Thrown inside the save transaction when another device saved first. */
 class SaveConflict extends Error {}
@@ -110,7 +95,7 @@ export function raceRoutes(deps: Deps): Router {
   r.use(raceStoreRoutes(deps));
 
   r.get('/save', signedIn, async (req, res) => {
-    res.json(saveResponse(await readSave(db, req.user!.id)));
+    res.json(await readSave(db, req.user!.id));
   });
 
   // The save's own coin number is ignored: the server counts the runs it brings, and charges what it bought.
@@ -127,28 +112,21 @@ export function raceRoutes(deps: Deps): Router {
     const t = now();
     try {
       const { saved, finished } = await db.tx(async (q): Promise<{ saved: RaceSaveResult; finished: FinishedRun[] }> => {
-        const row = await readSave(q, u.id, true);
-        const current = row ? Number(row.revision) : 0;
+        const { progress: stored, revision: current } = await lockSave(q, u.id, t);
         if (current !== revision) throw new SaveConflict();
-        const stored = row ? cleanProgress(json(row.progress)) : freshProgress();
         const counted: Counted = sendsRuns
           ? await countClaims(q, u.id, stored.bank, runs, carried, t)
           : { bank: await countOldSave(q, u.id, stored, incoming, current + 1, t), settled: [], waiting: [], finished: [] };
         const { progress, refused } = await chargeSave(q, u.id, stored, incoming, counted.bank, t);
-        if (row) {
-          await q.run('UPDATE race_saves SET progress = ?, revision = ?, updated_at = ? WHERE user_id = ?', [JSON.stringify(progress), current + 1, t, u.id]);
-        } else {
-          await q.run('INSERT INTO race_saves (user_id, progress, revision, updated_at) VALUES (?, ?, ?, ?)', [u.id, JSON.stringify(progress), 1, t]);
-        }
+        const save = await writeSave(q, u.id, progress, current + 1, t);
         const { settled, waiting, finished } = counted;
-        return { saved: { progress, revision: current + 1, updatedAt: t.toISOString(), settled, waiting, refused }, finished };
+        return { saved: { ...save, settled, waiting, refused }, finished };
       });
       for (const run of finished) await tellPassed(u.id, run, t);
       res.json(saved);
     } catch (e) {
-      // Two first saves at once: the second insert finds the row the first one made.
-      if (!(e instanceof SaveConflict) && !isDuplicateKey(e)) throw e;
-      const theirs = saveResponse(await readSave(db, u.id));
+      if (!(e instanceof SaveConflict)) throw e;
+      const theirs = await readSave(db, u.id);
       const counted = await claimsSoFar(
         db,
         u.id,
@@ -208,7 +186,7 @@ export function raceRoutes(deps: Deps): Router {
 
     const run = await findRun(db, runId);
     if (!run || !runBelongs(run, userId, guest)) throw new HttpError(404, 'run_not_found', 'Run not found.');
-    if (run.status === 'finished' && Number(run.distance) === f.distance) return void res.json(await finishedResult(db, run));
+    if (finishedAt(run, f.distance)) return void res.json(await finishedResult(db, run));
     if (run.status !== 'started') throw new HttpError(409, 'run_finished', 'This run has already been sent.');
 
     const t = now();

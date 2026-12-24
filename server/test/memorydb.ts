@@ -1116,7 +1116,7 @@ export function memoryDb() {
     })
     .on(/^SELECT level_id, best_score, stars, best_seconds FROM level_bests WHERE user_id = \?/, [])
     // ---- Road Atlas saves
-    .on(/^SELECT progress, revision, updated_at FROM race_saves WHERE user_id = \?( FOR UPDATE)?$/, (params) => {
+    .on(/^SELECT progress, revision(, updated_at)? FROM race_saves WHERE user_id = \?( FOR UPDATE)?$/, (params) => {
       const s = saves.get(p(params, 0) as number);
       return s ? [{ ...s }] : [];
     })
@@ -1124,11 +1124,11 @@ export function memoryDb() {
       saves.set(p(params, 3) as number, { progress: p(params, 0) as string, revision: p(params, 1) as number, updated_at: p(params, 2) as Date });
       return { insertId: 0, affectedRows: 1 };
     })
-    .on(/^INSERT INTO race_saves \(user_id, progress, revision, updated_at\)/, (params) => {
+    .on(/^INSERT INTO race_saves \(user_id, progress, revision, updated_at\) VALUES \(\?, \?, 0, \?\) ON DUPLICATE KEY UPDATE user_id = user_id$/, (params) => {
       const id = p(params, 0) as number;
-      if (saves.has(id)) throw duplicate();
-      saves.set(id, { progress: p(params, 1) as string, revision: p(params, 2) as number, updated_at: p(params, 3) as Date });
-      return { insertId: 0, affectedRows: 1 };
+      if (saves.has(id)) return changed(0);
+      saves.set(id, { progress: p(params, 1) as string, revision: 0, updated_at: p(params, 2) as Date });
+      return changed(1);
     })
     // ---- Road Atlas runs
     .on(/^INSERT INTO race_runs \(user_id, guest_hash, level_id, car_id, started_at, status\) VALUES \(\?, \?, \?, \?, \?, 'started'\)$/, (params) => {
@@ -1176,10 +1176,10 @@ export function memoryDb() {
       return changed(r ? 1 : 0);
     })
     // ---- Road Atlas bests and leaderboards
-    .on(/^SELECT distance FROM race_bests WHERE user_id = \? AND level_id = \?( FOR UPDATE)?$/, (params) =>
+    .on(/^SELECT distance FROM race_bests WHERE user_id = \? AND level_id = \?$/, (params) =>
       bests.filter((b) => b.user_id === p(params, 0) && b.level_id === p(params, 1)).map((b) => ({ distance: b.distance })),
     )
-    .on(/^SELECT distance, run_id FROM race_bests WHERE user_id = \? AND level_id = \?$/, (params) =>
+    .on(/^SELECT distance, run_id FROM race_bests WHERE user_id = \? AND level_id = \?( FOR UPDATE)?$/, (params) =>
       bests.filter((b) => b.user_id === p(params, 0) && b.level_id === p(params, 1)).map((b) => ({ distance: b.distance, run_id: b.run_id })),
     )
     .on(/^UPDATE race_bests SET distance = \?, car_id = \?, run_id = \?, updated_at = \? WHERE user_id = \? AND level_id = \?$/, (params) => {
@@ -1187,18 +1187,21 @@ export function memoryDb() {
       if (b) Object.assign(b, { distance: p(params, 0), car_id: p(params, 1), run_id: p(params, 2), updated_at: p(params, 3) });
       return { insertId: 0, affectedRows: b ? 1 : 0 };
     })
-    .on(/^INSERT INTO race_bests \(user_id, level_id, distance, car_id, run_id, updated_at\)/, (params) => {
-      if (bests.some((x) => x.user_id === p(params, 0) && x.level_id === p(params, 1))) throw duplicate();
-      bests.push({
-        user_id: p(params, 0) as number,
-        level_id: p(params, 1) as string,
-        distance: p(params, 2) as number,
-        car_id: p(params, 3) as string,
-        run_id: p(params, 4) as number,
-        updated_at: p(params, 5) as Date,
-      });
-      return { insertId: 0, affectedRows: 1 };
-    })
+    .on(
+      /^INSERT INTO race_bests \(user_id, level_id, distance, car_id, run_id, updated_at\) VALUES \(\?, \?, \?, \?, \?, \?\) ON DUPLICATE KEY UPDATE user_id = user_id$/,
+      (params) => {
+        if (bests.some((x) => x.user_id === p(params, 0) && x.level_id === p(params, 1))) return changed(0);
+        bests.push({
+          user_id: p(params, 0) as number,
+          level_id: p(params, 1) as string,
+          distance: p(params, 2) as number,
+          car_id: p(params, 3) as string,
+          run_id: p(params, 4) as number,
+          updated_at: p(params, 5) as Date,
+        });
+        return { insertId: 0, affectedRows: 1 };
+      },
+    )
     .on(/^SELECT COUNT\(\*\) AS ahead FROM race_bests b JOIN users u ON u.id = b.user_id WHERE b.level_id = \? AND u.banned = 0 AND b.distance > \?$/, (params) => [
       { ahead: bests.filter((b) => visible(b) && b.level_id === p(params, 0) && b.distance > (p(params, 1) as number)).length },
     ])

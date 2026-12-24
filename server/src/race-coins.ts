@@ -147,15 +147,32 @@ export async function finishRun(q: Queryable, run: RunRow, f: RunFinish, t: Date
     "UPDATE race_runs SET status = 'finished', finished_at = ?, distance = ?, coins = ?, bonus = ?, credit = ?, reason = ? WHERE id = ? AND status = 'started'",
     [t, f.distance, f.coins, f.bonus, credit, f.reason, run.id],
   );
-  if (done.affectedRows !== 1) throw new HttpError(409, 'run_finished', 'This run has already been sent.');
   const { user_id: userId, level_id: levelId } = run;
   const { distance } = f;
+  if (done.affectedRows !== 1) {
+    // Finished since it was read: sent twice at once, or a save brought it just now.
+    const other = await findRun(q, run.id);
+    if (!other || !finishedAt(other, distance)) throw new HttpError(409, 'run_finished', 'This run has already been sent.');
+    return { result: await finishedResult(q, other), levelId, distance, before: distance, beaten: [] };
+  }
   if (userId === null) return { result: { best: distance, newBest: false, rank: null }, levelId, distance, before: 0, beaten: [] };
 
-  const prev = await q.one<{ distance: number }>('SELECT distance FROM race_bests WHERE user_id = ? AND level_id = ? FOR UPDATE', [userId, levelId]);
-  const before = prev ? Number(prev.distance) : 0;
+  // The first run on a level goes in before the best is locked (see lockSave in wallet.ts for why).
+  if (distance > 0) {
+    await q.run('INSERT INTO race_bests (user_id, level_id, distance, car_id, run_id, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE user_id = user_id', [
+      userId,
+      levelId,
+      distance,
+      run.car_id,
+      run.id,
+      t,
+    ]);
+  }
+  const own = await q.one<{ distance: number; run_id: number | null }>('SELECT distance, run_id FROM race_bests WHERE user_id = ? AND level_id = ? FOR UPDATE', [userId, levelId]);
+  const first = own?.run_id === run.id;
+  const before = own && !first ? Number(own.distance) : 0;
   const newBest = distance > before;
-  if (newBest && prev) {
+  if (newBest && !first) {
     await q.run('UPDATE race_bests SET distance = ?, car_id = ?, run_id = ?, updated_at = ? WHERE user_id = ? AND level_id = ?', [
       distance,
       run.car_id,
@@ -164,8 +181,6 @@ export async function finishRun(q: Queryable, run: RunRow, f: RunFinish, t: Date
       userId,
       levelId,
     ]);
-  } else if (newBest) {
-    await q.run('INSERT INTO race_bests (user_id, level_id, distance, car_id, run_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [userId, levelId, distance, run.car_id, run.id, t]);
   }
   const best = Math.max(before, distance);
   const rank = best > 0 ? await raceRank(q, levelId, best) : null;
@@ -174,6 +189,8 @@ export async function finishRun(q: Queryable, run: RunRow, f: RunFinish, t: Date
   const result: RaceRunResult = { best, newBest, rank, ...(won.wins.length > 0 ? { challenges: won.wins, wins: await challengeWins(q, userId) } : {}) };
   return { result, levelId, distance, before, beaten: won.beaten };
 }
+
+export const finishedAt = (run: RunRow, distance: number): boolean => run.status === 'finished' && Number(run.distance) === distance;
 
 /** The answer for a run that is finished already (its finish sent again, or a save got here first and finished it). */
 export async function finishedResult(q: Queryable, run: RunRow): Promise<RaceRunResult> {

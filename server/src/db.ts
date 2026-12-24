@@ -19,7 +19,7 @@ export interface Queryable {
 }
 
 export interface Db extends Queryable {
-  /** Runs `fn` in a transaction; rolls back if it throws. Retries a couple of times on deadlocks. */
+  /** Runs `fn` in a transaction; rolls back if it throws. Tries again on deadlocks. */
   tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T>;
   /** Runs `fn` on one connection (for GET_LOCK and friends). */
   withConnection<T>(fn: (q: Queryable & { tx<U>(fn: (q: Queryable) => Promise<U>): Promise<U> }) => Promise<T>): Promise<T>;
@@ -46,10 +46,14 @@ function wrap(ex: Executor): Queryable {
   };
 }
 
-const isDeadlock = (e: unknown): boolean => {
-  const errno = (e as { errno?: number })?.errno;
-  return errno === 1213 || errno === 1205;
-};
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * How often a transaction is tried. A deadlock (1213) is over the moment one side gives way, but when many players finish
+ * a run on the same level at once, those that try again right away meet again: hence the short random wait. A lock that
+ * wasn't let go in time (1205) has cost 50 seconds already.
+ */
+const triesFor = (e: unknown): number => ({ 1213: 10, 1205: 3 })[(e as { errno?: number })?.errno ?? 0] ?? 1;
 
 async function inTransaction<T>(conn: mysql.PoolConnection, fn: (q: Queryable) => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
@@ -60,8 +64,8 @@ async function inTransaction<T>(conn: mysql.PoolConnection, fn: (q: Queryable) =
       return result;
     } catch (e) {
       await conn.rollback().catch(() => undefined);
-      if (attempt < 3 && isDeadlock(e)) continue;
-      throw e;
+      if (attempt >= triesFor(e)) throw e;
+      await sleep(Math.random() * 15 * attempt);
     }
   }
 }
@@ -110,8 +114,6 @@ export function createDb(cfg: DbConfig): Db {
     close: () => pool.end(),
   };
 }
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Waits for the database (the container may still be starting). */
 export async function waitForDb(db: Db, log: (msg: string) => void, attempts = 60): Promise<void> {

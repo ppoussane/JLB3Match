@@ -318,6 +318,27 @@ describe('offline play that syncs later', () => {
     expect((await finish(runId, { distance: 1400, coins: 300, bonus: 50, reason: 'fuel' }, kim)).body.error).toBe('run_finished');
   });
 
+  it('answers a finish that meets itself, or the save with the same run, as if it came alone', async () => {
+    const kim = await signUp('kim');
+    const run = { distance: 1000, coins: 300, bonus: 50, reason: 'fuel' };
+    const answer = { best: 1000, newBest: true, rank: 1 };
+    const [one, two] = [await openRun('alps', { token: kim }), await openRun('tehran', { token: kim })];
+    later(150);
+    mem.db.ioDelay = 3;
+    const twice = await Promise.all([finish(one, run, kim), finish(one, run, kim)]);
+    expect(twice.map((r) => [r.status, r.body])).toEqual([
+      [200, answer],
+      [200, answer],
+    ]);
+    const [saved, finished] = await Promise.all([put(kim, freshProgress(), 0, [claim({ runId: two, levelId: 'tehran', seconds: 140 })]), finish(two, run, kim)]);
+    expect([saved.status, finished.status, finished.body]).toEqual([200, 200, answer]);
+    expect(changes(kim)).toEqual([['run', 350]]);
+    expect(mem.bests.map((b) => [b.level_id, b.distance, b.run_id])).toEqual([
+      ['alps', 1000, one],
+      ['tehran', 1000, two],
+    ]);
+  });
+
   it('tells the players a run went past, though only the save brought it', async () => {
     const [ana, kim] = [await signUp('ana'), await signUp('kim')];
     const first = await openRun('alps', { token: ana });

@@ -32,6 +32,27 @@ export async function readSave(q: Queryable, userId: number): Promise<RaceSaveRe
     : { progress: null, revision: 0, updatedAt: null };
 }
 
+/**
+ * A player's saved progress, locked until the transaction ends. Before the first save it's put in as revision 0, for the
+ * caller to write over: locking a row that isn't there would lock the place where every new player's save goes, and first
+ * saves at the same moment would get in each other's way.
+ */
+export async function lockSave(q: Queryable, userId: number, now: Date): Promise<{ progress: RaceProgress; revision: number }> {
+  await q.run('INSERT INTO race_saves (user_id, progress, revision, updated_at) VALUES (?, ?, 0, ?) ON DUPLICATE KEY UPDATE user_id = user_id', [
+    userId,
+    JSON.stringify(freshProgress()),
+    now,
+  ]);
+  const row = (await q.one<{ progress: unknown; revision: number }>('SELECT progress, revision FROM race_saves WHERE user_id = ? FOR UPDATE', [userId]))!;
+  return { progress: cleanProgress(json(row.progress)), revision: Number(row.revision) };
+}
+
+/** Writes over a locked save, as its next revision. */
+export async function writeSave(q: Queryable, userId: number, progress: RaceProgress, revision: number, now: Date): Promise<RaceSaveResponse> {
+  await q.run('UPDATE race_saves SET progress = ?, revision = ?, updated_at = ? WHERE user_id = ?', [JSON.stringify(progress), revision, now, userId]);
+  return { progress, revision, updatedAt: now.toISOString() };
+}
+
 export class NotEnoughCoins extends HttpError {
   constructor(need: number, have: number) {
     super(409, 'not_enough_coins', `You need ${need.toLocaleString('en')} coins; your account has ${have.toLocaleString('en')}.`, { need, have });
@@ -50,19 +71,12 @@ export async function changeCoins(
   ref: string,
   now: Date,
 ): Promise<RaceSaveResponse> {
-  const row = await q.one<{ progress: unknown; revision: number }>('SELECT progress, revision, updated_at FROM race_saves WHERE user_id = ? FOR UPDATE', [userId]);
-  const current: RaceProgress = row ? cleanProgress(json(row.progress)) : freshProgress();
+  const { progress: current, revision } = await lockSave(q, userId, now);
   const bank = current.bank + delta;
   if (bank < 0) throw new NotEnoughCoins(-delta, current.bank);
-  const progress = cleanProgress({ ...current, bank: Math.min(MAX_BANK, bank) });
-  const revision = row ? Number(row.revision) + 1 : 1;
-  if (row) {
-    await q.run('UPDATE race_saves SET progress = ?, revision = ?, updated_at = ? WHERE user_id = ?', [JSON.stringify(progress), revision, now, userId]);
-  } else {
-    await q.run('INSERT INTO race_saves (user_id, progress, revision, updated_at) VALUES (?, ?, ?, ?)', [userId, JSON.stringify(progress), revision, now]);
-  }
+  const save = await writeSave(q, userId, cleanProgress({ ...current, bank: Math.min(MAX_BANK, bank) }), revision + 1, now);
   await logCoins(q, userId, delta, kind, ref, now);
-  return { progress, revision, updatedAt: now.toISOString() };
+  return save;
 }
 
 /** Tops a player's coins up to `target` if they have fewer (an admin trying the game out), and returns the save. */
