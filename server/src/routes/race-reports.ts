@@ -56,7 +56,7 @@ export function raceReportRoutes(deps: Deps): Router {
         device,
         at: now(),
       });
-      log.info(`Jaddeh bug report ${id} from ${u.username}`);
+      log.info(`Jaddeh bug report ${id} from user ${u.id}`);
       const out: RaceReportSent = { id };
       res.status(201).json(out);
     },

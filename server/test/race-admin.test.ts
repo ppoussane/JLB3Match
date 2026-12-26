@@ -51,7 +51,7 @@ import {
 import { createApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { ContentCache } from '../src/content';
-import { silentLogger } from '../src/log';
+import type { Logger } from '../src/log';
 import { Pusher, type PushMessage } from '../src/push';
 import { iranDays } from '../src/race-stats';
 import { deviceName } from '../src/reports';
@@ -71,6 +71,10 @@ let mem = memoryDb();
 let clock = new Date(START);
 let base = '';
 let close: () => Promise<void>;
+/** What the server wrote to its log. */
+const logged: string[] = [];
+const line = (msg: string) => void logged.push(msg);
+const log: Logger = { info: line, warn: line, error: line };
 
 beforeAll(async () => {
   const { rowsFrom } = await import('./helpers');
@@ -81,7 +85,7 @@ beforeAll(async () => {
       return typeof v === 'function' ? v.bind(mem.db) : v;
     },
   });
-  const app = createApp({ db, config, content, log: silentLogger, now: () => clock });
+  const app = createApp({ db, config, content, log, now: () => clock });
   const server = app.listen(0);
   await new Promise<void>((r) => server.once('listening', () => r()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -93,6 +97,7 @@ afterAll(() => close());
 beforeEach(() => {
   mem = memoryDb();
   clock = new Date(START);
+  logged.length = 0;
   for (const l of [limits, raceLimits, levelLimits, storeLimits, adminLimits, challengeLimits, reportLimits].flatMap((x) => Object.values(x))) l.clear();
 });
 
@@ -1164,5 +1169,37 @@ describe('the overview', () => {
   it('counts days that turn over at midnight in Iran', () => {
     expect(iranDays(new Date('2026-12-31T20:29:59.000Z'), 2)).toEqual(['2026-12-30', '2026-12-31']);
     expect(iranDays(new Date('2026-12-31T20:30:00.000Z'), 2)).toEqual(['2026-12-31', '2027-01-01']);
+  });
+});
+
+describe("the server's log", () => {
+  it('has the numbers of players and their levels, never the names: it outlives accounts', async () => {
+    const [zoya, kaveh] = [await signUp('zoya_1367'), await signUp('kaveh_rider')];
+    const [z, k] = [userId('zoya_1367'), userId('kaveh_rider')];
+    const admin = await adminToken();
+    const level = await newLevel(zoya, 'Zoya valley');
+    await change(admin, level.id, { status: 'published' });
+    await change(admin, level.id, { name: 'Green valley' });
+    for (const who of [kaveh, undefined]) await call('POST', `/api/race/levels/${level.id}/report`, { reason: 'name', message: '' }, who);
+    await call('POST', `/api/admin/race/levels/${level.id}/reports/close`, undefined, admin);
+    await drive(zoya, 'tehran', 900);
+    await call('POST', '/api/race/challenges', { username: 'kaveh_rider', levelId: 'tehran' }, zoya);
+    await call('POST', '/api/race/reports', { levelId: null, carId: null, message: 'No sound at all' }, kaveh);
+    await call('POST', '/api/race/purchases', { store: 'test', productId: 'coins_3000', purchaseToken: 'test-log' }, kaveh);
+    await call('POST', `/api/admin/race/players/${z}/levels-ban`, undefined, admin);
+    await call('POST', `/api/admin/race/players/${z}/levels-unban`, undefined, admin);
+    expect(logged).toEqual([
+      `Road Atlas level ${level.id} made by user ${z}: it waits for approval`,
+      `Jaddeh level ${level.id} is now approved (by boss)`,
+      `Jaddeh level ${level.id} has a new name (by boss)`,
+      `Jaddeh level ${level.id} reported (name) by user ${k}`,
+      `Jaddeh level ${level.id} reported (name) by a guest`,
+      `Jaddeh level ${level.id} stays as it is: the reports about it are closed (by boss)`,
+      `Road Atlas challenge 1: user ${z} dares user ${k} to beat 900 m on tehran`,
+      `Jaddeh bug report 1 from user ${k}`,
+      `Coins bought: 3000 (coins_3000) by user ${k} in test`,
+      `User ${z} may not make Jaddeh levels any more (by boss)`,
+      `User ${z} may make Jaddeh levels again (by boss)`,
+    ]);
   });
 });

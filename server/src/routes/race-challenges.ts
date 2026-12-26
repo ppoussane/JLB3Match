@@ -115,7 +115,7 @@ export function raceChallengeRoutes(deps: Deps): Router {
       await notify(q, { userId: them.id, kind: 'challenge_received', actorId: u.id, levelId, challengeId: made.insertId, theirs: target, at: t });
       return made.insertId;
     });
-    log.info(`Road Atlas challenge ${insertId}: ${u.username} dares ${them.username} to beat ${target} m on ${levelId}`);
+    log.info(`Road Atlas challenge ${insertId}: user ${u.id} dares user ${them.id} to beat ${target} m on ${levelId}`);
     res.status(201).json(await one(insertId, u.id));
   });
 

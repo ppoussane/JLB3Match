@@ -112,7 +112,7 @@ export function adminRaceRoutes(deps: Deps): Router {
       const level = number ? await levelRow(q, number, true) : undefined;
       if (!level) throw notFound('Level');
       const body = obj(req.body);
-      const what = `Jaddeh level ${userLevelId(level.id)} "${level.name}"`;
+      const what = `Jaddeh level ${userLevelId(level.id)}`;
       const name = body.name === undefined ? null : cleanLevelName(body.name);
       if (body.name !== undefined && !name) throw invalid('Level names are 3 to 32 letters, digits or spaces.');
       const status = body.status === undefined ? null : oneOf(body.status, 'status', LEVEL_STATUSES);
@@ -120,7 +120,7 @@ export function adminRaceRoutes(deps: Deps): Router {
       if (name && name !== level.name) {
         await q.run('UPDATE race_levels SET name = ?, admin_named_at = ?, updated_at = ? WHERE id = ?', [name, t, t, level.id]);
         await closeLevelReports(q, level.id, admin, t, 'name');
-        done.push(`${what} is now called "${name}"`);
+        done.push(`${what} has a new name`);
       }
       if (status) {
         const approved = status === 'published' && !level.approved_at;
@@ -149,7 +149,7 @@ export function adminRaceRoutes(deps: Deps): Router {
     const level = number ? await levelRow(db, number) : undefined;
     if (!level) throw notFound('Level');
     await closeLevelReports(db, level.id, req.admin!.id, now());
-    log.info(`Jaddeh level ${userLevelId(level.id)} "${level.name}" stays as it is: the reports about it are closed (by ${by(req)})`);
+    log.info(`Jaddeh level ${userLevelId(level.id)} stays as it is: the reports about it are closed (by ${by(req)})`);
     res.json({ ok: true });
   });
 
@@ -193,7 +193,7 @@ export function adminRaceRoutes(deps: Deps): Router {
     const found = await onePlayer(db, id);
     if (!found) throw notFound('Player');
     await db.run('UPDATE users SET levels_banned_at = ? WHERE id = ?', [at, id]);
-    log.info(`${found.player.username} may ${at ? 'not make Jaddeh levels any more' : 'make Jaddeh levels again'} (by ${who})`);
+    log.info(`User ${id} may ${at ? 'not make Jaddeh levels any more' : 'make Jaddeh levels again'} (by ${who})`);
     return { player: (await onePlayer(db, id))!.player };
   };
 

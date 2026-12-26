@@ -90,7 +90,7 @@ export function raceLevelRoutes(deps: Deps): Router {
       return made.insertId;
     });
     const row = await findLevel(db, insertId, u.id);
-    log.info(`Road Atlas level ${userLevelId(insertId)} "${name}" made by ${u.username}: it waits for approval`);
+    log.info(`Road Atlas level ${userLevelId(insertId)} made by user ${u.id}: it waits for approval`);
     res.status(201).json(levelInfo(row!, u.id));
   });
 
@@ -201,7 +201,7 @@ export function raceLevelRoutes(deps: Deps): Router {
       if ([...message].length > LEVEL_REPORT_MAX) throw invalid(`Say it in ${LEVEL_REPORT_MAX} letters or fewer.`);
       // (In turn: of the same report sent twice at once, the second takes the first one's place.)
       await reporting.run(String(viewer), () => reportLevel(db, { levelId: row.id, userId: viewer, reason, message, lang: wantsPersian(req) ? 'fa' : 'en', at: now() }));
-      log.info(`Jaddeh level ${userLevelId(row.id)} "${row.name}" reported (${reason}) by ${req.user?.username ?? 'a guest'}`);
+      log.info(`Jaddeh level ${userLevelId(row.id)} reported (${reason}) by ${viewer ? `user ${viewer}` : 'a guest'}`);
       res.status(204).end();
     },
   );

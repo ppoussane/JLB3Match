@@ -99,7 +99,7 @@ export function raceStoreRoutes(deps: Deps): Router {
         );
         return changeCoins(q, u.id, pack.coins, 'purchase', `${store}:${insertId}`, t);
       });
-      log.info(`Coins bought: ${pack.coins} (${pack.id}) by ${u.username} in ${store}`);
+      log.info(`Coins bought: ${pack.coins} (${pack.id}) by user ${u.id} in ${store}`);
       const out: RacePurchaseResult = { coins: pack.coins, already: false, save };
       res.json(out);
     } catch (e) {
